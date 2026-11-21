@@ -65,6 +65,10 @@ export function makeContent(overrides: Partial<BriefContent> = {}): BriefContent
     identity: {
       oneLiner: '面向前端的组件工具箱，一套 API 覆盖表单与布局',
       about: '一个轻量组件库里的小型工具箱',
+      summary: 'widget 是面向前端的组件工具箱，把表单、布局等常用控件收敛成一套接口。'
+        + '它不依赖任何运行时框架，可以嵌进现有项目里逐步替换手写控件。安装后按需引入即可使用，'
+        + '没有构建插件与配置步骤。适合中小型项目快速搭出可用界面；如果需要完整设计体系或主题定制，'
+        + '需要自行扩展。',
       kind: 'library',
       problemsSolved: ['避免重复实现表单控件'],
       notFor: ['需要服务端渲染完整框架的场景'],

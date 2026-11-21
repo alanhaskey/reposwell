@@ -134,6 +134,8 @@ const VIEW = {
       identity: {
         oneLiner: '面向边缘运行时的极简网页框架',
         about: '构建于网页标准之上的轻量框架',
+        summary: 'Hono 是面向边缘运行时的轻量网页框架，一套代码可跑在 Cloudflare Workers、Deno、Bun 与 Node 上。'
+          + '它提供快速路由与内置中间件，安装后即可开始写接口，不需要额外构建步骤。',
         kind: 'framework',
         problemsSolved: ['a'],
         notFor: ['需要全栈脚手架'],
@@ -155,15 +157,13 @@ const VIEW = {
     images: [{ src: 'https://raw.githubusercontent.com/honojs/hono/abc/docs/a.png', alt: '路由示意' }],
     text: '# hono\n\n## Quick Start\n\n```bash\nnpm create hono\n```\n',
     digest: {
-        schemaVersion: 'readme/1',
-        provenance: { status: 'ok', promptVersion: 'r1', generatedAt: new Date().toISOString() },
-        summary: '这份 README 信息密度偏低，大部分实质内容外链到官方文档。',
-        quality: { level: 'ok', issues: ['Quick Start 只有一行命令', '无中间件示例'] },
-        sections: [
-          { heading: 'Quick Start', ref: 'README.md#L40-L47', digest: '仅给出一条脚手架命令。', important: true },
-          { heading: 'Features', ref: 'README.md#L1-L33', digest: '列出路由、轻量、多运行时等特性。', important: false },
-        ],
-      },
+      schemaVersion: 'readme/1',
+      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString() },
+      sections: [
+        { heading: 'Quick Start', ref: 'README.md#L40-L47', digest: '仅给出一条脚手架命令。', important: true },
+        { heading: 'Features', ref: 'README.md#L1-L33', digest: '列出路由、轻量、多运行时等特性。', important: false },
+      ],
+    },
   },
   skipReason: null,
   notes: [],
@@ -321,9 +321,7 @@ const VIEW_ZH = {
     text: '# Commander.js 中文文档\n\n一个命令行接口的完整解决方案。\n',
     digest: {
       schemaVersion: 'readme/1',
-      provenance: { status: 'ok', promptVersion: 'r1', generatedAt: new Date().toISOString() },
-      summary: '中文 README 同样偏薄，安装说明之外几乎无用法细节。',
-      quality: { level: 'thin', issues: ['缺少参数说明'] },
+      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString() },
       sections: [{ heading: '安装', ref: null, digest: '一行 npm 安装命令。', important: true }],
     },
   },
@@ -346,8 +344,8 @@ test('前端：中文 README 也要被导读（不再因为语言而跳过）', 
   await flush();
 
   const text = node('#stage').collectText();
-  assert.match(text, /中文 README 同样偏薄/, '中文 README 同样要生成导读，不能因为语言而跳过');
-  assert.match(text, /缺少参数说明/, '中文 README 的质量缺陷也要指出');
+  assert.match(text, /一行 npm 安装命令/, '中文 README 同样要生成章节目录');
+  assert.match(text, /必看/, '关键章节应标注');
   assert.match(text, /一个命令行接口的完整解决方案/, '原文仍可展开查看');
 });
 
@@ -573,4 +571,44 @@ test('前端：标星切换后星数当场 ±1，不靠重新加载', async () =
   const after = node('#stage').collectText();
   assert.match(after, /\b6\b/, `标星成功后星数应立刻变成 6，实际：${after.slice(0, 90)}`);
   assert.match(after, /★/, '按钮状态应切换为已标星');
+});
+
+
+test('前端：文件区按目录层级展开，而不是一把平铺', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  const TREE = {
+    ref: 'main',
+    truncated: false,
+    total: 5,
+    entries: [
+      { path: 'src', type: 'dir', size: null },
+      { path: 'src/index.ts', type: 'file', size: 2048 },
+      { path: 'src/router', type: 'dir', size: null },
+      { path: 'src/router/trie.ts', type: 'file', size: 4096 },
+      { path: 'README.md', type: 'file', size: 3600 },
+    ],
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/tree')) return { ok: true, status: 200, json: async () => TREE };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?tree=1`);
+  await flush();
+  await flush();
+
+  const treeText = node('#stage').collectText();
+  // 顶层目录默认展开，二级目录默认折叠——仓库大时全展开会瞬间刷出上千行
+  assert.match(treeText, /▾ ?src/, '顶层目录默认展开（带 ▾）');
+  assert.match(treeText, /\bindex\.ts\b/, '已展开目录下的文件应可见（树里只显示文件名）');
+  assert.match(treeText, /▸ ?router/, '二级目录默认折叠（带 ▸，只显示目录名）');
+  assert.ok(!/trie\.ts/.test(treeText), '折叠目录里的文件不应直接出现');
+  assert.match(treeText, /README\.md/, '顶层文件应可见');
 });

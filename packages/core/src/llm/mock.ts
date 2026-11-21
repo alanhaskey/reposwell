@@ -49,6 +49,8 @@ export function mockBriefContent(profile: Profile, evidence: readonly Evidence[]
     identity: {
       oneLiner: `${firstTopic}方向的开源项目，面向需要该能力的开发者`,
       about: profile.facts.description ?? null,
+      summary: `${profile.subject.fullName} 是一个 ${firstTopic} 方向的开源项目。`
+        + '本段由 mock provider 生成，仅用于打通管线，不代表真实分析。',
       kind,
       problemsSolved: [`提供 ${firstTopic} 相关能力`],
       notFor: ['需要开箱即用完整产品形态的场景'],

@@ -96,6 +96,20 @@ async function main(): Promise<number> {
   return 0;
 }
 
+function wrapText(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const ch of text) {
+    line += ch;
+    if (line.length >= width) {
+      out.push(line);
+      line = '';
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
 const VERDICT_LABEL: Record<string, string> = {
   worth: '值得看',
   watch: '观望',
@@ -112,6 +126,10 @@ function render(view: RepoView): void {
 
   out.push(`${subject.fullName}  ${brief?.content.identity.oneLiner ?? facts.description ?? ''}`.trimEnd());
   if (brief?.content.identity.about) out.push(`关于  ${brief.content.identity.about}`);
+  if (brief?.content.identity.summary) {
+    out.push('');
+    for (const line of wrapText(brief.content.identity.summary, 72)) out.push(`  ${line}`);
+  }
   out.push('');
 
   if (brief) {
@@ -172,9 +190,9 @@ function render(view: RepoView): void {
   if (readme) {
     out.push(`README  ${readme.path} · ${(profile.quality.readmeBytes / 1024).toFixed(1)} KB · ${readme.lang}`);
     const d = readme.digest;
-    if (d) {
-      out.push(`文档评估  ${d.quality.level}${d.quality.issues.length > 0 ? ` — ${d.quality.issues.join('；')}` : ''}`);
-      out.push(`导读  ${d.summary}`);
+    if (d && d.sections.length > 0) {
+      const key = d.sections.filter((x) => x.important).map((x) => x.heading);
+      if (key.length > 0) out.push(`必看章节  ${key.slice(0, 4).join('、')}`);
     }
   }
   if (brief) {

@@ -117,6 +117,8 @@ export interface Identity {
   oneLiner: string;
   /** 卡片副标题：仓库自述描述的中文版。无描述时为 null。 */
   about?: string | null;
+  /** 项目总结段落：3–6 句讲清「做什么、给谁用、怎么上手、门槛在哪」。 */
+  summary?: string;
   kind: 'framework' | 'library' | 'cli' | 'app' | 'template' | 'dataset' | 'spec' | 'plugin' | 'other';
   problemsSolved: string[];
   notFor: string[];
@@ -137,7 +139,7 @@ export interface BriefContent {
     docsQuality: 'thin' | 'ok' | 'rich';
     breakingChangeRisk: 'low' | 'medium' | 'high';
   };
-  alternatives: { name: string; whenBetter: string }[];
+  alternatives: { name: string; whenBetter: string; repo?: string | null }[];
   verdict: { label: VerdictLabel; reason: string; bestFor?: string };
   warnings: string[];
   citations: Citation[];
@@ -172,11 +174,10 @@ export interface ReadmeSectionDigest {
   important: boolean;
 }
 
+/** README 章节目录。只做导航，不评价文档质量。 */
 export interface ReadmeDigest {
   schemaVersion: 'readme/1';
   provenance: Provenance;
-  summary: string;
-  quality: { level: 'thin' | 'ok' | 'rich'; issues: string[] };
   sections: ReadmeSectionDigest[];
 }
 

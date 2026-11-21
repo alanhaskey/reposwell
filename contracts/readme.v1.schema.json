@@ -1,52 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github-assistant.local/contracts/readme.v1.schema.json",
-  "title": "ReadmeDigest v1 — README 导读（独立并行任务）",
-  "description": "与 brief 并行生成：输入只有 README 章节，输出是逐节中文导语 + 对 README 本身的可用性评估。刻意不复用 brief 的结论——那样等于让第二个模型读二手中介，既贵又失准。",
+  "title": "ReadmeOutline v1 — README 章节目录",
+  "description": "只做章节导读，不评价文档好坏。评判 README 写得如何对使用者没有价值——他要的是「项目是什么」和「哪一节值得看」。",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
-    "summary",
-    "quality",
     "sections"
   ],
   "properties": {
     "schemaVersion": {
       "const": "readme/1"
-    },
-    "summary": {
-      "type": "string",
-      "minLength": 20,
-      "maxLength": 280,
-      "description": "两到三句话：这份 README 讲了什么、信息密度如何、最该看哪一节。不要复述项目定位（brief 已有），重点是「怎么读它」。"
-    },
-    "quality": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "level",
-        "issues"
-      ],
-      "properties": {
-        "level": {
-          "enum": [
-            "thin",
-            "ok",
-            "rich"
-          ],
-          "description": "thin=几乎没有可用信息（只有标题/徽章/一行描述）；ok=能看懂但缺关键环节；rich=安装、用法、限制都讲清楚了。"
-        },
-        "issues": {
-          "type": "array",
-          "maxItems": 5,
-          "items": {
-            "type": "string",
-            "maxLength": 70
-          },
-          "description": "这份 README 自己缺什么，例如「没有安装步骤」「缺少失败场景说明」。中文写，必须具体。"
-        }
-      }
     },
     "sections": {
       "type": "array",

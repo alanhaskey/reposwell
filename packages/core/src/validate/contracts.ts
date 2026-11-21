@@ -147,8 +147,9 @@ export interface GateResult {
  * v1.1.0：新增 quote 一致性、能力项证据种类限制；prompt 增加 3b/3c 规则。
  * v1.1.1：状态判定移到置信度钳制之后；重试只针对模型可修的问题。
  * v1.2.0：新增 identity.about；全中文规则 + 中英混杂 lint；verdict 三档口径写入 prompt。
+ * v1.3.0：新增 identity.summary（项目总结段落）；readme 契约去掉质量评判。
  */
-export const PROMPT_VERSION = 'brief-v1.2.0';
+export const PROMPT_VERSION = 'brief-v1.3.0';
 
 /** 每轮校验的问题汇总，供 repair 循环拼进下一轮提示。 */
 export function gate(content: BriefContent, ctx: GateContext): GateResult {

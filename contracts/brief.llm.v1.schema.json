@@ -23,6 +23,7 @@
       "required": [
         "oneLiner",
         "about",
+        "summary",
         "kind",
         "problemsSolved",
         "notFor"
@@ -41,6 +42,12 @@
           ],
           "maxLength": 90,
           "description": "卡片副标题：把仓库自述描述翻成中文，一句话，≤ 40 汉字。仓库没有描述时为 null。"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 420,
+          "description": "项目总结段落（3–6 句）：这个项目是做什么的、面向谁、核心能力、怎么用起来、有什么门槛。这是读者看到的第一段完整说明，必须能独立读懂。禁止评价好坏，禁止复述 README 结构。"
         },
         "kind": {
           "enum": [
@@ -194,6 +201,14 @@
             "type": "string",
             "maxLength": 100,
             "description": "可判定的条件句，禁用「视情况而定」。"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+            "description": "该同类项目的 owner/repo，仅在你确信时填写；不确定填 null。填了会让用户点一下直接跳到本工具里分析它，比让用户再去搜一次有价值。"
           }
         }
       }

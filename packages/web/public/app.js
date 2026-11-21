@@ -44,6 +44,7 @@ const state = {
   inbox: null,
   inboxOpen: false,
   tree: null,
+  treeOpen: new Set(),
   treeFilter: '',
   treeFilterInput: null,
   trendMode: 'trending',
@@ -243,10 +244,17 @@ function renderHero(view) {
   hero.append(el('div', { class: 'hero-meta', text: meta.join(' · ') }));
 
 
-  if (facts.topics?.length) {
-    hero.append(el('div', { class: 'topics' },
-      facts.topics.slice(0, 12).map((t) => el('span', { class: 'tag', text: t }))));
-  }
+  const tags = el('div', { class: 'topics' });
+  for (const t of (facts.topics ?? []).slice(0, 12)) tags.append(el('span', { class: 'tag', text: t }));
+
+  // 协议挪到顶部：它是一眼判断项，不该占一个独立版块
+  const lic = profile.license;
+  const riskCls = lic.risk === 'high' ? 'risk-high' : lic.risk === 'caution' ? 'risk-caution' : 'risk-none';
+  tags.append(el('span', { class: `lic-chip sm ${riskCls} tip`, tabindex: '0' },
+    lic.spdx ?? '未声明',
+    el('span', { class: 'tip-pop', text: lic.summary ?? lic.reason ?? '' })));
+  hero.append(tags);
+
   return hero;
 }
 
@@ -279,28 +287,68 @@ function renderVerdict(brief, profile) {
   return wrap;
 }
 
-function renderCaps(brief, subject) {
+/** 读者第一眼要的是「这项目是做什么的」，而不是判断结论。 */
+function renderSummary(brief) {
+  const text = brief.content.identity.summary;
+  if (!text) return null;
+  return el('section', { class: 'summary-block' },
+    el('div', { class: 'section-head' }, el('h2', { text: '项目介绍' })),
+    el('p', { class: 'summary-text', text }),
+  );
+}
+
+function renderAlternatives(brief) {
+  const c = brief.content;
+  if (c.alternatives.length === 0) return null;
+
+  return el('section', { class: 'section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: '同类' }),
+      el('span', { class: 'count', text: '点击直接分析' })),
+    ...c.alternatives.map((a) =>
+      el('button', {
+        class: 'alt alt-btn',
+        title: a.repo ? `分析 ${a.repo}` : `在 GitHub 上搜索 ${a.name}`,
+        onclick: () => {
+          if (a.repo) {
+            setMode('repo');
+            load(a.repo);
+          } else {
+            // 模型没给出确定的 owner/repo 时，退回站内搜索，绝不猜一个链接
+            window.open(`https://github.com/search?q=${encodeURIComponent(a.name)}&type=repositories`, '_blank', 'noreferrer');
+          }
+        },
+      },
+        el('span', { class: 'alt-name', text: a.name }),
+        el('span', { class: 'alt-why', text: a.whenBetter }),
+      )),
+  );
+}
+
+function renderWarnings(brief) {
+  const c = brief.content;
+  if (c.warnings.length === 0) return null;
+  return el('section', { class: 'section' },
+    el('div', { class: 'section-head' }, el('h2', { text: '注意' })),
+    ...c.warnings.map((w) => el('div', { class: 'warn', text: w })));
+}
+
+function renderCaps(brief) {
   const c = brief.content;
   if (c.capabilities.length === 0) return null;
 
+  // 每条能力只保留「名称 + 一句说明」。
+  // 原先每条挂一串 #L1-L17 的跳转 chip：读者并不想去核对行号，反而把版面切碎了。
+  // 引用数据仍在 brief 里，供校验与 agent 使用。
   return el('section', { class: 'section' },
     el('div', { class: 'section-head' },
       el('h2', { text: '能力' }),
       el('span', { class: 'count', text: String(c.capabilities.length) })),
-    ...c.capabilities.map((cap) => {
-      const refs = cap.citations.map((id) => c.citations.find((x) => x.id === id)).filter(Boolean);
-      return el('div', { class: 'cap' },
-        el('div', { class: 'cap-top' },
-          el('span', { class: 'cap-name', text: cap.name }),
-          el('span', { class: 'cap-detail', text: cap.detail })),
-        refs.length > 0
-          ? el('div', { class: 'refs' }, refs.map((r) =>
-              el('a', { class: 'ref', href: citeUrl(r.ref, subject), target: '_blank', rel: 'noreferrer', tabindex: '0' },
-                shortRef(r.ref),
-                el('span', { class: 'ref-pop', text: r.quote }))))
-          : null,
-      );
-    }),
+    el('div', { class: 'cap-list' }, c.capabilities.map((cap) =>
+      el('div', { class: 'cap' },
+        el('span', { class: 'cap-name', text: cap.name }),
+        el('span', { class: 'cap-detail', text: cap.detail }),
+      ))),
   );
 }
 
@@ -318,10 +366,82 @@ async function loadTree(target) {
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     state.tree = { loading: false, entries: body.entries ?? [], error: null, truncated: body.truncated };
+    // 默认只展开顶层目录：仓库大时全展开会瞬间刷出上千行
+    state.treeOpen = new Set(
+      (body.entries ?? [])
+        .filter((e) => e.type === 'dir' && !e.path.includes('/'))
+        .map((e) => e.path),
+    );
   } catch (err) {
     state.tree = { loading: false, entries: [], error: err?.message ?? '加载失败', truncated: false };
   }
   paintTree();
+}
+
+/** 把扁平的路径列表还原成目录树。 */
+function buildTree(entries) {
+  const root = { children: new Map() };
+
+  for (const entry of entries) {
+    const parts = entry.path.split('/');
+    let node = root;
+
+    for (let i = 0; i < parts.length; i++) {
+      const name = parts[i];
+      const isLast = i === parts.length - 1;
+      const fileHere = isLast && entry.type === 'file';
+
+      let child = node.children.get(name);
+      if (!child) {
+        child = {
+          name,
+          path: parts.slice(0, i + 1).join('/'),
+          isDir: !fileHere,
+          size: fileHere ? entry.size : null,
+          children: new Map(),
+        };
+        node.children.set(name, child);
+      }
+      if (fileHere) {
+        child.isDir = false;
+        child.size = entry.size;
+      }
+      node = child;
+    }
+  }
+  return root;
+}
+
+function paintNode(node, depth, container) {
+  const kids = [...node.children.values()].sort((a, b) =>
+    a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1);
+
+  for (const kid of kids) {
+    const open = state.treeOpen.has(kid.path);
+    const indent = 6 + depth * 14;
+
+    container.append(el('button', {
+      class: `tree-row${kid.isDir ? ' is-dir' : ''}`,
+      style: `padding-left:${indent}px`,
+      onclick: () => {
+        if (!kid.isDir) {
+          openFile(state.active, kid.path);
+          return;
+        }
+        if (open) state.treeOpen.delete(kid.path);
+        else state.treeOpen.add(kid.path);
+        paintTree();
+      },
+    },
+      el('span', { class: 'tree-caret', text: kid.isDir ? (open ? '▾' : '▸') : '' }),
+      el('span', { class: 'tree-path', text: kid.name }),
+      kid.size !== null && kid.size !== undefined
+        ? el('span', { class: 'tree-size', text: formatSize(kid.size) })
+        : null,
+    ));
+
+    if (kid.isDir && open) paintNode(kid, depth + 1, container);
+  }
 }
 
 function paintTree() {
@@ -330,47 +450,48 @@ function paintTree() {
   const t = state.tree;
 
   if (!t || t.loading) {
-    treeListEl.append(el('div', { class: 'skeleton' }, el('div', { class: 'sk sk-line', style: 'width:60%' })),
-      el('div', { class: 'sk sk-line', style: 'width:45%' }));
+    treeListEl.append(el('div', { class: 'skeleton', style: 'padding:8px' },
+      el('div', { class: 'sk sk-line', style: 'width:60%' }),
+      el('div', { class: 'sk sk-line', style: 'width:45%' })));
     return;
   }
   if (t.error) {
-    treeListEl.append(el('div', { class: 'notice', text: t.error }));
+    treeListEl.append(el('div', { class: 'notice', style: 'padding:8px' }, t.error));
     return;
   }
 
   const q = (state.treeFilter ?? '').trim().toLowerCase();
-  const files = t.entries.filter((e) => !q || e.path.toLowerCase().includes(q));
-  const limit = 150;
-  const shown = files.slice(0, limit);
 
-  if (files.length === 0) {
-    treeListEl.append(el('div', { class: 'empty', text: '无匹配文件' }));
+  // 有筛选条件时退化为平铺列表：在树里做过滤会把父级路径也藏起来，反而难找
+  if (q !== '') {
+    const files = t.entries.filter((e) => e.path.toLowerCase().includes(q));
+    if (files.length === 0) {
+      treeListEl.append(el('div', { class: 'empty', style: 'padding:8px', text: '无匹配文件' }));
+      return;
+    }
+    const limit = 150;
+    for (const entry of files.slice(0, limit)) {
+      treeListEl.append(el('button', {
+        class: `tree-row${entry.type === 'dir' ? ' is-dir' : ''}`,
+        onclick: () => {
+          if (entry.type === 'dir') return;
+          openFile(state.active, entry.path);
+        },
+      },
+        el('span', { class: 'tree-caret' }),
+        el('span', { class: 'tree-path', text: entry.path }),
+        entry.size ? el('span', { class: 'tree-size', text: formatSize(entry.size) }) : null,
+      ));
+    }
+    if (files.length > limit) {
+      treeListEl.append(el('div', { class: 'tree-more', text: `还有 ${files.length - limit} 项，继续输入以缩小范围` }));
+    }
     return;
   }
 
-  treeListEl.append(el('div', { class: 'tree' }, shown.map((entry) =>
-    el('button', {
-      class: `tree-row${entry.type === 'dir' ? ' is-dir' : ''}`,
-      onclick: () => {
-        if (entry.type === 'dir') {
-          state.treeFilter = entry.path + '/';
-          if (state.treeFilterInput) state.treeFilterInput.value = state.treeFilter;
-          paintTree();
-        } else {
-          openFile(state.active, entry.path);
-        }
-      },
-    },
-      el('span', { class: 'tree-path', text: entry.path }),
-      entry.size !== null && entry.size !== undefined && entry.type === 'file'
-        ? el('span', { class: 'tree-size', text: formatSize(entry.size) })
-        : null,
-    ))));
+  const root = buildTree(t.entries);
+  paintNode(root, 0, treeListEl);
 
-  if (files.length > limit) {
-    treeListEl.append(el('div', { class: 'tree-more', text: `还有 ${files.length - limit} 项，继续输入以缩小范围` }));
-  }
   if (t.truncated) {
     treeListEl.append(el('div', { class: 'tree-more', text: '仓库文件过多，列表已截断' }));
   }
@@ -489,12 +610,6 @@ function renderReleases(profile) {
 
 // ── README ──────────────────────────────────────────────────
 
-const QUALITY_TEXT = {
-  thin: ['信息很薄', 'risk-high'],
-  ok: ['信息一般', 'risk-caution'],
-  rich: ['信息完整', 'risk-none'],
-};
-
 function renderReadmeSection(readme, subject) {
   const d = readme.digest;
   const section = el('section', { class: 'section readme-section' },
@@ -502,33 +617,19 @@ function renderReadmeSection(readme, subject) {
       el('h2', { text: 'README' }),
       el('span', { class: 'count', text: readme.path })));
 
-  if (d) {
-    const [qlabel, qcls] = QUALITY_TEXT[d.quality.level] ?? ['', ''];
-    const card = el('div', { class: 'digest' },
-      el('div', { class: 'digest-top' },
-        el('span', { class: `lic-chip ${qcls}`, text: qlabel }),
-        el('span', { class: 'digest-note', text: '模型对这份文档本身的评估' })),
-      el('p', { class: 'digest-summary', text: d.summary }));
-    if (d.quality.issues.length > 0) {
-      card.append(el('div', { class: 'digest-issues' },
-        d.quality.issues.map((i) => el('div', { class: 'digest-issue', text: i }))));
-    }
-    section.append(card);
-
-    if (d.sections.length > 0) {
-      section.append(el('div', { class: 'toc' }, d.sections.map((s) =>
-        el('button', {
-          class: `toc-row${s.important ? ' is-key' : ''}`,
-          title: '跳到原文对应位置',
-          onclick: () => scrollToHeading(s.heading),
-        },
-          el('span', { class: 'toc-head', text: s.heading }),
-          el('span', { class: 'toc-digest', text: s.digest }),
-          s.important ? el('span', { class: 'toc-key', text: '必看' }) : null,
-        ))));
-    }
-  } else {
-    section.append(el('div', { class: 'empty', text: '未生成导读（未配置模型或解析失败）' }));
+  // 这里只做「章节导航 + 原文」，不再评价文档写得好不好——
+  // 读者要的是项目信息，不是对文档的评分。
+  if (d && d.sections.length > 0) {
+    section.append(el('div', { class: 'toc' }, d.sections.map((s) =>
+      el('button', {
+        class: `toc-row${s.important ? ' is-key' : ''}`,
+        title: '跳到原文对应位置',
+        onclick: () => scrollToHeading(s.heading),
+      },
+        el('span', { class: 'toc-head', text: s.heading }),
+        el('span', { class: 'toc-digest', text: s.digest }),
+        s.important ? el('span', { class: 'toc-key', text: '必看' }) : null,
+      ))));
   }
 
   if (readme.images?.length > 0) {
@@ -599,27 +700,20 @@ function renderDetail(view) {
   const { profile, brief } = view;
   const wrap = el('div', { class: 'detail' });
 
+  // 阅读顺序 = 读者的提问顺序：
+  // 这是什么（hero）→ 具体做什么（总结）→ 值不值得用（判断）→ 能力/同类 → 文件/发布 → README → 注意
   wrap.append(renderHero(view));
 
   if (brief) {
+    const summary = renderSummary(brief);
+    if (summary) wrap.append(summary);
     wrap.append(renderVerdict(brief, profile));
-    const caps = renderCaps(brief, profile.subject);
+
+    const caps = renderCaps(brief);
     if (caps) wrap.append(caps);
 
-    const c = brief.content;
-    if (c.alternatives.length > 0) {
-      wrap.append(el('section', { class: 'section' },
-        el('div', { class: 'section-head' }, el('h2', { text: '同类' })),
-        ...c.alternatives.map((a) =>
-          el('div', { class: 'alt' },
-            el('span', { class: 'alt-name', text: a.name }),
-            el('span', { class: 'alt-why', text: a.whenBetter })))));
-    }
-    if (c.warnings.length > 0) {
-      wrap.append(el('section', { class: 'section' },
-        el('div', { class: 'section-head' }, el('h2', { text: '警告' })),
-        ...c.warnings.map((w) => el('div', { class: 'warn', text: w }))));
-    }
+    const alts = renderAlternatives(brief);
+    if (alts) wrap.append(alts);
   } else if (view.skipReason === 'no_llm') {
     wrap.append(el('div', { class: 'verdict-card' },
       el('div', { class: 'verdict-top' },
@@ -629,12 +723,16 @@ function renderDetail(view) {
 
   wrap.append(el('div', { class: 'two-col' },
     renderTreeSection(profile),
-    el('div', { class: 'col-stack' },
-      renderLicenseBox(profile),
-      renderReleases(profile))));
+    el('div', { class: 'col-stack' }, renderReleases(profile))));
 
   if (view.readme) {
     wrap.append(renderReadmeSection(view.readme, profile.subject));
+  }
+
+  // 警告放最后：它是「补充注意」，不该抢在能力与同类前面
+  if (brief) {
+    const warnings = renderWarnings(brief);
+    if (warnings) wrap.append(warnings);
   }
 
   return wrap;

@@ -14,25 +14,23 @@ import { termMapPrompt } from '../rules/chinese.ts';
 import { validateReadmeDigest } from '../validate/contracts.ts';
 import type { Profile, ReadmeDigest, ReadmeSectionDigest } from '../types/domain.ts';
 
-export const README_PROMPT_VERSION = 'readme-v1.0.0';
+export const README_PROMPT_VERSION = 'readme-v2.0.0';
 
 const MAX_ATTEMPTS = 2;
 /** 送给模型的 README 原文预算：导读只需看懂每节讲什么，不必逐字。 */
 const SECTION_CHARS = 700;
 const TOTAL_CHARS = 9_000;
 
-const SYSTEM = `你为中文开发者写 README 导读。目标不是复述项目，而是让读者知道「这份文档该怎么读、哪里有坑」。
+const SYSTEM = `你为中文开发者做 README 章节目录。**只做导航，不评价文档写得好不好**——读者关心的是「哪一节值得看」，而不是对文档的评分。
 
 规则：
 1. sections[].heading 必须逐字照抄给定清单里的标题，不得改写、不得翻译、不得新增清单外的标题。
-2. sections[].digest 是这一节的中文一句话（≤ 40 字），说明它讲了什么。
+2. sections[].digest 是这一节的中文一句话（≤ 40 字），说明它讲了什么内容，供读者决定要不要点开。
 3. important = true 仅限「不看会踩坑」的章节：安装步骤、已知限制、破坏性变更、迁移指南、安全注意。其余为 false。
-4. summary 用两到三句话讲清：这份 README 的信息密度如何、最该先看哪一节。不要重复项目定位。
-5. quality.level：thin=几乎没有可用信息；ok=能看懂但缺关键环节；rich=安装、用法、限制都讲清楚。
-6. quality.issues 写这份 README **自己缺什么**，必须具体（「没有安装步骤」可以；「不够详细」不行）。每条不超过 30 字，最多 4 条；没有明显缺失时给空数组。
-7. 全中文，术语按映射本地化：${termMapPrompt()}
+4. 全中文，术语按映射本地化：${termMapPrompt()}
    专有名词与通用缩写保留（GitHub、MIT、TypeScript、API、CLI、SDK、LLM 等）。
-8. 只返回一个 JSON 对象，符合给定 schema，不要 markdown 围栏。`;
+5. 只返回一个 JSON 对象，符合给定 schema，不要 markdown 围栏。
+6. 不要输出任何关于文档质量、篇幅、完整性的评价。`;
 
 interface SectionInput {
   heading: string;
@@ -65,8 +63,6 @@ ${JSON.stringify(payload, null, 1)}`;
 
 const SCHEMA_HINT = `{
   "schemaVersion": "readme/1",
-  "summary": "<两到三句中文总结，不超过 200 字>",
-  "quality": { "level": "thin 或 ok 或 rich", "issues": ["<具体缺失，没有就空数组>"] },
   "sections": [
     { "heading": "<必须与输入 JSON 里某个 heading 完全一致>", "ref": null, "digest": "<中文一句话，不超过 40 字>", "important": false }
   ]
@@ -145,10 +141,6 @@ export async function analyzeReadme(
       continue;
     }
 
-    for (const hit of lintChinese(parsed.summary)) {
-      fixes.push(`总结中英混杂：${hit.term}→${hit.suggestion}`);
-    }
-
     return {
       digest: {
         schemaVersion: 'readme/1',
@@ -164,8 +156,6 @@ export async function analyzeReadme(
           cacheHit: false,
           degradeReason: fixes.length > 0 ? fixes.slice(0, 3).join('; ') : null,
         },
-        summary: parsed.summary,
-        quality: parsed.quality,
         sections: sectionsOut,
       },
       issues: [...issues, ...fixes],
