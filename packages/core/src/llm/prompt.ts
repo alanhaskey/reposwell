@@ -22,6 +22,8 @@ const SYSTEM = `你是一名为中文开发者做技术调研的资深工程师�
 1. 只依据「证据表」下结论。证据表没写的能力，不要推断、不要用常识补齐。
 2. 每条 capabilities 必须挂 citations，且 citation id 必须真实存在于 citations 数组中。
 3. citations[].ref 必须逐字复制证据表里的 ref 字符串（例如 README.md#L12-L40）。不得自造路径、不得改写行号。
+3b. citations[].quote 必须是该 ref 下真实存在的原文摘录，可截断但不得改写、拼接或转述。系统会逐条比对，对不上即判为编造。
+3c. capabilities 只能引用 README 或 manifest 类证据。topics（主题标签）和仓库描述无法支撑能力断言，不要拿它们当依据。
 4. 不要在自由文本里写 star 数、fork 数、贡献者数、提交频率等数字。这些由系统单独展示，你写进 detail/reason 会与系统数字冲突，属于污染。
 5. identity.oneLiner 必须回答「是什么 + 给谁用」，一句话说完，不超 60 字。禁用：强大的、优秀的、一站式、致力于、旨在、高效便捷、全新的。
 6. identity.notFor 必须具体可判定。「需要开箱即用的全栈脚手架」可以；「不适合所有人」不行。

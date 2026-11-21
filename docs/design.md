@@ -66,6 +66,8 @@ GitHub ──► profile/1        （纯程序：subject / health / quality / li
 |---|---|---|
 | 引用完整性 | citation id 不悬空；无证据的能力项直接移除 | `悬空的 citation id 会被摘掉` |
 | 出处真实性 | `citation.ref` 必须逐字来自输入证据表，否则判为**自造出处** | `自造出处的 citation 会被清除` |
+| 摘录真实性 | `citation.quote` 必须真实存在于被引证据中（抹空白后比对） | `citation 摘录与出处不符会被判为编造原文` |
+| 证据力 | 能力项不得只由 topics / 仓库描述支撑 | `能力项不得只靠 topics 标签支撑` |
 | 置信度钳制 | README < 1500B、证据 < 3 条、无 manifest 佐证时逐级压低 | `README 过薄时置信度被钳到 0.5` |
 | 空话 lint | oneLiner 长度合法但零信息（"一个强大的…"）单独判废 | `空话句式能被识别` |
 
@@ -180,8 +182,11 @@ github_assistant/
 │  │  ├─ llm/{provider,deepseek,mock,prompt}.ts
 │  │  ├─ db/store.ts              # node:sqlite + 两级缓存
 │  │  └─ pipeline/{profile,analyze,run}.ts
-│  ├─ core/test/                  # 21 个用例
-│  └─ cli/src/index.ts            # ga analyze
+│  ├─ core/test/                  # 26 个用例
+│  ├─ cli/src/index.ts            # ga analyze
+│  ├─ server/src/index.ts         # Fastify：RepoView API + 静态托管
+│  └─ web/public/                 # 无构建前端（index.html / app.js / styles.css）
+├─ scripts/bench.ts               # 批量验收
 └─ docs/design.md
 ```
 
@@ -189,30 +194,46 @@ github_assistant/
 
 ---
 
-## 9. 验收状态
+## 9. 验收状态（真实模型已跑）
 
 | # | 门 | 状态 |
 |---|---|---|
-| 1 | 契约通过 | ✅ profile / brief / content 三份均通过 ajv |
+| 1 | 契约通过 | ✅ 三份契约均由 ajv 直接校验 |
 | 2 | 客观零错 | ✅ 实测 honojs/hono：star 33002、387 贡献者、12.7 提交/周 |
-| 3 | 引用可核 | ✅ 行号逐行对齐有单测兜底 |
+| 3 | 引用可核 | ✅ 行号逐行对齐 + quote 必须真实存在于被引证据（两道单测） |
 | 4 | 精确缓存 | ✅ 二次运行 `cacheHit=exact`、`tokensIn=0` |
-| 5 | README 级缓存 | ✅ 已实现（head 变 / blob 未变 → 复用） |
+| 5 | README 级缓存 | ✅ head 变 / blob 未变 → 复用结论 |
 | 6 | 降级可用 | ✅ 各支路均有 note 与回退 |
-| 7 | 中文 README | ✅ 实测 ruanyf/weekly 正确跳过 |
-| 8 | 性能 | ⏳ 未压测（需真实 LLM） |
+| 7 | 中文 README | ✅ 实测 ruanyf/weekly、tj/commander.js 正确跳过 |
+| 8 | 性能 | ✅ 17–29s/仓库（真实模型，含网络） |
 
-**尚未验证的关键一项**：真实模型下的幻觉率（验收门 #3 的实质指标）需要 DEEPSEEK_API_KEY 才能跑。当前 mock 只证明管线与闸门可用，不证明结论质量。
+### 真实模型基线（DeepSeek，8 仓库）
+
+| 指标 | 结果 |
+|---|---|
+| 成功 | 7 ok / 0 degraded / 0 failed |
+| 中文跳过 | 1（commander.js 自带 `Readme_zh-CN.md`） |
+| 需重试 | 1（修复前）→ **0**（补 prompt 3b/3c 与重试判据后） |
+| 平均置信 | 0.73 → 0.78 |
+| 单仓耗时 | 17–32s |
+
+结论质量抽样（人工核对）：
+
+- `tj/co` → **skip**，理由「README 自述为通向 async/await 的过渡方案，能力已被原生语法覆盖」——这是从 README 推断出的真实洞察，不是复述。
+- `isaacs/once` → worth，但主动附警告「证据仅覆盖 README 与 package.json，活跃度与生态影响未评估」。
+- `sindresorhus/p-tap` → watch，理由点到「定位是小补丁、可替代性强」。
+
+`insufficient` 的真实触发未在 8 个仓库中出现（这些仓库的 README 虽然短，但足以描述定位）。该路径由集成测试兜底：薄 README + 模型强行给 0.95 自信时，产物被钳到 ≤0.5、状态降为 `degraded`。
 
 ---
 
 ## 10. 已知差距（下一轮优先）
 
-1. **真实模型未跑过** — 没有 key，`brief` 的质量与修复率均未知。这是当前最大未知。
-2. **profile 未做 TTL 缓存** — 每次运行都重拉 ~7 次请求。配 token 后无感，匿名下每次都要吃配额。计划加 30 分钟 TTL。
-3. **readmes 表未存正文** — 复用结论时不需正文，但想 offline 重算或换 prompt 重跑就要重拉。
-4. **Web 与 server 未实现** — Phase 0 只交付 CLI，UI 待做。
-5. **`oneLiner` 上限 60 字** 尚未在真实模型上验证是否会挤压表达。
+1. **profile 未做 TTL 缓存** — 每次运行仍要 ~7 次 GitHub 请求。配 token 后无感，但重复分析同一仓库时是浪费。
+2. **`readmes` 表未存正文** — 换 prompt 重跑需要重新拉 README。
+3. **`insufficient` 缺真实样本** — 该路径只有集成测试覆盖，没有真实仓库触发过。
+4. **Web 无自动化测试** — 页面是无构建的原生实现，目前只有语法检查。
+5. **单机并发未限流** — 只有「同仓库 in-flight 合并」，多个不同仓库并发会同时打满 GitHub/模型配额。
 
 ---
 

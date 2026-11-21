@@ -5,16 +5,17 @@
 ## 现在能做什么
 
 ```bash
-export GITHUB_TOKEN=...        # 可选；不填走匿名配额（60 次/小时）
-export DEEPSEEK_API_KEY=...    # 不填则只产出客观档案，不生成解析结论
-
 pnpm ga analyze honojs/hono            # 中文解析
 pnpm ga analyze honojs/hono --json     # 完整 RepoView（profile + brief）
 pnpm ga analyze honojs/hono --force    # 忽略「自带中文 README 则跳过」
 pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 ```
 
-零构建：Node 25 直跑 `.ts`，唯一运行时依赖是 ajv。
+网页：`node packages/server/src/index.ts` → http://127.0.0.1:8787
+
+配置写在项目根 `.env`（见 `.env.example`），CLI 与服务启动时自动加载，shell 里 export 的值优先。
+
+零构建：Node 25 直跑 `.ts`，前端是原生 HTML/CSS/JS。运行时依赖只有 ajv 与 fastify。
 
 ## 设计上唯一重要的一件事
 
@@ -33,7 +34,8 @@ pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 
 ```bash
 pnpm typecheck   # tsc --noEmit
-pnpm test        # 21 个用例：契约、闸门、normalize 行号保真、指标、许可证
+pnpm test        # 26 个用例：契约、五道闸门、行号保真、指标、license、管线降级
+node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照表
 ```
 
 契约是唯一真源（`contracts/*.schema.json`），校验器直接跑在它上面，不复制 schema。
@@ -44,4 +46,6 @@ pnpm test        # 21 个用例：契约、闸门、normalize 行号保真、指
 
 ## 状态
 
-Phase 0（中文解析）已落地并联网验证。Web UI、Trending、OAuth 尚未实现。
+Phase 0（中文解析）已落地并接入真实模型验证：8 仓库平均置信 0.78，单仓 17–32s，修复后无重试。
+
+Trending、OAuth、推送尚未实现。

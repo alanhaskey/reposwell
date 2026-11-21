@@ -17,6 +17,7 @@ import { EVIDENCE, makeContent, makeProfile } from './fixtures.ts';
 
 const ctx = {
   allowedRefs: new Set(EVIDENCE.map((e) => e.ref)),
+  evidenceText: new Map(EVIDENCE.map((e) => [e.ref, e.text])),
   readmeBytes: 9000,
   fromManifest: true,
 };
@@ -112,4 +113,38 @@ test('lint：空话句式能被识别，具体描述不被误杀', () => {
   assert.ok(lintOneLiner('致力于让开发更高效').length > 0);
   assert.deepEqual(lintOneLiner('面向边缘运行时的极简 Web 框架，一套代码跑遍多运行时'), []);
   assert.ok(lintOneLiner('工具').length > 0, '只写「工具」两个字属于零信息');
+});
+
+test('闸门：citation 摘录与出处不符会被判为编造原文', () => {
+  const content = makeContent({
+    citations: [
+      { id: 0, kind: 'readme', ref: 'README.md#L1-L12', quote: '本项目内置了完整的服务端渲染与鉴权体系' },
+    ],
+    capabilities: [{ name: 'x', detail: 'y', citations: [0] }],
+  });
+  const result = gate(content, ctx);
+  assert.ok(
+    result.issues.some((i) => i.includes('摘录与出处不符')),
+    'quote 在证据里找不到，必须报出来',
+  );
+});
+
+test('闸门：能力项不得只靠 topics 标签支撑', () => {
+  const content = makeContent({
+    citations: [
+      { id: 0, kind: 'readme', ref: 'README.md#L1-L12', quote: 'widget 是一个组件工具箱。' },
+      { id: 1, kind: 'topics', ref: 'topics', quote: 'widgets, typescript' },
+    ],
+    capabilities: [
+      { name: '有实质证据', detail: 'a', citations: [0] },
+      { name: '仅标签支撑', detail: 'b', citations: [1] },
+    ],
+  });
+  const result = gate(content, ctx);
+  assert.deepEqual(
+    result.content.capabilities.map((c) => c.name),
+    ['有实质证据'],
+    'topics 无法证明能力断言，应移除该能力项',
+  );
+  assert.ok(result.issues.some((i) => i.includes('标签类证据')));
 });

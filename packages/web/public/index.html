@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ga</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <form id="search" class="bar">
+      <input
+        id="q"
+        name="q"
+        placeholder="owner/repo"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="仓库"
+      />
+      <button type="submit" aria-label="解析">↵</button>
+      <span id="dot" class="dot" aria-hidden="true"></span>
+    </form>
+
+    <main id="stage" aria-live="polite"></main>
+
+    <footer id="meta" class="meta"></footer>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

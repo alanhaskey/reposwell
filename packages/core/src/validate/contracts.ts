@@ -103,8 +103,22 @@ export function lintOneLiner(text: string): string[] {
 export interface GateContext {
   /** 输入证据表允许出现的 ref 全集。citation.ref 不在其中即视为自造出处。 */
   allowedRefs: ReadonlySet<string>;
+  /** ref → 证据原文，用于核对 quote 是否真的摘录自该处。 */
+  evidenceText: ReadonlyMap<string, string>;
   readmeBytes: number;
   fromManifest: boolean;
+}
+
+/**
+ * 能力项只能由「有描述力」的证据支撑。
+ * topics 是一串标签、meta 是一句仓库描述——它们无法证明「路线快」「类型推导好」这类断言。
+ * 仅校验 ref 是否合法挡不住这种引用，因为 topics 本身是合法 ref。
+ */
+const CAPABILITY_EVIDENCE_KINDS = new Set(['readme', 'readme_zh', 'manifest', 'tree', 'releases', 'issues']);
+
+/** 抹掉空白与 markdown 装饰后比较，容忍模型对换行/反引号的轻微改动。 */
+function normalizeForQuote(s: string): string {
+  return s.replace(/[\s`*_>#-]+/g, '').toLowerCase();
 }
 
 export interface GateResult {
@@ -112,15 +126,30 @@ export interface GateResult {
   status: BriefStatus;
   /** 校验过程中发现、已修复或不致命的问题，会写进 warnings 便于事后排查。 */
   issues: string[];
+  /**
+   * 其中「模型自己能改对」的那部分。只有这些才值得重跑模型。
+   * 置信度钳制是系统裁决，模型无从修改——为它重试三次等于白烧两轮 token。
+   */
+  repairable: string[];
   /** true = 结论不可信，调用方应丢弃 brief 只保留 profile。 */
   fatal: boolean;
 }
 
-export const PROMPT_VERSION = 'brief-v1.0.0';
+/**
+ * prompt 或闸门逻辑有实质改动时**必须** bump，否则旧结论会被当作有效缓存复用。
+ * v1.1.0：新增 quote 一致性、能力项证据种类限制；prompt 增加 3b/3c 规则。
+ * v1.1.1：状态判定移到置信度钳制之后；重试只针对模型可修的问题。
+ */
+export const PROMPT_VERSION = 'brief-v1.1.1';
 
 /** 每轮校验的问题汇总，供 repair 循环拼进下一轮提示。 */
 export function gate(content: BriefContent, ctx: GateContext): GateResult {
   const issues: string[] = [];
+  const repairable: string[] = [];
+  const note = (msg: string) => {
+    issues.push(msg);
+    repairable.push(msg);
+  };
   let fatal = false;
 
   // -- 1. citation id 唯一性：重复 id 会让引用指向歧义，直接重编号 --
@@ -132,7 +161,7 @@ export function gate(content: BriefContent, ctx: GateContext): GateResult {
   }
   if (duplicates > 0) {
     content.citations = content.citations.map((c, i) => ({ ...c, id: i }));
-    issues.push(`citations 存在 ${duplicates} 个重复 id，已重编号`);
+    note(`citations 存在 ${duplicates} 个重复 id，已重编号`);
   }
   const validIds = new Set(content.citations.map((c) => c.id));
 
@@ -141,20 +170,31 @@ export function gate(content: BriefContent, ctx: GateContext): GateResult {
   for (const cap of content.capabilities) {
     const resolved = cap.citations.filter((id) => validIds.has(id));
     if (resolved.length !== cap.citations.length) {
-      issues.push(`能力「${cap.name}」引用了不存在的 citation id`);
+      note(`能力「${cap.name}」引用了不存在的 citation id`);
     }
     if (resolved.length === 0) {
-      issues.push(`能力「${cap.name}」无可解析引用，已移除（不保留无证据的能力）`);
+      note(`能力「${cap.name}」无可解析引用，已移除（不保留无证据的能力）`);
       continue;
     }
     keptCapabilities.push({ ...cap, citations: resolved });
   }
   content.capabilities = keptCapabilities;
 
-  // -- 3. 出处必须来自证据表 --
+  // -- 3. quote 必须真的摘录自被引用的证据 --
+  for (const citation of content.citations) {
+    const source = ctx.evidenceText.get(citation.ref);
+    if (source === undefined) continue; // ref 本体是否合法由下一步判定
+    const q = normalizeForQuote(citation.quote);
+    if (q.length < 10) continue; // 太短无从核对，交给引用完整性
+    if (!normalizeForQuote(source).includes(q)) {
+      note(`citation 摘录与出处不符（疑似编造原文）：${citation.ref}`);
+    }
+  }
+
+  // -- 4. 出处必须来自证据表 --
   const forged = content.citations.filter((c) => !ctx.allowedRefs.has(c.ref));
   if (forged.length > 0) {
-    for (const f of forged) issues.push(`citation ref 不在证据表内（疑似自造）：${f.ref}`);
+    for (const f of forged) note(`citation ref 不在证据表内（疑似自造）：${f.ref}`);
     const forgedRefs = new Set(forged.map((c) => c.ref));
     content.citations = content.citations.filter((c) => !forgedRefs.has(c.ref));
     const remaining = new Set(content.citations.map((c) => c.id));
@@ -169,27 +209,37 @@ export function gate(content: BriefContent, ctx: GateContext): GateResult {
     }));
   }
 
+  // -- 5. 能力项不得由 topics / meta 这类无描述力的证据支撑 --
+  const kindById = new Map(content.citations.map((c) => [c.id, c.kind]));
+  content.capabilities = content.capabilities
+    .map((cap) => {
+      const usable = cap.citations.filter((id) => {
+        const kind = kindById.get(id);
+        return kind !== undefined && CAPABILITY_EVIDENCE_KINDS.has(kind);
+      });
+      if (usable.length !== cap.citations.length) {
+        note(`能力「${cap.name}」仅有标签类证据（topics/描述）支撑，已移除`);
+      }
+      return { ...cap, citations: usable };
+    })
+    .filter((cap) => cap.citations.length > 0);
+
   if (content.capabilities.length === 0) {
-    issues.push('所有能力项均缺少可解析证据，判断不可信');
+    note('所有能力项均缺少可解析证据，判断不可信');
     fatal = true;
   }
 
   // -- 4. 空话 lint --
   const emptyHits = lintOneLiner(content.identity.oneLiner);
   if (emptyHits.length > 0) {
-    issues.push(`一句话定位含空泛措辞：${emptyHits.join('、')}`);
+    note(`一句话定位含空泛措辞：${emptyHits.join('、')}`);
   }
-
-  // -- 5. 状态判定 --
-  let status: BriefStatus = 'ok';
-  if (content.verdict.label === 'insufficient') status = 'insufficient';
-  else if (issues.length > 0) status = 'degraded';
 
   // -- 6. 置信度钳制（模型无权自觉）--
   let cap = 1;
   if (ctx.readmeBytes < 1500) cap = Math.min(cap, 0.5);
   if (ctx.allowedRefs.size < 3) cap = Math.min(cap, 0.5);
-  if (status === 'insufficient') cap = Math.min(cap, 0.4);
+  if (content.verdict.label === 'insufficient') cap = Math.min(cap, 0.4);
   if (ctx.fromManifest === false) cap = Math.min(cap, 0.85);
   const clamped = Math.min(content.confidence, cap);
   if (clamped < content.confidence) {
@@ -197,10 +247,17 @@ export function gate(content: BriefContent, ctx: GateContext): GateResult {
     content.confidence = clamped;
   }
 
-  // -- 7. insufficient 时禁止强判断（schema 也有这道，这里保证语义一致）--
+  // -- 7. 状态判定必须放在钳制之后 --
+  // 早期版本把判定写在钳制之前，结果「置信度被压低」却仍然报 ok，
+  // 降级矩阵就此漏报——这类顺序错误不会报错，只会让状态说谎。
+  let status: BriefStatus = 'ok';
+  if (content.verdict.label === 'insufficient') status = 'insufficient';
+  else if (issues.length > 0) status = 'degraded';
+
+  // insufficient 时禁止强判断（schema 也有这道，这里保证语义一致）
   if (status === 'insufficient' && content.verdict.label !== 'insufficient') {
     content.verdict = { ...content.verdict, label: 'insufficient' };
   }
 
-  return { content, status, issues, fatal };
+  return { content, status, issues, repairable, fatal };
 }

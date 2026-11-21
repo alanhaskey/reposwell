@@ -134,8 +134,14 @@ export async function buildProfile(
     const zh = await client.getFileText(target.owner, target.name, zhEntry.path, branch);
     if (zh) {
       zhReadmeInfo = { path: zhEntry.path, text: zh.text };
+      const primaryLang = readmeLang;
       // 主 README 是英文但有中文版时，语言以中文版为准（决定是否跳过解析）
-      if (readmeLang !== 'zh') readmeLang = 'zh';
+      if (primaryLang !== 'zh') {
+        readmeLang = 'zh';
+        // 社区维护的译文常常滞后于英文原文，跳过解析时必须在界面上说清这件事，
+        // 否则用户会把一份过期文档当成项目现状。
+        notes.push(`主 README 为${primaryLang === 'en' ? '英文' : '非中文'}版，${zhEntry.path} 为中文译本，可能滞后于原文`);
+      }
     } else {
       notes.push(`检测到中文 README（${zhEntry.path}）但内容获取失败`);
     }

@@ -1,0 +1,128 @@
+/**
+ * HTTP 层。这里只做三件事：参数解析、调用 core、把错误变成结构化外壳。
+ * 任何业务判断都不许出现在此——否则 CLI 与 agent 就拿不到同样的行为。
+ */
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { join } from 'node:path';
+import { DeepSeekProvider, run } from '@ga/core';
+import type { LlmProvider, RepoView } from '@ga/core';
+
+interface HttpError extends Error {
+  statusCode?: number;
+  code?: string;
+}
+
+export interface ServerOptions {
+  llm?: LlmProvider | null;
+  token?: string | undefined;
+  logger?: boolean;
+}
+
+/**
+ * 同一仓库的并发解析合并成一次。
+ * 单用户场景下「双击按钮」是最常见的重复计费来源，用一个 in-flight 表就能挡掉。
+ */
+const inFlight = new Map<string, Promise<RepoView>>();
+
+function providerFromEnv(): LlmProvider | null {
+  const apiKey = process.env['DEEPSEEK_API_KEY'];
+  if (!apiKey) return null;
+  return new DeepSeekProvider({
+    apiKey,
+    ...(process.env['DEEPSEEK_BASE_URL'] ? { baseUrl: process.env['DEEPSEEK_BASE_URL'] } : {}),
+    ...(process.env['DEEPSEEK_MODEL'] ? { model: process.env['DEEPSEEK_MODEL'] } : {}),
+  });
+}
+
+/**
+ * 把 core 抛出的领域错误映射成可判定的 HTTP 语义。
+ * 不给 agent 留「500 到底是什么」这种模糊地带——它没法据此决定是重试还是换输入。
+ */
+function classify(err: HttpError): { status: number; code: string } {
+  if (typeof err.statusCode === 'number') {
+    return { status: err.statusCode, code: err.code ?? 'error' };
+  }
+  const m = err.message;
+  if (m.includes('仓库不存在')) return { status: 404, code: 'repo_not_found' };
+  if (m.includes('配额已耗尽')) return { status: 429, code: 'github_rate_limited' };
+  if (m.includes('无法识别目标') || m.includes('目标为空')) return { status: 400, code: 'invalid_target' };
+  if (m.includes('模型服务')) return { status: 502, code: 'llm_unavailable' };
+  return { status: 500, code: 'internal_error' };
+}
+
+export function buildServer(opts: ServerOptions = {}) {
+  const app = Fastify({
+    logger: opts.logger ?? false,
+    // 只信任本机代理，避免 X-Forwarded-For 被随意伪造
+    trustProxy: '127.0.0.1',
+  });
+
+  const llm = opts.llm !== undefined ? opts.llm : providerFromEnv();
+  const token = opts.token ?? process.env['GITHUB_TOKEN'];
+
+  app.setErrorHandler((err: HttpError, _req, reply) => {
+    const { status, code } = classify(err);
+    reply.status(status).send({ error: { code, message: err.message } });
+  });
+
+  app.register(fastifyStatic, {
+    root: join(import.meta.dirname, '..', '..', 'web', 'public'),
+    index: ['index.html'],
+  });
+
+  app.get('/api/v1/health', async () => ({
+    ok: true,
+    llm: llm ? llm.id : null,
+    githubAuthenticated: Boolean(token),
+  }));
+
+  app.get<{ Params: { owner: string; name: string }; Querystring: { refresh?: string } }>(
+    '/api/v1/repos/:owner/:name',
+    async (req) => {
+      const { owner, name } = req.params;
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      return load(`${owner}/${name}`, { noCache: refresh, force: false });
+    },
+  );
+
+  // 「生成精简介绍」按钮：中文 README 仓库也能强制解析一次
+  app.post<{ Params: { owner: string; name: string } }>(
+    '/api/v1/repos/:owner/:name/brief',
+    async (req) => {
+      const { owner, name } = req.params;
+      return load(`${owner}/${name}`, { noCache: true, force: true });
+    },
+  );
+
+  async function load(
+    target: string,
+    o: { noCache: boolean; force: boolean },
+  ): Promise<RepoView> {
+    const key = `${target}|${o.force}|${o.noCache}`;
+    const existing = inFlight.get(key);
+    if (existing) return existing;
+
+    const task = run(target, {
+      token,
+      llm,
+      noCache: o.noCache,
+      force: o.force,
+    }).finally(() => inFlight.delete(key));
+
+    inFlight.set(key, task);
+    return task;
+  }
+
+  return app;
+}
+
+const isMain = process.argv[1]?.endsWith('server/src/index.ts');
+if (isMain) {
+  const port = Number(process.env['GA_PORT'] ?? 8787);
+  const app = buildServer({ logger: true });
+  app.listen({ port, host: '127.0.0.1' }).catch((err) => {
+    app.log.error(err);
+    process.exit(1);
+  });
+}

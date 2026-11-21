@@ -7,6 +7,8 @@ export { Store } from './db/store.ts';
 export { GhClient } from './github/client.ts';
 export { resolveTarget } from './github/resolve.ts';
 export { DeepSeekProvider } from './llm/deepseek.ts';
+export { LlmError } from './llm/provider.ts';
+export type { LlmProvider, LlmRequest, LlmResponse } from './llm/provider.ts';
 export { MockProvider, autoMockProvider, mockBriefContent } from './llm/mock.ts';
 export { PROMPT_VERSION, validateProfile, validateBrief, validateBriefContent, lintOneLiner, gate } from './validate/contracts.ts';
 export { normalizeReadme, detectReadmeLang, splitSections } from './normalize/readme.ts';

@@ -79,6 +79,7 @@ export async function analyze(
   const prompt = buildPrompt(profile, evidence);
   const gateCtx: GateContext = {
     allowedRefs: prompt.allowedRefs,
+    evidenceText: new Map(evidence.map((e) => [e.ref, e.text])),
     readmeBytes: profile.quality.readmeBytes,
     fromManifest: manifest !== null,
   };
@@ -113,7 +114,7 @@ export async function analyze(
     const schemaErrors = validateBriefContent(raw);
     if (schemaErrors.length > 0) {
       lastIssues = schemaErrors.slice(0, 8);
-      issues.push(`第 ${attempt} 次输出不符合契约（${schemaErrors.length} 处）`);
+      issues.push(`第 ${attempt} 次输出不符合契约（${schemaErrors.length} 处）：${schemaErrors.slice(0, 4).join(' | ')}`);
       continue;
     }
 
@@ -126,9 +127,10 @@ export async function analyze(
 
     content = result.content;
     status = result.status;
-    lastIssues = result.issues;
-    if (result.issues.length === 0) break;
+    lastIssues = result.repairable;
     issues.push(...result.issues);
+    // 只有模型能改的问题才值得再问一轮；钳制类裁决重试也不会有不同结果
+    if (result.repairable.length === 0) break;
   }
 
   if (!content) {
