@@ -13,8 +13,6 @@ import { renderMarkdown } from './markdown.js';
 const $ = (sel) => document.querySelector(sel);
 const stage = $('#stage');
 const meta = $('#meta');
-const listEl = $('#list');
-const filterEl = $('#filter');
 const statusEl = $('#status');
 const form = $('#search');
 const input = $('#q');
@@ -33,9 +31,8 @@ const state = {
   raw: false,
   loading: false,
   stage: null,
-  /** undefined = 未拉取；[] = 空 */
+  /** 仅用于首屏自动打开最近一条；不再有侧栏列表 */
   recent: undefined,
-  filter: '',
   active: null,
   error: null,
   mode: 'repo',
@@ -170,49 +167,6 @@ function citeUrl(ref, subject) {
   if (!path || path === 'topics' || path === 'meta' || path === 'releases') return subject.htmlUrl;
   const hash = ref.includes('#') ? `#${ref.split('#')[1]}` : '';
   return `${subject.htmlUrl}/blob/${subject.defaultBranch}/${path}${hash}`;
-}
-
-// ── 侧栏 ────────────────────────────────────────────────────
-
-function renderSidebar() {
-  if (!listEl) return;
-  listEl.replaceChildren();
-
-  if (state.recent === undefined) {
-    for (let i = 0; i < 4; i++) {
-      listEl.append(el('div', { class: 'item' }, el('span', { class: 'sk sk-line', style: 'width:100%' })));
-    }
-    return;
-  }
-
-  const q = state.filter.trim().toLowerCase();
-  const items = state.recent.filter((it) => !q || it.fullName.toLowerCase().includes(q));
-
-  if (state.recent.length === 0) {
-    listEl.append(el('div', { class: 'empty', style: 'padding:8px' }, el('code', { text: 'owner/repo' })));
-    return;
-  }
-  if (items.length === 0) {
-    listEl.append(el('div', { class: 'empty', style: 'padding:8px', text: '无匹配' }));
-    return;
-  }
-
-  for (const item of items) {
-    const dotCls = VERDICT[item.verdict]?.[2] ?? '';
-    listEl.append(
-      el('button', {
-        class: `item${item.fullName === state.active ? ' active' : ''}`,
-        title: item.oneLiner ?? item.fullName,
-        onclick: () => {
-          input.value = item.fullName;
-          load(item.fullName);
-        },
-      },
-        el('span', { class: `item-dot ${dotCls}` }),
-        el('span', { class: 'item-name', text: item.fullName }),
-      ),
-    );
-  }
 }
 
 // ── 详情 ────────────────────────────────────────────────────
@@ -933,13 +887,10 @@ function renderSkeleton() {
 }
 
 function renderEmpty() {
-  const hasRecent = (state.recent?.length ?? 0) > 0;
   return el('div', { class: 'empty' },
-    hasRecent
-      ? '从左侧选择，或输入 '
-      : '输入 ',
+    '输入 ',
     el('code', { text: 'owner/repo' }),
-    ' 开始',
+    '，或直接搜关键词',
   );
 }
 
@@ -955,7 +906,6 @@ function renderError() {
 // ── 总渲染 ──────────────────────────────────────────────────
 
 function render() {
-  renderSidebar();
   if (state.mode === 'trending') {
     renderTrending();
     return;
@@ -1559,7 +1509,6 @@ async function refreshRecent() {
   } catch {
     state.recent = state.recent ?? [];
   }
-  renderSidebar();
 }
 
 /** 走 SSE 拿真实阶段进度；EventSource 不可用时退回一次性请求。 */
@@ -1776,11 +1725,6 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     renderInbox();
   });
 }
-
-filterEl?.addEventListener('input', () => {
-  state.filter = filterEl.value;
-  renderSidebar();
-});
 
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('keydown', (e) => {

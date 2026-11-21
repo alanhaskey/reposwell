@@ -190,95 +190,10 @@ kbd {
 /* ── 主体 ─────────────────────────────────────────────── */
 .body {
   flex: 1;
-  display: grid;
-  grid-template-columns: 262px minmax(0, 1fr);
   width: 100%;
-  max-width: 1280px;
+  max-width: 1180px;
   margin: 0 auto;
 }
-
-/* 侧栏 */
-.side {
-  border-right: 1px solid var(--line);
-  padding: 14px 0 24px;
-  min-width: 0;
-  position: sticky;
-  top: 51px;
-  align-self: start;
-  max-height: calc(100vh - 51px);
-  display: flex;
-  flex-direction: column;
-}
-
-.side-head { padding: 0 14px 10px; }
-
-.filter {
-  width: 100%;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 6px;
-  padding: 5px 9px;
-  font-size: 12.5px;
-  color: var(--fg);
-  outline: none;
-  transition: border-color .15s;
-}
-
-.filter::placeholder { color: var(--faint); }
-.filter:focus { border-color: #b9c8e8; }
-
-.list {
-  overflow-y: auto;
-  min-height: 0; /* flex 子项不设这条，内部滚动会失效并撑破侧栏 */
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 0 8px;
-}
-
-.item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: 0;
-  border-radius: 6px;
-  padding: 7px 8px;
-  cursor: pointer;
-  color: var(--dim);
-  font: inherit;
-  transition: background .12s, color .12s;
-}
-
-.item:hover { background: var(--surface-2); color: var(--fg); }
-
-.item.active {
-  background: #eef2fb;
-  color: var(--fg);
-}
-
-.item-name {
-  font-family: var(--mono);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.item-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  background: var(--line-strong);
-}
-
-.d-worth { background: var(--worth); }
-.d-watch { background: var(--watch); }
-.d-skip { background: var(--skip); }
-.d-insufficient { background: var(--insufficient); }
 
 /* 主区 */
 .stage {
@@ -614,7 +529,7 @@ kbd {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 9px 34px 9px calc(262px + 34px);
+  padding: 9px 34px;
   border-top: 1px solid var(--line);
   background: var(--bg);
   font-family: var(--mono);
@@ -668,32 +583,6 @@ kbd {
 
 /* ── 响应式 ───────────────────────────────────────────── */
 @media (max-width: 900px) {
-  .body { grid-template-columns: 1fr; }
-
-  .side {
-    position: static;
-    max-height: none;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    padding-bottom: 10px;
-  }
-
-  .list {
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 6px;
-    padding: 0 14px 2px;
-  }
-
-  .item {
-    width: auto;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 4px 11px;
-  }
-
-  .item-name { max-width: 160px; }
-
   .stage { padding: 20px 16px 32px; }
   .meta { padding: 9px 16px; }
   .alt { grid-template-columns: 1fr; gap: 2px; }

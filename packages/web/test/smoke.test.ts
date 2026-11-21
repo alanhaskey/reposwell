@@ -244,12 +244,6 @@ test('前端：首屏自动打开最近一条，页面必须有内容', async ()
   );
 });
 
-test('前端：侧栏渲染最近列表，且可筛选', async () => {
-  const listText = node('#list').collectText();
-  assert.match(listText, /honojs\/hono/);
-  assert.match(listText, /tj\/co/);
-});
-
 test('前端：输入非法目标时不发请求，直接给出可读提示', async () => {
   const before = FakeEventSource.all.length;
   const input = node('#q');
