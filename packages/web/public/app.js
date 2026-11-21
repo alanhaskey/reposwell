@@ -55,6 +55,8 @@ const state = {
   suggest: [],
   suggestMode: 'recent',
   suggestActive: -1,
+  suggestError: null,
+  lastQuery: '',
   suggestLoading: false,
   bookmarks: null,
   stars: null,
@@ -1450,12 +1452,46 @@ let searchSeq = 0;
 function closeSuggest() {
   state.suggest = [];
   state.suggestActive = -1;
+  state.suggestLoading = false;
+  state.suggestError = null;
   if (suggestEl) suggestEl.hidden = true;
 }
 
 function renderSuggest() {
   if (!suggestEl) return;
+
+  // 请求还没回来就先给反馈：否则网络慢的几秒里用户以为「输入没反应」
+  if (state.suggestLoading) {
+    suggestEl.hidden = false;
+    suggestEl.replaceChildren(
+      el('div', { class: 'sug-head' }, '搜索中'),
+      el('div', { class: 'sug-loading' },
+        el('span', { class: 'spinner' }),
+        el('span', { text: `正在检索「${state.lastQuery}」` }),
+      ),
+    );
+    return;
+  }
+
+  if (state.suggestError) {
+    suggestEl.hidden = false;
+    suggestEl.replaceChildren(
+      el('div', { class: 'sug-head' }, '搜索失败'),
+      el('div', { class: 'sug-loading' }, el('span', { text: state.suggestError })),
+    );
+    return;
+  }
+
   if (state.suggest.length === 0) {
+    // 搜过了但没结果，也要说一声，而不是悄悄收起
+    if (state.suggestMode === 'search' && state.lastQuery !== '') {
+      suggestEl.hidden = false;
+      suggestEl.replaceChildren(
+        el('div', { class: 'sug-head' }, '搜索结果'),
+        el('div', { class: 'sug-loading' }, el('span', { text: '没有匹配的项目' })),
+      );
+      return;
+    }
     suggestEl.hidden = true;
     suggestEl.replaceChildren();
     return;
@@ -1508,25 +1544,42 @@ function showRecentInSuggest() {
 
 async function updateSuggest(raw) {
   const q = raw.trim();
+  // 中文单字往往就是完整词（「图」「云」），按长度卡掉会让人以为搜索坏了；
+  // 英文单字母则噪音太大，仍然要求 2 个字符。
+  const minLength = /[^\x00-\x7F]/.test(q) ? 1 : 2;
+
   // 已经是 owner/repo 形态时不搜，直接按目标解析
-  if (q.length < 2 || q.includes('/')) {
+  if (q.length < minLength || q.includes('/')) {
     closeSuggest();
     return;
   }
 
   const seq = ++searchSeq;
+  state.lastQuery = q;
+  state.suggestMode = 'search';
+  state.suggestLoading = true;
+  state.suggestError = null;
+  state.suggest = [];
+  state.suggestActive = -1;
+  renderSuggest(); // 立刻进入加载态
+
   try {
     const res = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`);
     const body = await res.json();
     if (seq !== searchSeq) return; // 丢弃过期响应，避免旧结果盖掉新结果
-    state.suggest = res.ok ? (body.items ?? []) : [];
-    state.suggestMode = 'search';
-    state.suggestActive = state.suggest.length > 0 ? 0 : -1;
-  } catch {
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.suggest = body.items ?? [];
+  } catch (err) {
     if (seq !== searchSeq) return;
     state.suggest = [];
+    state.suggestError = err?.message ?? '搜索失败';
+  } finally {
+    if (seq === searchSeq) {
+      state.suggestLoading = false;
+      state.suggestActive = state.suggest.length > 0 ? 0 : -1;
+      renderSuggest();
+    }
   }
-  renderSuggest();
 }
 
 function pickSuggest(index) {

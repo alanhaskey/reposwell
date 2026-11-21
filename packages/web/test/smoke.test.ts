@@ -484,3 +484,48 @@ test('前端：当前仓库放进占位符，输入框保持为空', async () =>
     '当前仓库应显示为占位符',
   );
 });
+
+
+test('前端：输入后立刻显示加载态，结果回来才替换', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  // 用对象持有回调：直接声明 let 会被 TS 的控制流分析判定为永远为 null
+  const gate: { release?: () => void } = {};
+  const pending = new Promise<void>((r) => { gate.release = r; });
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/search')) {
+      await pending; // 故意挂着，模拟慢网络
+      return { ok: true, status: 200, json: async () => ({ items: [
+        { fullName: 'imgproxy/imgproxy', description: 'Fast image proxy', language: 'Go', stars: 9000, topics: [] },
+      ] }) };
+    }
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?loading=1`);
+  await flush();
+  await flush();
+
+  const input = node('#q');
+  input.value = 'imgproxy';
+  for (const fn of input.listeners['input'] ?? []) fn({});
+
+  // 防抖 260ms 后应已进入加载态，而结果还没回来
+  await new Promise((r) => setTimeout(r, 420));
+  const loadingText = node('#suggest').collectText();
+  assert.equal(node('#suggest').hidden, false, '请求进行中就必须有下拉，不能一片空白');
+  assert.match(loadingText, /搜索中/, `应显示加载态，实际：${loadingText.slice(0, 60)}`);
+
+  // 放行请求 → 结果替换加载态
+  gate.release?.();
+  await new Promise((r) => setTimeout(r, 60));
+  const doneText = node('#suggest').collectText();
+  assert.match(doneText, /搜索结果/, '结果回来后应切换为结果列表');
+  assert.match(doneText, /imgproxy\/imgproxy/);
+});

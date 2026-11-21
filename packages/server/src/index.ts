@@ -143,7 +143,8 @@ export function buildServer(opts: ServerOptions = {}) {
   // ── 搜索补全：输入模糊词时给候选，而不是直接判定为非法目标 ──
   app.get<{ Querystring: { q?: string } }>('/api/v1/search', async (req, reply) => {
     const q = (req.query.q ?? '').trim();
-    if (q.length < 2) return { items: [] };
+    // 长度门槛由前端决定（中文单字有意义，英文单字母是噪音），服务端只挡空查询
+    if (q === '') return { items: [] };
     try {
       const items = await searchRepos(q, { token, limit: 8 });
       return { items };

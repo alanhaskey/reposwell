@@ -1683,3 +1683,27 @@ kbd {
   background: var(--line-strong);
   flex: 0 0 auto;
 }
+
+/* 搜索加载 / 空结果 / 失败 */
+.sug-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px 10px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--faint);
+  animation: spin .7s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
