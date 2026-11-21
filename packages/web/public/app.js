@@ -22,6 +22,7 @@ const toastEl = $('#toast');
 const bellEl = $('#bell');
 const bellCountEl = $('#bell-count');
 const inboxEl = $('#inbox');
+const suggestEl = $('#suggest');
 
 /** 已看过的仓库在本地留住，二次点击立刻出结果，再后台静默刷新。 */
 const viewCache = new Map();
@@ -54,6 +55,10 @@ const state = {
   topicView: null,
   topicLoading: false,
   topicError: null,
+  suggest: [],
+  suggestActive: -1,
+  suggestLoading: false,
+  bookmarks: null,
   stars: null,
   starsLoading: false,
   starsError: null,
@@ -228,19 +233,35 @@ function renderHero(view) {
   const about = brief?.content.identity.about ?? facts.description;
   if (about) hero.append(el('p', { class: 'hero-about', text: about }));
 
-  const base = `https://github.com/${subject.fullName}`;
-  const num = (v, href, key) =>
-    el('a', { class: 'stat', href, target: '_blank', rel: 'noreferrer' },
+  const plain = (v, key) =>
+    el('span', { class: 'stat-plain' },
       el('b', { class: 'stat-val', text: v }),
       el('span', { class: 'stat-key', text: key }));
 
+  const starred = Boolean(view.starred);
+  const starBtn = el('button', {
+    class: `star-btn${starred ? ' on' : ''}`,
+    title: starred ? '已用你的账号标星，点击取消' : '用你的账号标星',
+    onclick: () => toggleStar(subject.fullName, !starred),
+  }, el('span', { class: 'star-mark', text: starred ? '★' : '☆' }),
+     el('span', { class: 'stat-val', text: fmtNum(health.stars) }),
+     el('span', { class: 'stat-key', text: 'Star' }));
+
+  const bookmarked = Boolean(view.bookmarked);
+  const markBtn = el('button', {
+    class: `mark-btn${bookmarked ? ' on' : ''}`,
+    title: bookmarked ? '已加入本地收藏，点击移出' : '加入本地收藏（不影响 GitHub）',
+    onclick: () => toggleBookmark(subject.fullName, !bookmarked),
+  }, bookmarked ? '已收藏' : '收藏');
+
   hero.append(el('div', { class: 'stats' },
-    num(fmtNum(health.stars), `${base}/stargazers`, 'Star'),
-    num(health.watchers === null || health.watchers === undefined ? '—' : fmtNum(health.watchers), `${base}/watchers`, 'Watch'),
-    num(fmtNum(health.forks), `${base}/forks`, 'Fork'),
+    starBtn,
+    plain(health.watchers === null || health.watchers === undefined ? '—' : fmtNum(health.watchers), 'Watch'),
+    plain(fmtNum(health.forks), 'Fork'),
     health.starsPerDay30 !== null && health.starsPerDay30 !== undefined
-      ? num(`+${health.starsPerDay30}`, `${base}/graphs/star-history`, 'Star/天')
+      ? plain(`+${health.starsPerDay30}`, 'Star/天')
       : null,
+    markBtn,
   ));
 
   const meta = [
@@ -251,14 +272,6 @@ function renderHero(view) {
   ].filter(Boolean);
   hero.append(el('div', { class: 'hero-meta', text: meta.join(' · ') }));
 
-  if (state.writeEnabled) {
-    const starred = Boolean(view.starred);
-    hero.append(el('button', {
-      class: `star-btn${starred ? ' on' : ''}`,
-      text: starred ? '★ 已收藏' : '☆ 收藏',
-      onclick: () => toggleStar(subject.fullName, !starred),
-    }));
-  }
 
   if (facts.topics?.length) {
     hero.append(el('div', { class: 'topics' },
@@ -657,7 +670,71 @@ function renderDetail(view) {
   return wrap;
 }
 
-// ── 收藏 ────────────────────────────────────────────────────
+// ── 收藏（本地关注）──────────────────────────────────────────
+
+function renderBookmarks() {
+  const wrap = el('div', { class: 'detail' });
+
+  wrap.append(el('div', { class: 'trend-head' },
+    el('input', {
+      class: 'filter topic-input',
+      placeholder: '筛选已收藏',
+      value: state.bookmarkFilter ?? '',
+      oninput: (e) => { state.bookmarkFilter = e.target.value; render(); },
+    }),
+    el('span', { class: 'trend-meta', text: '仅存在本机，不影响 GitHub' }),
+  ));
+
+  if (!state.bookmarks) {
+    wrap.append(el('div', { class: 'empty', text: '还没有收藏。打开任意仓库点「收藏」即可加入。' }));
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+
+  const q = (state.bookmarkFilter ?? '').trim().toLowerCase();
+  const items = (state.bookmarks.items ?? []).filter(
+    (it) => !q || it.fullName.toLowerCase().includes(q) || (it.tagline ?? '').toLowerCase().includes(q),
+  );
+
+  wrap.append(el('div', { class: 'trend-summary' }, `${items.length} 个收藏`));
+
+  for (const it of items) {
+    wrap.append(el('div', { class: 'srow' },
+      el('button', {
+        class: 'srow-main',
+        onclick: () => { setMode('repo'); input.value = it.fullName; load(it.fullName); },
+      },
+        el('div', { class: 'tname', text: it.fullName }),
+        el('div', { class: 'ttag', text: it.tagline ?? relTime(it.createdAt) }),
+      ),
+      el('button', {
+        class: 'ref star-toggle',
+        style: 'cursor:pointer',
+        text: '移出',
+        onclick: () => toggleBookmark(it.fullName, false),
+      }),
+    ));
+  }
+
+  if (items.length === 0) wrap.append(el('div', { class: 'empty', text: '无匹配' }));
+  stage.replaceChildren(wrap);
+  meta.replaceChildren(el('span', { text: `收藏 · ${(state.bookmarks.items ?? []).length}` }));
+}
+
+async function loadBookmarks() {
+  try {
+    const res = await fetch('/api/v1/bookmarks');
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.bookmarks = body;
+  } catch (err) {
+    state.bookmarks = { items: [], error: err?.message };
+  }
+  render();
+}
+
+// ── 标星（GitHub）───────────────────────────────────────────
 
 function renderStars() {
   const wrap = el('div', { class: 'detail' });
@@ -688,7 +765,7 @@ function renderStars() {
     return;
   }
   if (!state.stars) {
-    wrap.append(el('div', { class: 'empty' }, '点「同步」从 GitHub 拉取收藏'));
+    wrap.append(el('div', { class: 'empty' }, '点「同步」从 GitHub 拉取你账号里的标星仓库'));
     stage.replaceChildren(wrap);
     meta.replaceChildren();
     return;
@@ -706,7 +783,7 @@ function renderStars() {
   });
 
   wrap.append(el('div', { class: 'trend-summary' },
-    `${items.length} / ${all.length} 个收藏`));
+    `${items.length} / ${all.length} 个标星`));
 
   for (const it of items) {
     wrap.append(el('div', { class: 'srow' },
@@ -736,7 +813,7 @@ function renderStars() {
   stage.replaceChildren(wrap);
 
   meta.replaceChildren(
-    el('span', { text: `收藏 · ${all.length}` }),
+    el('span', { text: `标星 · ${all.length}` }),
     el('span', { class: 'spacer' }),
     !state.writeEnabled ? el('span', { text: '只读模式' }) : null,
   );
@@ -775,7 +852,7 @@ async function syncStars() {
     const res = await fetch('/api/v1/stars/sync', { method: 'POST' });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    toast(`已同步 ${body.total} 个收藏`);
+    toast(`已同步 ${body.total} 个标星`);
     setStatus('');
     await loadStars();
   } catch (err) {
@@ -802,9 +879,31 @@ async function backfillTaglines() {
   }
 }
 
+async function toggleBookmark(fullName, on) {
+  const [owner, name] = fullName.split('/');
+  if (!owner || !name) return;
+  try {
+    const res = await fetch(`/api/v1/bookmarks/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, {
+      method: on ? 'PUT' : 'DELETE',
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(on ? '已加入收藏' : '已移出收藏');
+    if (state.view) state.view.bookmarked = body.bookmarked;
+    state.bookmarks = null;
+    render();
+  } catch (err) {
+    toast(err?.message ?? '操作失败');
+  }
+}
+
 async function toggleStar(fullName, starred) {
   const [owner, name] = fullName.split('/');
   if (!owner || !name) return;
+  if (!state.writeEnabled) {
+    toast('标星需要 GA_ALLOW_WRITE=1（会使用账号的公开仓库读写权限）');
+    return;
+  }
   try {
     const res = await fetch(`/api/v1/stars/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, {
       method: starred ? 'PUT' : 'DELETE',
@@ -863,6 +962,10 @@ function render() {
   }
   if (state.mode === 'stars') {
     renderStars();
+    return;
+  }
+  if (state.mode === 'bookmarks') {
+    renderBookmarks();
     return;
   }
 
@@ -1178,7 +1281,10 @@ async function loadTrending(refresh = false) {
   }
 }
 
+const MODES = new Set(['repo', 'trending', 'stars', 'bookmarks']);
+
 function setMode(mode) {
+  if (!MODES.has(mode)) return;
   if (state.mode === mode) return;
   state.mode = mode;
   updateNav();
@@ -1197,6 +1303,7 @@ function setMode(mode) {
   render();
   if (mode === 'trending' && !state.trending) loadTrending();
   if (mode === 'stars' && !state.stars) loadStars();
+  if (mode === 'bookmarks' && !state.bookmarks) loadBookmarks();
 }
 
 function updateNav() {
@@ -1373,6 +1480,69 @@ function toggleRaw() {
   render();
 }
 
+// ── 搜索补全 ────────────────────────────────────────────────
+
+let searchTimer = null;
+let searchSeq = 0;
+
+function closeSuggest() {
+  state.suggest = [];
+  state.suggestActive = -1;
+  if (suggestEl) suggestEl.hidden = true;
+}
+
+function renderSuggest() {
+  if (!suggestEl) return;
+  if (state.suggest.length === 0) {
+    suggestEl.hidden = true;
+    suggestEl.replaceChildren();
+    return;
+  }
+  suggestEl.hidden = false;
+  suggestEl.replaceChildren(...state.suggest.map((item, i) =>
+    el('button', {
+      class: `sug${i === state.suggestActive ? ' active' : ''}`,
+      onclick: () => pickSuggest(i),
+    },
+      el('div', {},
+        el('span', { class: 'sug-name', text: item.fullName }),
+        el('span', { class: 'sug-meta', text: [item.language, item.stars !== null ? `★${fmtNum(item.stars)}` : null].filter(Boolean).join(' · ') }),
+      ),
+      el('div', { class: 'sug-desc', text: item.description ?? '' }),
+    )));
+}
+
+async function updateSuggest(raw) {
+  const q = raw.trim();
+  // 已经是 owner/repo 形态时不搜，直接按目标解析
+  if (q.length < 2 || q.includes('/')) {
+    closeSuggest();
+    return;
+  }
+
+  const seq = ++searchSeq;
+  try {
+    const res = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`);
+    const body = await res.json();
+    if (seq !== searchSeq) return; // 丢弃过期响应，避免旧结果盖掉新结果
+    state.suggest = res.ok ? (body.items ?? []) : [];
+    state.suggestActive = state.suggest.length > 0 ? 0 : -1;
+  } catch {
+    if (seq !== searchSeq) return;
+    state.suggest = [];
+  }
+  renderSuggest();
+}
+
+function pickSuggest(index) {
+  const item = state.suggest[index];
+  if (!item) return;
+  input.value = item.fullName;
+  closeSuggest();
+  setMode('repo');
+  load(item.fullName);
+}
+
 // ── 数据加载 ────────────────────────────────────────────────
 
 function normalizeInput(raw) {
@@ -1430,6 +1600,14 @@ function loadView(repo, force) {
 }
 
 async function load(repo, opts = {}) {
+  // 切换到「另一个仓库」时必须先清屏走骨架屏：
+  // 保留上一个仓库的内容会让人以为新仓库已经解析完了（同仓库刷新才保留）
+  const currentName = state.view?.profile?.subject?.fullName;
+  if (state.view && currentName && currentName.toLowerCase() !== repo.toLowerCase()) {
+    state.view = null;
+    state.raw = false;
+  }
+
   const hit = opts.force ? null : viewCache.get(repo);
   if (hit && Date.now() - hit.at < VIEW_CACHE_TTL) {
     state.view = hit.view;
@@ -1533,18 +1711,56 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 
 // ── 事件绑定 ────────────────────────────────────────────────
 
+input?.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const value = input.value;
+  searchTimer = setTimeout(() => void updateSuggest(value), 260);
+  searchTimer?.unref?.();
+});
+
+input?.addEventListener('keydown', (e) => {
+  if (state.suggest.length === 0) return;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    state.suggestActive = (state.suggestActive + 1) % state.suggest.length;
+    renderSuggest();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    state.suggestActive = (state.suggestActive - 1 + state.suggest.length) % state.suggest.length;
+    renderSuggest();
+  } else if (e.key === 'Escape') {
+    closeSuggest();
+  }
+});
+
 form?.addEventListener('submit', (e) => {
   e.preventDefault();
-  const target = normalizeInput(input.value);
-  if (!target) {
-    state.view = null;
-    state.error = '需要 owner/repo 或完整 GitHub 地址';
-    render();
-    toast(state.error);
+  const raw = input.value.trim();
+
+  // owner/repo 直接定位；否则走搜索结果的第一条
+  const target = normalizeInput(raw);
+  if (target) {
+    closeSuggest();
+    load(target);
     return;
   }
-  load(target);
+  if (state.suggest.length > 0) {
+    pickSuggest(Math.max(0, state.suggestActive));
+    return;
+  }
+  state.view = null;
+  state.error = '需要 owner/repo，或输入关键词后从候选中选择';
+  render();
+  toast('没有可解析的目标');
 });
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('click', (e) => {
+    if (!suggestEl || suggestEl.hidden) return;
+    if (suggestEl.contains?.(e.target) || form?.contains?.(e.target)) return;
+    closeSuggest();
+  });
+}
 
 bellEl?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1596,7 +1812,7 @@ async function boot() {
   const period = params.get('period');
 
   for (const btn of document.querySelectorAll?.('.nav-item') ?? []) {
-    btn.addEventListener?.('click', () => setMode(btn.dataset?.mode === 'trending' ? 'trending' : 'repo'));
+    btn.addEventListener?.('click', () => setMode(btn.dataset?.mode ?? 'repo'));
   }
 
   // 与落在哪个视图无关的全局初始化——

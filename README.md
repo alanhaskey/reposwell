@@ -36,7 +36,7 @@ pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 
 ```bash
 pnpm typecheck   # tsc --noEmit
-pnpm test        # 62 个用例：契约、五道闸门、行号保真、指标、license、管线降级
+pnpm test        # 66 个用例：契约、五道闸门、行号保真、指标、license、管线降级
 node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照表
 ```
 
@@ -59,6 +59,8 @@ node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照�
 - **并行**：brief 与 README 导读按证据来源并行，各自缓存
 - **模型分工**：判断类用主模型，中文一句话用 `DEEPSEEK_MODEL_FAST`
 - **趋势**：语言筛选；话题检索走官方 Search API
-- **收藏**：只读同步 + 搜索筛选；写操作需 `GA_ALLOW_WRITE=1` 并留审计
+- **标星**：同步你账号的 GitHub stars（只读）；写操作需 `GA_ALLOW_WRITE=1` 并留审计
+- **收藏**：本地关注列表，只存本机，不影响 GitHub
+- **搜索**：输入关键词走 GitHub Search API 给候选，`owner/repo` 直接定位
 
 三个痛点均已覆盖：解析、动态、收藏。OAuth（多设备授权）未实现，当前用 PAT。

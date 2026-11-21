@@ -6,7 +6,7 @@ export { syncStars, setStar } from './pipeline/stars.ts';
 export type { StarSyncResult, StarSetResult } from './pipeline/stars.ts';
 export type { TrendingView, TrendingRow, TrendChange, TrendingOptions, TopicView } from './pipeline/trending.ts';
 export { fetchTrending, parseTrending } from './github/trending.ts';
-export { searchTopicRepos, normalizeTopic } from './github/search.ts';
+export { searchTopicRepos, searchRepos, normalizeTopic } from './github/search.ts';
 export type { TopicRepo } from './github/search.ts';
 export type { TrendItem, TrendPeriod } from './github/trending.ts';
 export { ensureTaglines } from './pipeline/tagline.ts';

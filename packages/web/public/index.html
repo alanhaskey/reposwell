@@ -10,31 +10,38 @@
   <body>
     <div class="app">
       <header class="topbar">
-        <span class="mark" aria-hidden="true">ga</span>
         <nav class="nav" id="nav">
           <button type="button" class="nav-item active" data-mode="repo">解析</button>
           <button type="button" class="nav-item" data-mode="trending">趋势</button>
-          <button type="button" class="nav-item" data-mode="stars">收藏</button>
+          <button type="button" class="nav-item" data-mode="stars">标星</button>
+          <button type="button" class="nav-item" data-mode="bookmarks">收藏</button>
         </nav>
-        <form id="search" class="search" role="search">
-          <input
-            id="q"
-            name="q"
-            placeholder="owner/repo"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="仓库"
-          />
-          <kbd>↵</kbd>
-        </form>
-        <span id="status" class="status" role="status"></span>
-        <button type="button" id="bell" class="bell" aria-label="提醒">
-          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 1.5a4 4 0 0 0-4 4v2.4L2.6 10.3a.6.6 0 0 0 .5.9h9.8a.6.6 0 0 0 .5-.9L12 7.9V5.5a4 4 0 0 0-4-4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
-            <path d="M6.3 13a1.8 1.8 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-          </svg>
-          <span id="bell-count" class="bell-count" hidden></span>
-        </button>
+
+        <div class="search-wrap">
+          <form id="search" class="search" role="search">
+            <input
+              id="q"
+              name="q"
+              placeholder="搜索项目，或输入 owner/repo"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="搜索仓库"
+            />
+            <kbd>↵</kbd>
+          </form>
+          <div id="suggest" class="suggest" hidden></div>
+        </div>
+
+        <div class="topbar-right">
+          <span id="status" class="status" role="status"></span>
+          <button type="button" id="bell" class="bell" aria-label="提醒">
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 1.5a4 4 0 0 0-4 4v2.4L2.6 10.3a.6.6 0 0 0 .5.9h9.8a.6.6 0 0 0 .5-.9L12 7.9V5.5a4 4 0 0 0-4-4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M6.3 13a1.8 1.8 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+            <span id="bell-count" class="bell-count" hidden></span>
+          </button>
+        </div>
       </header>
 
       <div id="inbox" class="inbox" hidden></div>

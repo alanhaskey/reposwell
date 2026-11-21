@@ -120,7 +120,7 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
         digest: null,
       };
     }
-    const base = { profile, readme, notes, starred: store.isStarred(profile.subject.fullName) };
+    const base = { profile, readme, notes, starred: store.isStarred(profile.subject.fullName), bookmarked: store.isBookmarked(profile.subject.fullName) };
 
     const provider = opts.llmFactory ? opts.llmFactory(profile) : (opts.llm ?? null);
     if (!provider) {

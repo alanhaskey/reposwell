@@ -40,6 +40,46 @@ export function normalizeTopic(raw: string): string {
     .replace(/[^a-z0-9._-]/g, '');
 }
 
+/**
+ * 通用仓库检索。用于搜索框补全——用户输入的是模糊词，不是 owner/repo。
+ * 走官方 Search API：它支持自然语言查询、按 star 排序，比抓搜索页 HTML 稳得多。
+ */
+export async function searchRepos(query: string, opts: SearchTopicOptions = {}): Promise<TopicRepo[]> {
+  const q = query.trim();
+  if (q === '') return [];
+  // 用户可能直接输 owner/repo，这种就不再走搜索
+  if (/^[\w.-]+\/[\w.-]+$/.test(q)) return [];
+
+  const limit = Math.min(Math.max(opts.limit ?? 8, 1), 20);
+  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(
+    q,
+  )}&sort=stars&order=desc&per_page=${limit}`;
+
+  const res = await fetch(url, {
+    headers: {
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      'user-agent': 'github-assistant/0.1',
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+    },
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
+  });
+
+  if (res.status === 403 || res.status === 429) throw new Error('GitHub 搜索配额已耗尽，请稍后再试');
+  if (!res.ok) throw new Error(`搜索失败：HTTP ${res.status}`);
+
+  const json = (await res.json()) as SearchResponse;
+  return (json.items ?? [])
+    .filter((it): it is Required<Pick<typeof it, 'full_name'>> & typeof it => Boolean(it.full_name))
+    .map((it) => ({
+      fullName: it.full_name as string,
+      description: it.description ?? null,
+      language: it.language ?? null,
+      stars: typeof it.stargazers_count === 'number' ? it.stargazers_count : null,
+      topics: it.topics ?? [],
+    }));
+}
+
 export async function searchTopicRepos(topic: string, opts: SearchTopicOptions = {}): Promise<TopicRepo[]> {
   const name = normalizeTopic(topic);
   if (name === '') throw new Error('话题名不能为空');

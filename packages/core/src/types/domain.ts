@@ -197,8 +197,10 @@ export interface RepoView {
   readme: ReadmeView | null;
   skipReason: 'no_llm' | null;
   notes: string[];
-  /** 该仓库是否已在你账号的收藏里（来自本地同步结果）。 */
+  /** 该仓库是否已在你账号的标星列表里（来自本地同步结果）。 */
   starred?: boolean;
+  /** 是否已在本地收藏（关注）。与 starred 是两件不同的事。 */
+  bookmarked?: boolean;
 }
 
 /** 喂给模型的证据表条目。citation.ref 必须逐字取自这里的 ref。 */

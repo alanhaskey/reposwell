@@ -197,6 +197,15 @@ export class Store {
         note      TEXT
       );
 
+      -- 本地收藏（关注）。与 stars 表刻意分开：
+      --   stars    = 我 GitHub 账号标星的仓库（远端状态）
+      --   bookmarks = 我只在这个工具里关注的仓库（本地状态，不影响 GitHub）
+      CREATE TABLE IF NOT EXISTS bookmarks (
+        full_name  TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        note       TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -554,6 +563,35 @@ export class Store {
 
   removeStar(fullName: string): void {
     this.db.prepare('DELETE FROM stars WHERE full_name = ?').run(fullName);
+  }
+
+  addBookmark(fullName: string, note?: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO bookmarks (full_name, created_at, note) VALUES (?, ?, ?)
+         ON CONFLICT(full_name) DO UPDATE SET note = excluded.note`,
+      )
+      .run(fullName, new Date().toISOString(), note ?? null);
+  }
+
+  removeBookmark(fullName: string): void {
+    this.db.prepare('DELETE FROM bookmarks WHERE full_name = ?').run(fullName);
+  }
+
+  isBookmarked(fullName: string): boolean {
+    return this.db.prepare('SELECT 1 AS x FROM bookmarks WHERE full_name = ?').get(fullName) !== undefined;
+  }
+
+  listBookmarks(): { fullName: string; createdAt: string; note: string | null }[] {
+    const rows = this.db
+      .prepare('SELECT full_name, created_at, note FROM bookmarks ORDER BY created_at DESC')
+      .all() as unknown as { full_name: string; created_at: string; note: string | null }[];
+    return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
+  }
+
+  countBookmarks(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM bookmarks').get() as { n: number };
+    return row.n;
   }
 
   countStars(): number {

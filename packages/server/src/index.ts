@@ -8,7 +8,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines } from '@ga/core';
+import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -140,7 +140,71 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
-  // ── 收藏（stars）─────────────────────────────────────────
+  // ── 搜索补全：输入模糊词时给候选，而不是直接判定为非法目标 ──
+  app.get<{ Querystring: { q?: string } }>('/api/v1/search', async (req, reply) => {
+    const q = (req.query.q ?? '').trim();
+    if (q.length < 2) return { items: [] };
+    try {
+      const items = await searchRepos(q, { token, limit: 8 });
+      return { items };
+    } catch (err) {
+      reply.status(502).send({ error: { code: 'search_failed', message: (err as Error).message } });
+      return null;
+    }
+  });
+
+  // ── 本地收藏（关注）：只存本地，不碰 GitHub ──────────────
+  app.get('/api/v1/bookmarks', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listBookmarks();
+      const taglines = await ensureTaglines(
+        items.map((it) => ({ fullName: it.fullName, description: null, primaryLanguage: null })),
+        { store, provider: null },
+      );
+      // 描述从 repo 元信息里补，便于列表扫读
+      return {
+        items: items.map((it) => ({ ...it, tagline: taglines.get(it.fullName) ?? null })),
+        total: store.countBookmarks(),
+      };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Querystring: { target?: string } }>('/api/v1/bookmarks/status', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    if (!target) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+      return null;
+    }
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return { bookmarked: store.isBookmarked(target) };
+    } finally {
+      store.close();
+    }
+  });
+
+  for (const [method, on] of [['PUT', true], ['DELETE', false]] as const) {
+    app.route<{ Params: { owner: string; name: string } }>({
+      method,
+      url: '/api/v1/bookmarks/:owner/:name',
+      handler: async (req) => {
+        const store = new Store(DEFAULT_DB_PATH);
+        const fullName = `${req.params.owner}/${req.params.name}`;
+        try {
+          if (on) store.addBookmark(fullName);
+          else store.removeBookmark(fullName);
+          return { bookmarked: store.isBookmarked(fullName) };
+        } finally {
+          store.close();
+        }
+      },
+    });
+  }
+
+  // ── 标星（GitHub stars）─────────────────────────────────
   const allowWrite = () => process.env['GA_ALLOW_WRITE'] === '1';
 
   app.get('/api/v1/stars', async (req) => {
