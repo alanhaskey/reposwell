@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
  * 前端冒烟测试：用最小 DOM 垫片把 app.js 真跑一遍。
  *
  * 存在理由很具体——「页面空白」的根因通常是渲染期抛错，而这类错误只有真跑才看得见。
- * 静态资源全 200 并不能证明页面有内容。
+ * 静态资源全 200 并不能证明页面上有字。
  */
 
 class FakeNode {
@@ -16,6 +16,8 @@ class FakeNode {
   attrs: Record<string, string> = {};
   listeners: Record<string, ((e: unknown) => void)[]> = {};
   href = '';
+  hidden = false;
+  value = '';
 
   constructor(tag: string) {
     this.tagName = tag;
@@ -49,36 +51,38 @@ class FakeNode {
     (this.listeners[type] ??= []).push(fn);
   }
 
-  /** 递归取出全部文本，用于断言「页面上确实有字」。 */
+  focus(): void {}
+  select(): void {}
+  blur(): void {}
+
   collectText(): string {
     return this.children
       .map((c) => {
-        const node = c as FakeNode & { text?: string };
-        return node.text !== undefined && node.tagName === undefined ? node.text : node.collectText?.() ?? '';
+        const node = c as { text?: string; collectText?: () => string; tagName?: string };
+        if (node.tagName === undefined) return node.text ?? '';
+        return node.collectText?.() ?? '';
       })
       .join(' ');
   }
 }
 
-const nodes: Record<string, FakeNode> = {
-  '#stage': new FakeNode('main'),
-  '#meta': new FakeNode('footer'),
-  '#dot': new FakeNode('span'),
-  '#search': new FakeNode('form'),
-  '#q': new FakeNode('input'),
-};
-(nodes['#q'] as FakeNode & { value: string }).value = '';
-
-const gallery: FakeNode[] = [];
+const nodes = new Map<string, FakeNode>();
+function node(sel: string): FakeNode {
+  let n = nodes.get(sel);
+  if (!n) {
+    n = new FakeNode(sel.replace(/[#.]/g, '') || 'div');
+    nodes.set(sel, n);
+  }
+  return n;
+}
 
 const fakeDocument = {
-  querySelector: (sel: string) => nodes[sel] ?? null,
-  createElement: (tag: string) => {
-    const n = new FakeNode(tag);
-    gallery.push(n);
-    return n;
-  },
+  // 未声明的选择器也返回节点，避免 DOM 改版就把测试打挂
+  querySelector: (sel: string) => node(sel),
+  createElement: (tag: string) => new FakeNode(tag),
   createTextNode: (text: string) => ({ text }),
+  body: new FakeNode('body'),
+  activeElement: null,
 };
 
 const RECENT = {
@@ -96,6 +100,8 @@ const VIEW = {
       defaultBranch: 'main',
       headSha: 'abcdef1234567',
       htmlUrl: 'https://github.com/honojs/hono',
+      archived: false,
+      isFork: false,
     },
     fetchedAt: new Date().toISOString(),
     quality: { readmeBytes: 3600, readmePath: 'README.md', readmeLang: 'en', hasZhReadme: false },
@@ -113,7 +119,14 @@ const VIEW = {
   },
   brief: {
     schemaVersion: 'brief/1',
-    provenance: { status: 'ok', promptVersion: 'p', model: 'deepseek', generatedAt: new Date().toISOString(), cacheHit: false, latencyMs: 1234 },
+    provenance: {
+      status: 'ok',
+      promptVersion: 'p',
+      model: 'deepseek',
+      generatedAt: new Date().toISOString(),
+      cacheHit: false,
+      latencyMs: 1234,
+    },
     content: {
       identity: { oneLiner: '面向边缘运行时的极简 Web 框架', kind: 'framework', problemsSolved: ['a'], notFor: ['需要全栈脚手架'] },
       capabilities: [{ name: '多运行时', detail: '跑遍 Workers/Deno/Bun', citations: [0] }],
@@ -131,39 +144,84 @@ const VIEW = {
   notes: [],
 };
 
-const calls: string[] = [];
+const seen: string[] = [];
+
+class FakeEventSource {
+  static all: FakeEventSource[] = [];
+  listeners: Record<string, ((e: { data: string }) => void)[]> = {};
+  closed = false;
+  onerror: ((e: unknown) => void) | null = null;
+  url: string;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.all.push(this);
+    setTimeout(() => {
+      this.emit('stage', { stage: 'fetch' });
+      this.emit('stage', { stage: 'analyze' });
+      this.emit('done', VIEW);
+    }, 0);
+  }
+
+  addEventListener(type: string, fn: (e: { data: string }) => void): void {
+    (this.listeners[type] ??= []).push(fn);
+  }
+
+  emit(type: string, data: unknown): void {
+    for (const fn of this.listeners[type] ?? []) fn({ data: JSON.stringify(data) });
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
 (globalThis as Record<string, unknown>)['document'] = fakeDocument;
 (globalThis as Record<string, unknown>)['location'] = { href: 'http://127.0.0.1:8787/' };
-(globalThis as Record<string, unknown>)['history'] = { replaceState: () => {} };
+(globalThis as Record<string, unknown>)['history'] = {
+  pushState: (_s: unknown, _t: string, _u: unknown) => {},
+  replaceState: () => {},
+};
+(globalThis as Record<string, unknown>)['EventSource'] = FakeEventSource;
 (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
-  calls.push(url);
-  const body = url.includes('/recent') ? RECENT : VIEW;
+  seen.push(String(url));
+  const body = String(url).includes('/recent') ? RECENT : VIEW;
   return { ok: true, status: 200, json: async () => body };
 };
 
-const flush = () => new Promise((r) => setTimeout(r, 10));
+const flush = () => new Promise((r) => setTimeout(r, 20));
 
-test('前端：首屏空态必须有内容，不许是一张白纸', async () => {
-  // 用 URL 形式动态导入：app.js 是浏览器脚本、无类型声明，字面量导入会让 tsc 要求 .d.ts
+test('前端：首屏自动打开最近一条，页面必须有内容', async () => {
   await import(new URL('../public/app.js', import.meta.url).href);
   await flush();
   await flush();
 
-  const stage = nodes['#stage']!;
-  assert.ok(stage.children.length > 0, '首屏 stage 为空——用户看到的就是空白页');
-  assert.ok(calls.some((u) => u.includes('/api/v1/recent')), '首屏应当拉取最近解析记录');
-  assert.match(stage.collectText(), /honojs\/hono/, '空态应展示真实仓库，而不是提示文案');
+  const stageText = node('#stage').collectText();
+  assert.ok(stageText.length > 0, '首屏 stage 为空——用户看到的就是空白页');
+  assert.ok(seen.some((u) => u.includes('/recent')), '首屏应当拉取最近解析记录');
+  assert.match(stageText, /honojs\/hono|极简 Web 框架/, `首屏应展示真实内容，实际：${stageText.slice(0, 120)}`);
+
+  assert.ok(FakeEventSource.all.length > 0, '应当用 SSE 获取真实阶段进度');
+  assert.ok(
+    FakeEventSource.all.every((es) => es.closed),
+    '连接在拿到结果后必须关闭，否则会泄漏',
+  );
+});
+
+test('前端：侧栏渲染最近列表，且可筛选', async () => {
+  const listText = node('#list').collectText();
+  assert.match(listText, /honojs\/hono/);
+  assert.match(listText, /tj\/co/);
 });
 
 test('前端：输入非法目标时不发请求，直接给出可读提示', async () => {
-  const form = nodes['#search']!;
-  const input = nodes['#q']! as FakeNode & { value: string };
+  const before = FakeEventSource.all.length;
+  const input = node('#q');
   input.value = 'mac';
-  const before = calls.length;
 
-  for (const fn of form.listeners['submit'] ?? []) fn({ preventDefault: () => {} });
+  for (const fn of node('#search').listeners['submit'] ?? []) fn({ preventDefault: () => {} });
   await flush();
 
-  assert.equal(calls.length, before, '输入不含 owner/repo 时不应发起网络请求');
-  assert.match(nodes['#stage']!.collectText(), /owner\/repo/);
+  assert.equal(FakeEventSource.all.length, before, '输入不含 owner/repo 时不应发起解析');
+  assert.match(node('#stage').collectText(), /owner\/repo/);
 });

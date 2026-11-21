@@ -6,7 +6,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
 import { DeepSeekProvider, run, Store, DEFAULT_DB_PATH } from '@ga/core';
-import type { LlmProvider, RepoView } from '@ga/core';
+import type { LlmProvider, RepoView, RunStage } from '@ga/core';
 
 interface HttpError extends Error {
   statusCode?: number;
@@ -105,6 +105,69 @@ export function buildServer(opts: ServerOptions = {}) {
     },
   );
 
+  /**
+   * SSE 进度流。前端据此显示真实阶段，而不是用定时器假装在做事。
+   * 用 query 传 target 而非路径两段，避免把 owner/name 的校验逻辑复制一遍。
+   */
+  app.get<{ Querystring: { target?: string; force?: string; refresh?: string } }>(
+    '/api/v1/stream',
+    async (req, reply) => {
+      const target = (req.query.target ?? '').trim();
+      if (!target) {
+        reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+        return;
+      }
+
+      reply.raw.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+
+      let closed = false;
+      const send = (event: string, data: unknown) => {
+        if (closed) return;
+        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      req.raw.on('close', () => {
+        closed = true;
+      });
+
+      try {
+        const view = await load(target, {
+          noCache: req.query.force === '1' || req.query.refresh === '1',
+          force: req.query.force === '1',
+          onStage: (stage) => send('stage', { stage }),
+        });
+        send('done', view);
+      } catch (err) {
+        const { code } = classify(err as HttpError);
+        send('failed', { code, message: (err as Error).message });
+      } finally {
+        closed = true;
+        reply.raw.end();
+      }
+    },
+  );
+
+  // 与 SSE 等价的非流式入口：EventSource 不可用时由前端降级调用，也方便 curl/agent。
+  app.get<{ Querystring: { target?: string; force?: string; refresh?: string } }>(
+    '/api/v1/view',
+    async (req, reply) => {
+      const target = (req.query.target ?? '').trim();
+      if (!target) {
+        reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+        return null;
+      }
+      return load(target, {
+        noCache: req.query.force === '1' || req.query.refresh === '1',
+        force: req.query.force === '1',
+      });
+    },
+  );
+
   // 路径段数不对时给出可判定的 400，而不是让框架回一个「Route not found」的 404——
   // 对 agent 而言，404 意味着「资源不存在」，400 意味着「你的输入有问题」，两者处理方式完全不同。
   app.all('/api/v1/repos/*', async (_req, reply) => {
@@ -115,7 +178,7 @@ export function buildServer(opts: ServerOptions = {}) {
 
   async function load(
     target: string,
-    o: { noCache: boolean; force: boolean },
+    o: { noCache: boolean; force: boolean; onStage?: (stage: RunStage) => void },
   ): Promise<RepoView> {
     const key = `${target}|${o.force}|${o.noCache}`;
     const existing = inFlight.get(key);
@@ -126,6 +189,7 @@ export function buildServer(opts: ServerOptions = {}) {
       llm,
       noCache: o.noCache,
       force: o.force,
+      ...(o.onStage ? { onStage: o.onStage } : {}),
     }).finally(() => inFlight.delete(key));
 
     inFlight.set(key, task);

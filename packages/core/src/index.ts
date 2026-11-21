@@ -1,5 +1,5 @@
 export { run } from './pipeline/run.ts';
-export type { RunOptions } from './pipeline/run.ts';
+export type { RunOptions, RunStage } from './pipeline/run.ts';
 export { buildProfile } from './pipeline/profile.ts';
 export type { ProfileBuildResult } from './pipeline/profile.ts';
 export { analyze } from './pipeline/analyze.ts';

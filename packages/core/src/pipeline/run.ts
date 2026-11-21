@@ -16,6 +16,9 @@ import { DEFAULT_DB_PATH } from '../config.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import type { Profile, RepoView } from '../types/domain.ts';
 
+/** 管线阶段。前端用它显示真实进度，而不是靠定时器假装。 */
+export type RunStage = 'resolve' | 'fetch' | 'profile' | 'skip' | 'cache' | 'analyze' | 'done';
+
 export interface RunOptions {
   dbPath?: string;
   token?: string | undefined;
@@ -27,15 +30,28 @@ export interface RunOptions {
   /** 跳过缓存，强制重新解析。 */
   noCache?: boolean;
   now?: number;
+  /** 阶段回调。任何阶段抛错都不应影响主流程。 */
+  onStage?: (stage: RunStage) => void;
 }
 
 export async function run(input: string, opts: RunOptions = {}): Promise<RepoView> {
+  const emit = (stage: RunStage) => {
+    try {
+      opts.onStage?.(stage);
+    } catch {
+      // 观察者出错不能拖垮解析本身
+    }
+  };
+
+  emit('resolve');
   const target = resolveTarget(input);
   const client = new GhClient({ token: opts.token });
   const store = new Store(opts.dbPath ?? DEFAULT_DB_PATH);
 
   try {
+    emit('fetch');
     const built = await buildProfile(client, target);
+    emit('profile');
     const notes = [...built.notes];
     const profile = built.profile;
 
@@ -68,11 +84,13 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
 
     // 自带中文 README → 默认不解析。用户要的是"看得懂"，不是"多一份摘要"。
     if (profile.quality.readmeLang === 'zh' && !opts.force) {
+      emit('done');
       return { ...base, brief: null, skipReason: 'zh_readme' };
     }
 
     const provider = opts.llmFactory ? opts.llmFactory(profile) : (opts.llm ?? null);
     if (!provider) {
+      emit('done');
       return { ...base, brief: null, skipReason: 'no_llm' };
     }
 
@@ -87,14 +105,19 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
         const brief = structuredClone(reused.brief);
         brief.provenance.cacheHit = true;
         brief.provenance.cacheKey = reused.cacheKey;
+        emit('cache');
+        emit('done');
         return { ...base, brief, skipReason: null };
       }
     }
 
     if (!built.readme) {
+      // 没有 README 也要正常收尾：漏发 done 会让前端把「正常返回」误判成「连接中断」
+      emit('done');
       return { ...base, brief: null, skipReason: null };
     }
 
+    emit('analyze');
     const outcome = await analyze(profile, built.readme, {
       provider,
       client,
@@ -108,6 +131,7 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
       store.saveBrief(repoId, profile.subject.headSha, outcome.brief, profile.subject.readmeBlobSha, PROMPT_VERSION);
     }
 
+    emit('done');
     return { ...base, brief: outcome.brief, skipReason: null };
   } finally {
     store.close();

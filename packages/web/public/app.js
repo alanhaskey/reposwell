@@ -1,25 +1,54 @@
 /**
- * UI 是 profile/brief 契约的投影，不含任何业务判断。
- * 无框架、无构建：这一层故意做得可替换——契约变了才需要改它，UI 变了不必碰 core。
+ * UI 是 profile/brief 契约的投影，不含业务判断。
+ * 无框架、无构建——这一层故意可替换：契约变了才需要动它。
+ *
+ * 三条交互原则：
+ *   1. 进度必须是真的（SSE 阶段事件），不做假动画
+ *   2. 有内容时刷新不清屏（保留旧视图 + 顶部进度条）
+ *   3. 每个状态都有出口（错误可重试、空态有数据可点）
  */
+
+const $ = (sel) => document.querySelector(sel);
+const stage = $('#stage');
+const meta = $('#meta');
+const listEl = $('#list');
+const filterEl = $('#filter');
+const statusEl = $('#status');
+const form = $('#search');
+const input = $('#q');
+const toastEl = $('#toast');
 
 const state = {
   view: null,
   raw: false,
   loading: false,
-  /** undefined = 还没拉；[] = 拉到了但为空。两者渲染不同。 */
+  stage: null,
+  /** undefined = 未拉取；[] = 空 */
   recent: undefined,
+  filter: '',
+  active: null,
+  error: null,
 };
 
-const stage = document.querySelector('#stage');
-const meta = document.querySelector('#meta');
-const dot = document.querySelector('#dot');
-const form = document.querySelector('#search');
-const input = document.querySelector('#q');
+const STAGE_LABEL = {
+  resolve: '解析目标',
+  fetch: '拉取仓库',
+  profile: '计算指标',
+  cache: '读取缓存',
+  analyze: '模型判断',
+};
 
-// ── DOM 小工具（用 textContent 构造，不拼 innerHTML，避免模型输出里的尖括号出问题）
+const VERDICT = {
+  worth: ['值得看', 'b-worth', 'd-worth'],
+  watch: ['观望', 'b-watch', 'd-watch'],
+  skip: ['跳过', 'b-skip', 'd-skip'],
+  insufficient: ['信息不足', 'b-insufficient', 'd-insufficient'],
+};
+
+// ── DOM 构造 ────────────────────────────────────────────────
 
 function isNode(x) {
+  // 不用 instanceof Node：跨 iframe/realm 的节点不满足该判断，会静默退化成字符串。
   return typeof x === 'object' && x !== null && typeof x.nodeType === 'number';
 }
 
@@ -35,29 +64,22 @@ function el(tag, props = {}, ...children) {
   }
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue;
-    // 不用 instanceof Node：跨 iframe/realm 的节点不满足该判断，会静默退化成字符串。
     node.append(isNode(child) ? child : document.createTextNode(String(child)));
   }
   return node;
 }
 
-const VERDICT = {
-  worth: ['值得看', 'v-worth'],
-  watch: ['观望', 'v-watch'],
-  skip: ['跳过', 'v-skip'],
-  insufficient: ['信息不足', 'v-insufficient'],
-};
-
 function fmtNum(n) {
   if (n === null || n === undefined) return '—';
+  if (n >= 100000) return `${Math.round(n / 1000)}k`;
   if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
 }
 
 function relTime(iso) {
-  if (!iso) return '—';
+  if (!iso) return '';
   const diff = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(diff)) return '—';
+  if (!Number.isFinite(diff)) return '';
   const m = Math.round(diff / 60000);
   if (m < 1) return '刚刚';
   if (m < 60) return `${m} 分钟前`;
@@ -66,131 +88,207 @@ function relTime(iso) {
   return `${Math.round(h / 24)} 天前`;
 }
 
+function shortRef(ref) {
+  const m = /#L(\d+)-L(\d+)$/.exec(ref);
+  return m ? `L${m[1]}–${m[2]}` : ref;
+}
+
 /** 证据 ref → GitHub 可跳转链接。这是「引用可核」的实际兑现点。 */
 function citeUrl(ref, subject) {
-  const [path] = ref.split('#');
-  if (!path || path === 'topics' || path === 'meta' || path === 'releases') {
-    return subject.htmlUrl;
-  }
+  const path = ref.split('#')[0];
+  if (!path || path === 'topics' || path === 'meta' || path === 'releases') return subject.htmlUrl;
   const hash = ref.includes('#') ? `#${ref.split('#')[1]}` : '';
   return `${subject.htmlUrl}/blob/${subject.defaultBranch}/${path}${hash}`;
 }
 
-// ── 渲染
+// ── 侧栏 ────────────────────────────────────────────────────
 
-function renderVerdict(view) {
-  const { profile, brief, skipReason } = view;
-  const pane = el('div', { class: 'verdict-pane' });
+function renderSidebar() {
+  if (!listEl) return;
+  listEl.replaceChildren();
 
-  pane.append(el('div', { class: 'repo', text: profile.subject.fullName }));
+  if (state.recent === undefined) {
+    for (let i = 0; i < 4; i++) {
+      listEl.append(el('div', { class: 'item' }, el('span', { class: 'sk sk-line', style: 'width:100%' })));
+    }
+    return;
+  }
 
-  if (brief) {
-    pane.append(el('div', { class: 'oneliner', text: brief.content.identity.oneLiner }));
-    const [label, cls] = VERDICT[brief.content.verdict.label] ?? ['—', ''];
-    pane.append(
-      el('div', { class: 'verdict' },
-        el('b', { class: cls, text: label }),
-        el('span', { class: 'conf', text: `置信 ${brief.content.confidence.toFixed(2)}` }),
+  const q = state.filter.trim().toLowerCase();
+  const items = state.recent.filter((it) => !q || it.fullName.toLowerCase().includes(q));
+
+  if (state.recent.length === 0) {
+    listEl.append(el('div', { class: 'empty', style: 'padding:8px' }, el('code', { text: 'owner/repo' })));
+    return;
+  }
+  if (items.length === 0) {
+    listEl.append(el('div', { class: 'empty', style: 'padding:8px', text: '无匹配' }));
+    return;
+  }
+
+  for (const item of items) {
+    const dotCls = VERDICT[item.verdict]?.[2] ?? '';
+    listEl.append(
+      el('button', {
+        class: `item${item.fullName === state.active ? ' active' : ''}`,
+        title: item.oneLiner ?? item.fullName,
+        onclick: () => {
+          input.value = item.fullName;
+          load(item.fullName);
+        },
+      },
+        el('span', { class: `item-dot ${dotCls}` }),
+        el('span', { class: 'item-name', text: item.fullName }),
       ),
     );
-    pane.append(el('div', { class: 'reason-line', text: brief.content.verdict.reason }));
-    if (brief.content.verdict.bestFor) {
-      pane.append(el('div', { class: 'bestfor', text: `最适合 ${brief.content.verdict.bestFor}` }));
-    }
-    if (brief.content.identity.notFor.length > 0) {
-      pane.append(
-        el('section', { class: 'notfor' },
-          el('h2', { text: '不适合' }),
-          el('ul', {}, brief.content.identity.notFor.map((t) => el('li', { text: t }))),
+  }
+}
+
+// ── 详情 ────────────────────────────────────────────────────
+
+function renderHead(profile, brief, skipReason) {
+  const head = el('div', { class: 'head' });
+  const subject = profile.subject;
+
+  head.append(
+    el('div', { class: 'repo' },
+      el('a', { href: subject.htmlUrl, target: '_blank', rel: 'noreferrer', text: subject.fullName }),
+      subject.archived ? el('span', { text: '已归档' }) : null,
+      subject.isFork ? el('span', { text: 'fork' }) : null,
+    ),
+  );
+
+  if (brief) {
+    const c = brief.content;
+    const [label, badgeCls] = VERDICT[c.verdict.label] ?? ['—', ''];
+    head.append(
+      el('h1', { class: 'oneliner', text: c.identity.oneLiner }),
+      el('div', { class: 'verdict' },
+        el('span', { class: `badge ${badgeCls}`, text: label }),
+        el('span', { class: 'meter' },
+          el('i', { style: `width:${Math.round(c.confidence * 100)}%` }),
         ),
-      );
+        el('span', { class: 'conf-num', text: `置信 ${c.confidence.toFixed(2)}` }),
+        el('span', { class: 'reason', text: c.verdict.reason }),
+      ),
+    );
+    if (c.verdict.bestFor) {
+      head.append(el('div', { style: 'margin-top:9px;font-size:12.5px;color:var(--faint)' }, `最适合 ${c.verdict.bestFor}`));
     }
   } else {
-    const description = profile.facts.description ?? '';
-    pane.append(el('div', { class: 'oneliner', text: description }));
-
+    head.append(el('h1', { class: 'oneliner', text: profile.facts.description ?? profile.subject.fullName }));
     if (skipReason === 'zh_readme') {
-      pane.append(
-        el('div', { class: 'notice', text: '自带中文 README，未解析' }),
-        el('div', { style: 'margin-top:10px' },
+      head.append(
+        el('div', { class: 'verdict' },
+          el('span', { class: 'badge b-watch', text: '已跳过解析' }),
+          el('span', { class: 'reason', text: '自带中文 README' }),
           el('button', {
-            class: 'chip',
-            style: 'cursor:pointer;background:none',
+            class: 'ref',
+            style: 'cursor:pointer',
+            onclick: () => load(profile.subject.fullName, { force: true }),
             text: '生成精简介绍',
-            onclick: () => requestBrief(view.profile.subject.fullName),
           }),
         ),
       );
     } else if (skipReason === 'no_llm') {
-      pane.append(el('div', { class: 'hint', text: '未配置模型，仅客观数据' }));
+      head.append(el('div', { class: 'verdict' }, el('span', { class: 'reason', text: '未配置模型，仅客观数据' })));
     }
   }
 
-  return pane;
+  return head;
 }
 
-function renderEvidence(view) {
-  const { profile, brief } = view;
-  const pane = el('div', { class: 'evidence-pane' });
-  const subject = profile.subject;
+function renderCaps(brief, subject) {
+  const c = brief.content;
+  if (c.capabilities.length === 0) return null;
 
-  if (brief) {
-    const c = brief.content;
+  const section = el('section', { class: 'section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: '能力' }),
+      el('span', { class: 'count', text: String(c.capabilities.length) }),
+    ),
+  );
 
-    if (c.capabilities.length > 0) {
-      pane.append(
-        el('section', {},
-          el('h2', { text: '能力' }),
-          c.capabilities.map((cap) => {
-            const refs = cap.citations
-              .map((id) => c.citations.find((x) => x.id === id))
-              .filter(Boolean);
-            return el('div', { class: 'cap' },
-              el('div', { class: 'cap-head' },
-                el('span', { class: 'cap-name', text: cap.name }),
-                el('span', { class: 'cap-detail', text: cap.detail }),
-                ...refs.map((r) =>
-                  el('a', {
-                    class: 'chip',
-                    href: citeUrl(r.ref, subject),
-                    target: '_blank',
-                    rel: 'noreferrer',
-                    text: shortRef(r.ref),
-                    title: r.quote,
-                  }),
-                ),
+  for (const cap of c.capabilities) {
+    const refs = cap.citations.map((id) => c.citations.find((x) => x.id === id)).filter(Boolean);
+    section.append(
+      el('div', { class: 'cap' },
+        el('div', { class: 'cap-top' },
+          el('span', { class: 'cap-name', text: cap.name }),
+          el('span', { class: 'cap-detail', text: cap.detail }),
+        ),
+        refs.length > 0
+          ? el('div', { class: 'refs' }, refs.map((r) =>
+              el('a', {
+                class: 'ref',
+                href: citeUrl(r.ref, subject),
+                target: '_blank',
+                rel: 'noreferrer',
+                tabindex: '0',
+              },
+                shortRef(r.ref),
+                el('span', { class: 'ref-pop', text: r.quote }),
               ),
-            );
-          }),
-        ),
-      );
-    }
+            ))
+          : null,
+      ),
+    );
+  }
+  return section;
+}
 
-    if (c.alternatives.length > 0) {
-      pane.append(
-        el('section', {},
-          el('h2', { text: '同类' }),
-          c.alternatives.map((a) =>
-            el('div', { class: 'alt' },
-              el('span', { class: 'alt-name', text: a.name }),
-              el('span', { class: 'alt-why', text: a.whenBetter }),
-            ),
-          ),
-        ),
-      );
-    }
+function renderDetail(view) {
+  const { profile, brief, skipReason } = view;
+  const wrap = el('div', { class: 'detail' });
+  wrap.append(renderHead(profile, brief, skipReason));
 
-    if (c.warnings.length > 0) {
-      pane.append(
-        el('section', {},
-          el('h2', { text: '警告' }),
-          c.warnings.map((w) => el('div', { class: 'warn', text: w })),
-        ),
-      );
-    }
+  if (!brief) {
+    wrap.append(renderHealth(profile));
+    return wrap;
   }
 
-  // 健康数字：始终存在，即使没有解析
+  const c = brief.content;
+
+  if (c.identity.notFor.length > 0) {
+    wrap.append(
+      el('section', { class: 'section' },
+        el('div', { class: 'section-head' }, el('h2', { text: '不适合' })),
+        el('div', { class: 'chips' }, c.identity.notFor.map((t) => el('span', { class: 'chip-no', text: t }))),
+      ),
+    );
+  }
+
+  const caps = renderCaps(brief, profile.subject);
+  if (caps) wrap.append(caps);
+
+  if (c.alternatives.length > 0) {
+    wrap.append(
+      el('section', { class: 'section' },
+        el('div', { class: 'section-head' }, el('h2', { text: '同类' })),
+        ...c.alternatives.map((a) =>
+          el('div', { class: 'alt' },
+            el('span', { class: 'alt-name', text: a.name }),
+            el('span', { class: 'alt-why', text: a.whenBetter }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (c.warnings.length > 0) {
+    wrap.append(
+      el('section', { class: 'section' },
+        el('div', { class: 'section-head' }, el('h2', { text: '警告' })),
+        ...c.warnings.map((w) => el('div', { class: 'warn', text: w })),
+      ),
+    );
+  }
+
+  wrap.append(renderHealth(profile));
+  return wrap;
+}
+
+function renderHealth(profile) {
   const h = profile.health;
   const nums = [
     ['star', fmtNum(h.stars)],
@@ -198,136 +296,195 @@ function renderEvidence(view) {
     ['提交/周', String(h.commitPerWeek90)],
     ['贡献者', h.contributors === null ? '—' : fmtNum(h.contributors)],
   ];
-  if (h.starsPerDay30 !== null) nums.push(['增速/天', `+${h.starsPerDay30}`]);
-  if (h.releaseCadenceDays !== null) nums.push(['发版间隔', `${h.releaseCadenceDays}d`]);
+  if (h.starsPerDay30 !== null && h.starsPerDay30 !== undefined) nums.push(['增速/天', `+${h.starsPerDay30}`]);
+  if (h.releaseCadenceDays !== null && h.releaseCadenceDays !== undefined) nums.push(['发版间隔', `${h.releaseCadenceDays}d`]);
+  if (h.openIssues !== undefined) nums.push(['待处理', fmtNum(h.openIssues)]);
 
-  pane.append(
-    el('section', {},
-      el('h2', { text: '健康' }),
-      el('div', { class: 'nums' }, nums.map(([k, v]) =>
-        el('div', {}, el('div', { class: 'num-val', text: v }), el('div', { class: 'num-key', text: k })),
-      )),
-      el('div', { class: 'lic', text: `${profile.license.spdx ?? '未声明'} · 风险 ${profile.license.risk}${profile.license.reason ? ` — ${profile.license.reason}` : ''}` }),
+  const riskCls = profile.license.risk === 'high' ? 'risk-high' : profile.license.risk === 'caution' ? 'risk-caution' : '';
+
+  return el('section', { class: 'section' },
+    el('div', { class: 'section-head' }, el('h2', { text: '健康' })),
+    el('div', { class: 'nums' }, nums.map(([k, v]) =>
+      el('div', {}, el('div', { class: 'num-val', text: v }), el('div', { class: 'num-key', text: k })),
+    )),
+    el('div', { class: 'lic' },
+      el('span', { class: riskCls, text: profile.license.spdx ?? '未声明' }),
+      el('span', { text: `风险 ${profile.license.risk}` }),
+      profile.license.reason ? el('span', { text: profile.license.reason }) : null,
     ),
   );
-
-  return pane;
 }
 
-function shortRef(ref) {
-  const m = /#L(\d+)-L(\d+)$/.exec(ref);
-  if (m) return `L${m[1]}–${m[2]}`;
-  return ref;
-}
+// ── 骨架 / 空态 ─────────────────────────────────────────────
 
-function renderMeta(view) {
-  meta.replaceChildren();
-  const { profile, brief } = view;
-
-  if (view.raw) {
-    meta.append(
-      el('button', { text: '关闭 JSON', onclick: toggleRaw }),
-      el('span', { class: 'spacer' }),
-    );
-    return;
+function renderSkeleton() {
+  const wrap = el('div', { class: 'skeleton' });
+  wrap.append(el('div', { class: 'progress' }, el('i', {})));
+  wrap.append(el('div', { class: 'sk sk-line', style: 'width:180px' }));
+  wrap.append(el('div', { class: 'sk sk-line', style: 'height:20px;width:70%;margin:14px 0' }));
+  wrap.append(el('div', { class: 'sk sk-line', style: 'height:44px;width:100%;margin-bottom:22px' }));
+  for (let i = 0; i < 4; i++) {
+    wrap.append(el('div', { class: 'sk sk-line', style: `width:${88 - i * 9}%` }));
   }
-
-  if (profile.quality.readmePath) {
-    meta.append(
-      el('a', {
-        href: `${profile.subject.htmlUrl}/blob/${profile.subject.defaultBranch}/${profile.quality.readmePath}`,
-        target: '_blank',
-        rel: 'noreferrer',
-        text: 'README',
-      }),
-    );
-  }
-  meta.append(el('button', { text: 'JSON', onclick: toggleRaw }));
-  meta.append(el('button', { text: '重新解析', onclick: () => load(profile.subject.fullName, true) }));
-  meta.append(el('span', { class: 'spacer' }));
-  if (brief) {
-    meta.append(el('span', { text: `${brief.provenance.model ?? '?'} · ${brief.provenance.cacheHit ? '缓存' : `${brief.provenance.latencyMs ?? 0}ms`}` }));
-  }
-  meta.append(el('span', { text: relTime(profile.fetchedAt) }));
-  meta.append(el('span', { text: profile.subject.headSha.slice(0, 7) || '—' }));
+  return wrap;
 }
 
-/** 输入守卫：不把明显不合法的目标发出去换一个看不懂的 404。 */
-function normalizeInput(raw) {
-  const v = raw.trim();
-  if (!v) return null;
-  if (v.includes('/')) return v;
-  return null;
-}
-
-const VERDICT_SHORT = { worth: '值得看', watch: '观望', skip: '跳过', insufficient: '不足' };
-
-/** 空态：用最近解析过的仓库填充，而不是写一句「请输入仓库地址」。 */
 function renderEmpty() {
-  const wrap = el('div', { class: 'empty' });
-
-  if (state.recent === undefined) {
-    wrap.append(el('div', { class: 'skeleton', text: '…' }));
-  } else if (state.recent.length === 0) {
-    wrap.append(el('div', { class: 'hint', text: 'owner/repo' }));
-  } else {
-    for (const item of state.recent) {
-      wrap.append(
-        el('button', {
-          class: 'recent',
-          onclick: () => {
-            input.value = item.fullName;
-            load(item.fullName);
-          },
-        },
-          el('span', { class: 'recent-name', text: item.fullName }),
-          el('span', { class: 'recent-line', text: item.oneLiner ?? '' }),
-          item.verdict
-            ? el('span', { class: `recent-v v-${item.verdict}`, text: VERDICT_SHORT[item.verdict] ?? '' })
-            : null,
-        ),
-      );
-    }
-  }
-
-  stage.replaceChildren(wrap);
-  meta.replaceChildren();
+  const hasRecent = (state.recent?.length ?? 0) > 0;
+  return el('div', { class: 'empty' },
+    hasRecent
+      ? '从左侧选择，或输入 '
+      : '输入 ',
+    el('code', { text: 'owner/repo' }),
+    ' 开始',
+  );
 }
 
-async function ensureRecent() {
-  if (state.recent !== undefined) return;
-  try {
-    const res = await fetch('/api/v1/recent');
-    const body = await res.json();
-    state.recent = body.items ?? [];
-  } catch {
-    state.recent = [];
-  }
-  if (!state.view && !state.loading) render();
+function renderError() {
+  return el('div', {},
+    el('div', { class: 'notice', text: state.error }),
+    el('div', { style: 'margin-top:10px' },
+      el('button', { class: 'ref', style: 'cursor:pointer', onclick: () => reload(), text: '重试' }),
+    ),
+  );
 }
+
+// ── 总渲染 ──────────────────────────────────────────────────
 
 function render() {
-  if (state.loading) {
-    stage.replaceChildren(el('div', { class: 'skeleton', text: '解析中…' }));
+  renderSidebar();
+
+  if (state.error && !state.loading) {
+    stage.replaceChildren(renderError());
     meta.replaceChildren();
     return;
   }
-  if (!state.view) {
-    renderEmpty();
+
+  if (state.loading && !state.view) {
+    stage.replaceChildren(renderSkeleton());
+    meta.replaceChildren();
     return;
   }
-  if (state.view.error) {
-    stage.replaceChildren(el('div', { class: 'notice', text: state.view.error }));
+
+  if (!state.view) {
+    stage.replaceChildren(renderEmpty());
     meta.replaceChildren();
     return;
   }
 
   if (state.raw) {
-    stage.replaceChildren(el('pre', { class: 'raw', text: JSON.stringify(state.view, null, 2) }));
+    stage.replaceChildren(el('pre', {
+      style: 'font-family:var(--mono);font-size:11.5px;line-height:1.55;color:var(--dim);white-space:pre-wrap;word-break:break-word;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;overflow:auto',
+      text: JSON.stringify(state.view, null, 2),
+    }));
   } else {
-    stage.replaceChildren(renderVerdict(state.view), renderEvidence(state.view));
+    const wrapper = el('div', {});
+    if (state.loading) wrapper.append(el('div', { class: 'progress' }, el('i', {})));
+    wrapper.append(renderDetail(state.view));
+    stage.replaceChildren(wrapper);
   }
-  renderMeta(state.view);
+
+  renderMeta();
+}
+
+function renderMeta() {
+  if (!meta) return;
+  meta.replaceChildren();
+  const view = state.view;
+  if (!view) return;
+
+  const subject = view.profile.subject;
+
+  if (view.profile.quality.readmePath) {
+    meta.append(el('a', {
+      href: `${subject.htmlUrl}/blob/${subject.defaultBranch}/${view.profile.quality.readmePath}`,
+      target: '_blank',
+      rel: 'noreferrer',
+      text: 'README',
+    }));
+  }
+  meta.append(el('button', { text: '复制', onclick: copyMarkdown }));
+  meta.append(el('button', { class: state.raw ? 'on' : '', text: 'JSON', onclick: toggleRaw }));
+  meta.append(el('button', { text: '重新解析', onclick: () => load(subject.fullName, { force: true }) }));
+  meta.append(el('span', { class: 'spacer' }));
+
+  const p = view.brief?.provenance;
+  if (p) {
+    meta.append(el('span', { text: `${p.model ?? '?'} · ${p.cacheHit ? '缓存' : `${p.latencyMs ?? 0}ms`} · ${p.promptVersion}` }));
+  }
+  meta.append(el('span', { text: relTime(view.profile.fetchedAt) }));
+  if (subject.headSha) meta.append(el('span', { text: subject.headSha.slice(0, 7) }));
+}
+
+function setStatus(text, busy = false) {
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.className = `status${busy ? ' busy' : ''}`;
+}
+
+// ── Toast ───────────────────────────────────────────────────
+
+let toastTimer;
+function toast(message) {
+  if (!toastEl) return;
+  toastEl.textContent = message;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+  }, 1900);
+}
+
+// ── 复制为 Markdown ─────────────────────────────────────────
+
+function toMarkdown(view) {
+  const { profile, brief } = view;
+  const out = [`# ${profile.subject.fullName}`];
+  if (brief) {
+    const c = brief.content;
+    out.push('', `> ${c.identity.oneLiner}`, '');
+    const label = VERDICT[c.verdict.label]?.[0] ?? c.verdict.label;
+    out.push(`**${label}**（置信 ${c.confidence.toFixed(2)}）— ${c.verdict.reason}`);
+    if (c.verdict.bestFor) out.push(`最适合：${c.verdict.bestFor}`);
+    if (c.identity.notFor.length) out.push('', '## 不适合', ...c.identity.notFor.map((x) => `- ${x}`));
+    if (c.capabilities.length) {
+      out.push('', '## 能力');
+      for (const cap of c.capabilities) {
+        const refs = cap.citations.map((id) => c.citations.find((x) => x.id === id)?.ref).filter(Boolean);
+        out.push(`- **${cap.name}** ${cap.detail}${refs.length ? `（${refs.join(', ')}）` : ''}`);
+      }
+    }
+    if (c.alternatives.length) {
+      out.push('', '## 同类', ...c.alternatives.map((a) => `- **${a.name}** — ${a.whenBetter}`));
+    }
+    if (c.warnings.length) out.push('', '## 警告', ...c.warnings.map((w) => `- ${w}`));
+  } else {
+    out.push('', profile.facts.description ?? '');
+  }
+  const h = profile.health;
+  out.push('', '---', `star ${h.stars} · ${h.commitPerWeek90} 提交/周 · ${h.contributors ?? '?'} 贡献者 · ${profile.license.spdx ?? '未声明'}`);
+  return out.join('\n');
+}
+
+async function copyMarkdown() {
+  if (!state.view) return;
+  const md = toMarkdown(state.view);
+  try {
+    await navigator.clipboard.writeText(md);
+    toast('已复制 Markdown');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = md;
+    document.body.append(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      toast('已复制 Markdown');
+    } catch {
+      toast('复制失败');
+    }
+    ta.remove();
+  }
 }
 
 function toggleRaw() {
@@ -335,70 +492,177 @@ function toggleRaw() {
   render();
 }
 
-// ── 数据加载
+// ── 数据加载 ────────────────────────────────────────────────
 
-async function load(repo, refresh = false) {
-  if (!repo) return;
+function normalizeInput(raw) {
+  const v = raw.trim();
+  if (!v) return null;
+  return v.includes('/') ? v : null;
+}
+
+async function refreshRecent() {
+  try {
+    const res = await fetch('/api/v1/recent');
+    const body = await res.json();
+    state.recent = body.items ?? [];
+  } catch {
+    state.recent = state.recent ?? [];
+  }
+  renderSidebar();
+}
+
+/** 走 SSE 拿真实阶段进度；EventSource 不可用时退回一次性请求。 */
+function loadView(repo, force) {
+  if (typeof EventSource === 'undefined') {
+    const url = `/api/v1/view?target=${encodeURIComponent(repo)}${force ? '&force=1' : ''}`;
+    return fetch(url).then(async (res) => {
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      return body;
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const url = `/api/v1/stream?target=${encodeURIComponent(repo)}${force ? '&force=1' : ''}`;
+    const es = new EventSource(url);
+    let settled = false;
+
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      es.close();
+      fn(arg);
+    };
+
+    es.addEventListener('stage', (e) => {
+      state.stage = JSON.parse(e.data).stage;
+      const label = STAGE_LABEL[state.stage];
+      if (label) setStatus(label, true);
+    });
+    es.addEventListener('done', (e) => finish(resolve, JSON.parse(e.data)));
+    es.addEventListener('failed', (e) => {
+      const d = JSON.parse(e.data);
+      finish(reject, new Error(d.message || '解析失败'));
+    });
+    es.onerror = () => finish(reject, new Error('连接中断'));
+  });
+}
+
+async function load(repo, opts = {}) {
   state.loading = true;
+  state.error = null;
   state.raw = false;
-  dot.className = 'dot busy';
+  state.stage = 'resolve';
+  state.active = repo;
+  setStatus('解析中', true);
   render();
 
-  const url = `/api/v1/repos/${repo}${refresh ? '?refresh=1' : ''}`;
   try {
-    const res = await fetch(url);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    state.view = body;
-    dot.className = 'dot ok';
-    if (!refresh) {
-      const u = new URL(location.href);
-      u.searchParams.set('repo', repo);
-      history.replaceState(null, '', u);
+    const view = await loadView(repo, Boolean(opts.force));
+    state.view = view;
+    state.active = view.profile.subject.fullName;
+    if (opts.push !== false) pushRoute(view.profile.subject.fullName);
+    setStatus('');
+  } catch (err) {
+    state.error = err?.message ?? '请求失败';
+    setStatus('');
+    toast(state.error);
+  } finally {
+    state.loading = false;
+    state.stage = null;
+    render();
+    refreshRecent();
+  }
+}
+
+function reload() {
+  if (state.active) load(state.active, { push: false });
+}
+
+// ── 路由 ────────────────────────────────────────────────────
+
+function pushRoute(repo) {
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('repo', repo);
+    history.pushState({ repo }, '', u);
+  } catch {
+    // 非浏览器环境（测试）直接跳过
+  }
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('popstate', () => {
+    const repo = new URL(location.href).searchParams.get('repo');
+    if (repo) {
+      input.value = repo;
+      load(repo, { push: false });
+    } else {
+      state.view = null;
+      state.error = null;
+      render();
     }
-  } catch (err) {
-    state.view = { error: err.message };
-    dot.className = 'dot err';
-  } finally {
-    state.loading = false;
-    render();
-  }
+  });
 }
 
-async function requestBrief(repo) {
-  state.loading = true;
-  dot.className = 'dot busy';
-  render();
-  try {
-    const res = await fetch(`/api/v1/repos/${repo}/brief`, { method: 'POST' });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    state.view = body;
-    dot.className = 'dot ok';
-  } catch (err) {
-    state.view = { error: err.message };
-    dot.className = 'dot err';
-  } finally {
-    state.loading = false;
-    render();
-  }
-}
+// ── 事件绑定 ────────────────────────────────────────────────
 
-form.addEventListener('submit', (e) => {
+form?.addEventListener('submit', (e) => {
   e.preventDefault();
   const target = normalizeInput(input.value);
   if (!target) {
-    state.view = { error: '需要 owner/repo 或完整 GitHub 地址' };
+    state.view = null;
+    state.error = '需要 owner/repo 或完整 GitHub 地址';
     render();
+    toast(state.error);
     return;
   }
   load(target);
 });
 
-const initial = new URL(location.href).searchParams.get('repo');
-if (initial) {
-  input.value = initial;
-  load(initial);
-} else {
-  ensureRecent();
+filterEl?.addEventListener('input', () => {
+  state.filter = filterEl.value;
+  renderSidebar();
+});
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('keydown', (e) => {
+    const tag = e.target?.tagName ?? '';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      input?.focus();
+      input?.select?.();
+      return;
+    }
+    if (e.key === '/' && !typing) {
+      e.preventDefault();
+      input?.focus();
+      return;
+    }
+    if (e.key === 'Escape' && tag === 'INPUT') {
+      e.target.blur();
+    }
+  });
 }
+
+// ── 启动 ────────────────────────────────────────────────────
+
+async function boot() {
+  const initial = new URL(location.href).searchParams.get('repo');
+  await refreshRecent();
+  if (initial) {
+    input.value = initial;
+    load(initial, { push: false });
+    return;
+  }
+  render();
+  // 首屏不留白：自动打开最近一条，读的是本地缓存，不额外调用模型
+  const first = (state.recent ?? [])[0];
+  if (first) {
+    input.value = first.fullName;
+    load(first.fullName, { push: false });
+  }
+}
+
+boot();
