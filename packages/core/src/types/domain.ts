@@ -197,6 +197,8 @@ export interface RepoView {
   readme: ReadmeView | null;
   skipReason: 'no_llm' | null;
   notes: string[];
+  /** 该仓库是否已在你账号的收藏里（来自本地同步结果）。 */
+  starred?: boolean;
 }
 
 /** 喂给模型的证据表条目。citation.ref 必须逐字取自这里的 ref。 */

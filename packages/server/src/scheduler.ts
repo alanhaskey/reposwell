@@ -12,6 +12,7 @@ import type { LlmProvider, TrendPeriod, TrendingView } from '@ga/core';
 import { postWebhook } from './webhook.ts';
 
 export interface SchedulerOptions {
+  /** 轻任务模型（一句话定位）。判断类不走这里。 */
   provider?: LlmProvider | null;
   token?: string | undefined;
   /** 日榜最短刷新间隔，默认 2 小时。 */
@@ -69,7 +70,7 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
                 period,
                 refresh: true,
                 token: opts.token,
-                provider: opts.provider ?? null,
+                taglineProvider: opts.provider ?? null,
               });
               const fresh = view.items.filter((i) => i.change === 'new').length;
               log(`${period} 已更新：${view.items.length} 条，新进 ${fresh}，掉出 ${view.dropped.length}`);

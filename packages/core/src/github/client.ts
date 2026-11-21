@@ -149,9 +149,13 @@ export class GhClient {
     return (await res.json()) as GhRepoResponse;
   }
 
-  private async optional<T>(path: string, parse: (res: Response) => Promise<T>): Promise<T | null> {
+  private async optional<T>(
+    path: string,
+    parse: (res: Response) => Promise<T>,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T | null> {
     try {
-      const res = await this.request(path);
+      const res = await this.request(path, extraHeaders ? { headers: extraHeaders } : {});
       if (res.status === 202) return null; // stats 端点在计算中
       if (!res.ok) return null;
       return await parse(res);
@@ -267,6 +271,40 @@ export class GhClient {
         };
       },
     );
+  }
+
+  /**
+   * 当前账号的收藏列表。`star+json` 媒体类型会额外返回 starred_at，
+   * 用于按收藏时间排序——普通 JSON 拿不到这个时间。
+   */
+  async getStarred(
+    page: number,
+    perPage = 100,
+  ): Promise<{ items: { starredAt: string; repo: GhRepoResponse }[]; hasMore: boolean } | null> {
+    return this.optional(
+      `/user/starred?per_page=${perPage}&page=${page}&sort=created&direction=desc`,
+      async (res) => {
+        const json = (await res.json()) as { starred_at?: string; repo?: GhRepoResponse }[];
+        if (!Array.isArray(json)) return null;
+        const items = json
+          .filter((it) => it.repo?.full_name)
+          .map((it) => ({ starredAt: it.starred_at ?? '', repo: it.repo as GhRepoResponse }));
+        return { items, hasMore: json.length === perPage };
+      },
+      { accept: 'application/vnd.github.star+json' },
+    );
+  }
+
+  /** 代表用户标星 / 取消标星。需要 token 具备 public_repo（或 repo）。 */
+  async setStar(owner: string, name: string, starred: boolean): Promise<{ ok: boolean; error?: string }> {
+    if (!this.opts.token) return { ok: false, error: '未配置 GITHUB_TOKEN' };
+    const res = await this.request(`/user/starred/${owner}/${name}`, {
+      method: starred ? 'PUT' : 'DELETE',
+      headers: { 'content-length': '0' },
+    });
+    if (res.ok || res.status === 204) return { ok: true };
+    const text = (await res.text()).slice(0, 200);
+    return { ok: false, error: `HTTP ${res.status}：${text}` };
   }
 
   /** 用 Link 头取总页数，比全量拉取省配额。 */

@@ -48,7 +48,26 @@ const state = {
   tree: null,
   treeFilter: '',
   treeFilterInput: null,
+  trendMode: 'trending',
+  language: '',
+  topic: '',
+  topicView: null,
+  topicLoading: false,
+  topicError: null,
+  stars: null,
+  starsLoading: false,
+  starsError: null,
+  starFilter: '',
+  starLang: '',
+  writeEnabled: false,
 };
+
+const LANGUAGES = [
+  ['', '全部语言'], ['typescript', 'TypeScript'], ['javascript', 'JavaScript'],
+  ['python', 'Python'], ['rust', 'Rust'], ['go', 'Go'], ['java', 'Java'],
+  ['c++', 'C++'], ['c#', 'C#'], ['php', 'PHP'], ['ruby', 'Ruby'],
+  ['swift', 'Swift'], ['kotlin', 'Kotlin'], ['shell', 'Shell'], ['vue', 'Vue'],
+];
 
 const STAGE_LABEL = {
   resolve: '解析目标',
@@ -194,7 +213,8 @@ function renderSidebar() {
 // ── 详情 ────────────────────────────────────────────────────
 
 /** 首屏要回答的第一个问题：这是什么、有多少人在看它。 */
-function renderHero(profile, brief) {
+function renderHero(view) {
+  const { profile, brief } = view;
   const { subject, facts, health } = profile;
   const hero = el('header', { class: 'hero' });
 
@@ -230,6 +250,15 @@ function renderHero(profile, brief) {
     health.releaseCadenceDays !== null && health.releaseCadenceDays !== undefined ? `${health.releaseCadenceDays} 天/版` : null,
   ].filter(Boolean);
   hero.append(el('div', { class: 'hero-meta', text: meta.join(' · ') }));
+
+  if (state.writeEnabled) {
+    const starred = Boolean(view.starred);
+    hero.append(el('button', {
+      class: `star-btn${starred ? ' on' : ''}`,
+      text: starred ? '★ 已收藏' : '☆ 收藏',
+      onclick: () => toggleStar(subject.fullName, !starred),
+    }));
+  }
 
   if (facts.topics?.length) {
     hero.append(el('div', { class: 'topics' },
@@ -295,6 +324,8 @@ function renderCaps(brief, subject) {
 // ── 文件树 ──────────────────────────────────────────────────
 
 let treeListEl = null;
+let readmeMdEl = null;
+let readmeDetailsEl = null;
 
 async function loadTree(target) {
   state.tree = { loading: true, entries: [], error: null, truncated: false };
@@ -505,11 +536,8 @@ function renderReadmeSection(readme, subject) {
       section.append(el('div', { class: 'toc' }, d.sections.map((s) =>
         el('button', {
           class: `toc-row${s.important ? ' is-key' : ''}`,
-          title: s.ref ? '跳转到 GitHub 对应行' : '',
-          onclick: () => {
-            if (!s.ref) return;
-            window.open(citeUrl(s.ref, subject), '_blank', 'noreferrer');
-          },
+          title: '跳到原文对应位置',
+          onclick: () => scrollToHeading(s.heading),
         },
           el('span', { class: 'toc-head', text: s.heading }),
           el('span', { class: 'toc-digest', text: s.digest }),
@@ -523,15 +551,63 @@ function renderReadmeSection(readme, subject) {
   if (readme.images?.length > 0) {
     section.append(el('div', { class: 'gallery' }, readme.images.map((img) =>
       el('figure', { class: 'shot' },
-        el('img', { src: img.src, alt: img.alt, loading: 'lazy' }),
+        el('img', {
+          src: img.src,
+          alt: img.alt,
+          loading: 'lazy',
+          class: 'zoomable',
+          onclick: () => openImage(img.src, img.alt),
+        }),
         img.alt ? el('figcaption', { text: img.alt }) : null))));
   }
 
-  section.append(el('details', { class: 'md-wrap' },
+  readmeMdEl = el('div', { class: 'md' }, renderMarkdown(readme.text));
+  // 正文里的图也能点开
+  for (const img of readmeMdEl.querySelectorAll?.('img') ?? []) {
+    img.classList?.add('zoomable');
+    img.addEventListener?.('click', () => openImage(img.src, img.alt));
+  }
+
+  readmeDetailsEl = el('details', { class: 'md-wrap' },
     el('summary', { text: '原文' }),
-    el('div', { class: 'md' }, renderMarkdown(readme.text))));
+    readmeMdEl);
+  section.append(readmeDetailsEl);
 
   return section;
+}
+
+/** 导读章节 → 原文对应标题。找不到就展开原文并把用户带到 README 区，不做静默失败。 */
+function scrollToHeading(heading) {
+  if (!readmeMdEl) return;
+  if (readmeDetailsEl) readmeDetailsEl.open = true;
+
+  const target = readmeMdEl.querySelector?.(`[data-heading="${cssEscape(heading)}"]`);
+  if (!target) {
+    readmeMdEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  target.classList?.add('flash');
+  setTimeout(() => target.classList?.remove('flash'), 1200);
+}
+
+function cssEscape(value) {
+  if (typeof CSS !== 'undefined' && CSS.escape) return CSS.escape(value);
+  return String(value).replace(/["\\]/g, '\\$&');
+}
+
+function openImage(src, alt) {
+  const overlay = el('div', { class: 'lightbox', onclick: (e) => { if (e.target === overlay) overlay.remove(); } },
+    el('img', { src, alt: alt ?? '', onclick: (e) => e.stopPropagation() }),
+  );
+  document.body.append(overlay);
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      overlay.remove();
+      if (typeof window !== 'undefined') window.removeEventListener?.('keydown', onKey);
+    }
+  };
+  if (typeof window !== 'undefined') window.addEventListener?.('keydown', onKey);
 }
 
 // ── 组装 ────────────────────────────────────────────────────
@@ -540,7 +616,7 @@ function renderDetail(view) {
   const { profile, brief } = view;
   const wrap = el('div', { class: 'detail' });
 
-  wrap.append(renderHero(profile, brief));
+  wrap.append(renderHero(view));
 
   if (brief) {
     wrap.append(renderVerdict(brief, profile));
@@ -579,6 +655,168 @@ function renderDetail(view) {
   }
 
   return wrap;
+}
+
+// ── 收藏 ────────────────────────────────────────────────────
+
+function renderStars() {
+  const wrap = el('div', { class: 'detail' });
+
+  const head = el('div', { class: 'trend-head' },
+    el('input', {
+      class: 'filter topic-input',
+      placeholder: '搜索仓库 / 标签',
+      value: state.starFilter,
+      oninput: (e) => { state.starFilter = e.target.value; render(); },
+    }),
+    el('select', {
+      class: 'lang-select',
+      onchange: (e) => { state.starLang = e.target.value; render(); },
+    }, languageOptions(state.stars?.items ?? [])),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '同步', onclick: () => syncStars() }),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '生成中文标签', onclick: () => backfillTaglines() }),
+    state.writeEnabled
+      ? el('span', { class: 'trend-meta', text: '写操作已开启' })
+      : el('span', { class: 'trend-meta', text: '只读（GA_ALLOW_WRITE=1 可开启标星）' }),
+  );
+  wrap.append(head);
+
+  if (state.starsError && !state.starsLoading) {
+    wrap.append(errorBox(state.starsError, () => loadStars()));
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+  if (!state.stars) {
+    wrap.append(el('div', { class: 'empty' }, '点「同步」从 GitHub 拉取收藏'));
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+
+  const all = state.stars.items ?? [];
+  const q = state.starFilter.trim().toLowerCase();
+  const items = all.filter((it) => {
+    if (state.starLang && (it.language ?? '') !== state.starLang) return false;
+    if (!q) return true;
+    return it.fullName.toLowerCase().includes(q)
+      || (it.description ?? '').toLowerCase().includes(q)
+      || (it.tagline ?? '').toLowerCase().includes(q)
+      || (it.topics ?? []).some((t) => t.toLowerCase().includes(q));
+  });
+
+  wrap.append(el('div', { class: 'trend-summary' },
+    `${items.length} / ${all.length} 个收藏`));
+
+  for (const it of items) {
+    wrap.append(el('div', { class: 'srow' },
+      el('button', {
+        class: 'srow-main',
+        onclick: () => { setMode('repo'); input.value = it.fullName; load(it.fullName); },
+      },
+        el('div', { class: 'tname', text: it.fullName }),
+        el('div', { class: 'ttag', text: it.tagline ?? it.description ?? '' }),
+      ),
+      el('div', { class: 'tstats' },
+        it.stars !== null ? el('span', { class: 'tstars', text: `★${fmtNum(it.stars)}` }) : null,
+        el('span', { class: 'tlang', text: it.language ?? '' }),
+      ),
+      state.writeEnabled
+        ? el('button', {
+            class: 'ref star-toggle',
+            style: 'cursor:pointer',
+            text: '取消',
+            onclick: () => toggleStar(it.fullName, false),
+          })
+        : null,
+    ));
+  }
+
+  if (items.length === 0) wrap.append(el('div', { class: 'empty', text: '无匹配' }));
+  stage.replaceChildren(wrap);
+
+  meta.replaceChildren(
+    el('span', { text: `收藏 · ${all.length}` }),
+    el('span', { class: 'spacer' }),
+    !state.writeEnabled ? el('span', { text: '只读模式' }) : null,
+  );
+}
+
+function languageOptions(items) {
+  const langs = [...new Set(items.map((i) => i.language).filter(Boolean))].sort();
+  return [el('option', { value: '', text: '全部语言' }), ...langs.map((l) =>
+    el('option', { value: l, text: l, ...(l === state.starLang ? { selected: 'selected' } : {}) }))];
+}
+
+async function loadStars() {
+  state.starsLoading = true;
+  render();
+  try {
+    const res = await fetch('/api/v1/stars');
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.stars = body;
+    state.writeEnabled = Boolean(body.writeEnabled) || state.writeEnabled;
+    state.starsError = null;
+  } catch (err) {
+    state.starsError = err?.message ?? '读取失败';
+  } finally {
+    state.starsLoading = false;
+    render();
+  }
+}
+
+async function syncStars() {
+  state.starsLoading = true;
+  state.starsError = null;
+  setStatus('同步收藏', true);
+  render();
+  try {
+    const res = await fetch('/api/v1/stars/sync', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(`已同步 ${body.total} 个收藏`);
+    setStatus('');
+    await loadStars();
+  } catch (err) {
+    state.starsError = err?.message ?? '同步失败';
+    state.starsLoading = false;
+    setStatus('');
+    render();
+  }
+}
+
+/** 按需给收藏补中文一句话。默认只处理 40 个，避免一次点击烧掉上百次调用。 */
+async function backfillTaglines() {
+  setStatus('生成中文标签', true);
+  try {
+    const res = await fetch('/api/v1/stars/taglines?limit=40', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(`已处理 ${body.updated} 个`);
+    setStatus('');
+    await loadStars();
+  } catch (err) {
+    setStatus('');
+    toast(err?.message ?? '生成失败');
+  }
+}
+
+async function toggleStar(fullName, starred) {
+  const [owner, name] = fullName.split('/');
+  if (!owner || !name) return;
+  try {
+    const res = await fetch(`/api/v1/stars/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, {
+      method: starred ? 'PUT' : 'DELETE',
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(starred ? '已收藏' : '已取消收藏');
+    if (state.view) state.view.starred = body.starred;
+    await loadStars();
+  } catch (err) {
+    toast(err?.message ?? '操作失败');
+  }
 }
 
 // ── 骨架 / 空态 ─────────────────────────────────────────────
@@ -621,6 +859,10 @@ function render() {
   renderSidebar();
   if (state.mode === 'trending') {
     renderTrending();
+    return;
+  }
+  if (state.mode === 'stars') {
+    renderStars();
     return;
   }
 
@@ -700,31 +942,96 @@ const CHANGE_LABEL = { new: 'NEW', up: '↑', down: '↓', same: '' };
 function renderTrendHead(view) {
   const head = el('div', { class: 'trend-head' });
 
-  const seg = el('div', { class: 'seg' });
-  for (const [key, label] of Object.entries(PERIOD_LABEL)) {
-    seg.append(el('button', {
-      class: key === state.period ? 'active' : '',
+  const modeSeg = el('div', { class: 'seg' });
+  for (const [key, label] of [['trending', '趋势'], ['topic', '话题']]) {
+    modeSeg.append(el('button', {
+      class: state.trendMode === key ? 'active' : '',
       text: label,
       onclick: () => {
-        if (state.period === key) return;
-        state.period = key;
-        loadTrending();
+        if (state.trendMode === key) return;
+        state.trendMode = key;
+        render();
       },
     }));
   }
-  head.append(seg);
+  head.append(modeSeg);
 
-  head.append(el('span', {
-    class: 'trend-meta',
-    text: view?.batchAt ? `${relTime(view.batchAt)}抓取` : '',
-  }));
-  head.append(el('button', {
-    class: 'ref',
-    style: 'cursor:pointer',
-    text: '刷新',
-    onclick: () => loadTrending(true),
-  }));
+  if (state.trendMode === 'trending') {
+    const seg = el('div', { class: 'seg' });
+    for (const [key, label] of Object.entries(PERIOD_LABEL)) {
+      seg.append(el('button', {
+        class: key === state.period ? 'active' : '',
+        text: label,
+        onclick: () => {
+          if (state.period === key) return;
+          state.period = key;
+          loadTrending();
+        },
+      }));
+    }
+    head.append(seg);
+
+    head.append(el('select', {
+      class: 'lang-select',
+      onchange: (e) => {
+        state.language = e.target.value;
+        loadTrending();
+      },
+    }, LANGUAGES.map(([value, label]) =>
+      el('option', { value, text: label, ...(value === state.language ? { selected: 'selected' } : {}) }))));
+
+    head.append(el('span', {
+      class: 'trend-meta',
+      text: view?.batchAt ? `${relTime(view.batchAt)}抓取` : '',
+    }));
+    head.append(el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '刷新',
+      onclick: () => loadTrending(true),
+    }));
+  } else {
+    head.append(el('input', {
+      class: 'filter topic-input',
+      placeholder: '话题，如 rust',
+      value: state.topic,
+      oninput: (e) => { state.topic = e.target.value; },
+      onkeydown: (e) => { if (e.key === 'Enter') loadTopic(); },
+    }));
+    head.append(el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '查看',
+      onclick: () => loadTopic(),
+    }));
+  }
   return head;
+}
+
+function renderRowList(items) {
+  return items.map((item) => el('button', {
+    class: 'trow',
+    title: item.description ?? '',
+    onclick: () => {
+      setMode('repo');
+      input.value = item.fullName;
+      load(item.fullName);
+    },
+  },
+    el('span', { class: 'trank', text: String(item.rank) }),
+    el('span', { class: `tchange ${item.change}`, text: CHANGE_LABEL[item.change] ?? '' }),
+    el('div', {},
+      el('div', { class: 'tname', text: item.fullName }),
+      el('div', { class: 'ttag', text: item.tagline ?? item.description ?? '' }),
+    ),
+    el('div', { class: 'tstats' },
+      item.starsPeriod !== null ? el('span', { class: 'tstars', text: `+${item.starsPeriod}` }) : null,
+      item.stars !== null && item.stars !== undefined && item.starsPeriod === null
+        ? el('span', { class: 'tstars', text: `★${fmtNum(item.stars)}` })
+        : null,
+      el('span', { class: 'tlang', text: item.primaryLanguage ?? '' }),
+    ),
+  ));
 }
 
 function renderTrendRows(view) {
@@ -745,28 +1052,7 @@ function renderTrendRows(view) {
     ));
   }
 
-  for (const item of view.items) {
-    wrap.append(el('button', {
-      class: 'trow',
-      title: item.description ?? '',
-      onclick: () => {
-        setMode('repo');
-        input.value = item.fullName;
-        load(item.fullName);
-      },
-    },
-      el('span', { class: 'trank', text: String(item.rank) }),
-      el('span', { class: `tchange ${item.change}`, text: CHANGE_LABEL[item.change] ?? '' }),
-      el('div', {},
-        el('div', { class: 'tname', text: item.fullName }),
-        el('div', { class: 'ttag', text: item.tagline ?? item.description ?? '' }),
-      ),
-      el('div', { class: 'tstats' },
-        item.starsPeriod !== null ? el('span', { class: 'tstars', text: `+${item.starsPeriod}` }) : null,
-        el('span', { class: 'tlang', text: item.primaryLanguage ?? '' }),
-      ),
-    ));
-  }
+  for (const row of renderRowList(view.items)) wrap.append(row);
 
   if (view.dropped.length > 0) {
     wrap.append(el('details', { class: 'dropped' },
@@ -781,43 +1067,88 @@ function renderTrendRows(view) {
   return wrap;
 }
 
-function renderTrending() {
-  if (state.trendError && !state.trendLoading) {
-    stage.replaceChildren(
-      el('div', {},
-        el('div', { class: 'notice', text: state.trendError }),
-        el('div', { style: 'margin-top:10px' },
-          el('button', { class: 'ref', style: 'cursor:pointer', text: '重试', onclick: () => loadTrending(true) }),
-        ),
-      ),
-    );
-    meta.replaceChildren();
-    return;
+function skeletonRows() {
+  const wrap = el('div', { class: 'skeleton' });
+  wrap.append(el('div', { class: 'progress' }, el('i', {})));
+  for (let i = 0; i < 8; i++) {
+    wrap.append(el('div', { class: 'sk sk-line', style: `width:${92 - i * 4}%` }));
   }
+  return wrap;
+}
 
-  if (!state.trending) {
-    const wrap = el('div', { class: 'skeleton' });
-    wrap.append(el('div', { class: 'progress' }, el('i', {})));
-    wrap.append(el('div', { class: 'sk sk-line', style: 'width:120px;margin-bottom:18px' }));
-    for (let i = 0; i < 8; i++) {
-      wrap.append(el('div', { class: 'sk sk-line', style: `width:${92 - i * 4}%` }));
-    }
-    stage.replaceChildren(wrap);
-    meta.replaceChildren();
-    return;
-  }
+function errorBox(message, retry) {
+  return el('div', {},
+    el('div', { class: 'notice', text: message }),
+    el('div', { style: 'margin-top:10px' },
+      el('button', { class: 'ref', style: 'cursor:pointer', text: '重试', onclick: retry })));
+}
+
+function renderTrending() {
+  const isTopic = state.trendMode === 'topic';
+  const view = isTopic ? state.topicView : state.trending;
+  const err = isTopic ? state.topicError : state.trendError;
+  const loading = isTopic ? state.topicLoading : state.trendLoading;
 
   const wrap = el('div', { class: 'detail' });
-  wrap.append(renderTrendHead(state.trending));
-  wrap.append(renderTrendRows(state.trending));
+  wrap.append(renderTrendHead(view));
+
+  if (err && !loading) {
+    wrap.append(errorBox(err, () => (isTopic ? loadTopic() : loadTrending(true))));
+  } else if (isTopic) {
+    if (loading) wrap.append(skeletonRows());
+    else if (!view) wrap.append(el('div', { class: 'empty', text: '输入话题后查看' }));
+    else {
+      if (view.notes?.length > 0) wrap.append(el('div', { class: 'hint', text: view.notes.join('；') }));
+      wrap.append(el('div', { class: 'trend-summary' },
+        `话题 ${view.topic} · ${view.items.length} 条`));
+      for (const row of renderRowList(view.items)) wrap.append(row);
+    }
+  } else if (!view) {
+    wrap.append(skeletonRows());
+  } else {
+    wrap.append(renderTrendRows(view));
+  }
+
   stage.replaceChildren(wrap);
 
   meta.replaceChildren(
-    el('span', { text: `${state.trending.period} · ${state.trending.items.length} 条` }),
+    el('span', {
+      text: isTopic
+        ? (view ? `话题 · ${view.items.length} 条` : '话题')
+        : (view ? `${view.period}${state.language ? ' · ' + state.language : ''} · ${view.items.length} 条` : ''),
+    }),
     el('span', { class: 'spacer' }),
-    el('span', { text: state.trending.batchAt ? relTime(state.trending.batchAt) : '' }),
+    el('span', { text: !isTopic && view?.batchAt ? relTime(view.batchAt) : '' }),
   );
 }
+
+async function loadTopic() {
+  const topic = state.topic.trim();
+  if (!topic) {
+    state.topicError = '请输入话题名，例如 rust';
+    render();
+    return;
+  }
+  state.topicLoading = true;
+  state.topicError = null;
+  setStatus('检索话题', true);
+  render();
+  try {
+    const res = await fetch(`/api/v1/topic?name=${encodeURIComponent(topic)}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.topicView = body;
+    setStatus('');
+  } catch (err) {
+    state.topicError = err?.message ?? '检索失败';
+    setStatus('');
+    toast(state.topicError);
+  } finally {
+    state.topicLoading = false;
+    render();
+  }
+}
+
 
 async function loadTrending(refresh = false) {
   state.trendLoading = true;
@@ -827,14 +1158,16 @@ async function loadTrending(refresh = false) {
   render();
 
   try {
-    const url = `/api/v1/trending?period=${encodeURIComponent(state.period)}${refresh ? '&refresh=1' : ''}`;
+    const lang = state.language ? `&language=${encodeURIComponent(state.language)}` : '';
+    const url = `/api/v1/trending?period=${encodeURIComponent(state.period)}${lang}${refresh ? '&refresh=1' : ''}`;
     const res = await fetch(url);
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     state.trending = body;
     setStatus('');
     // 抓取可能产生新提醒，顺手刷新角标
-    refreshInbox();
+    refreshHealth();
+  refreshInbox();
   } catch (err) {
     state.trendError = err?.message ?? '抓取失败';
     setStatus('');
@@ -863,6 +1196,7 @@ function setMode(mode) {
   }
   render();
   if (mode === 'trending' && !state.trending) loadTrending();
+  if (mode === 'stars' && !state.stars) loadStars();
 }
 
 function updateNav() {
@@ -925,6 +1259,17 @@ function renderInbox() {
       ),
       item.tagline ? el('div', { class: 'nline', text: item.tagline }) : null,
     ));
+  }
+}
+
+async function refreshHealth() {
+  try {
+    const res = await fetch('/api/v1/health');
+    if (!res.ok) return;
+    const body = await res.json();
+    state.writeEnabled = Boolean(body.starWriteEnabled) || state.writeEnabled;
+  } catch {
+    // 健康检查失败不影响主流程
   }
 }
 
@@ -1256,6 +1601,7 @@ async function boot() {
 
   // 与落在哪个视图无关的全局初始化——
   // 早期版本把这段放在 boot 末尾，结果从 ?repo= 链接进入时提醒轮询和趋势预热都不启动。
+  refreshHealth();
   refreshInbox();
   // unref：浏览器里 setInterval 返回数字（可选调用即跳过），Node 里返回 Timeout，
   // 不 unref 会让测试进程永远不退出。

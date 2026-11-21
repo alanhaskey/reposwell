@@ -8,7 +8,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, buildTrendingView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH } from '@ga/core';
+import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -33,12 +33,24 @@ const treeCache = new Map<string, { at: number; value: unknown }>();
 const TREE_TTL_MS = 10 * 60 * 1000;
 
 function providerFromEnv(): LlmProvider | null {
+  return makeProvider(process.env['DEEPSEEK_MODEL']);
+}
+
+/**
+ * 轻任务专用模型（中文一句话、话题摘要）。未配置时回落到主模型。
+ * 判断类任务（值不值得用、能力、导读）永远用主模型——那部分质量不能拿便宜模型换。
+ */
+function fastProviderFromEnv(): LlmProvider | null {
+  return makeProvider(process.env['DEEPSEEK_MODEL_FAST'] ?? process.env['DEEPSEEK_MODEL']);
+}
+
+function makeProvider(model: string | undefined): LlmProvider | null {
   const apiKey = process.env['DEEPSEEK_API_KEY'];
   if (!apiKey) return null;
   return new DeepSeekProvider({
     apiKey,
     ...(process.env['DEEPSEEK_BASE_URL'] ? { baseUrl: process.env['DEEPSEEK_BASE_URL'] } : {}),
-    ...(process.env['DEEPSEEK_MODEL'] ? { model: process.env['DEEPSEEK_MODEL'] } : {}),
+    ...(model ? { model } : {}),
   });
 }
 
@@ -86,6 +98,7 @@ export function buildServer(opts: ServerOptions = {}) {
     ok: true,
     llm: llm ? llm.id : null,
     githubAuthenticated: Boolean(token),
+    starWriteEnabled: process.env['GA_ALLOW_WRITE'] === '1',
   }));
 
   app.get<{ Querystring: { period?: string; language?: string; refresh?: string } }>(
@@ -98,13 +111,131 @@ export function buildServer(opts: ServerOptions = {}) {
           language: req.query.language ?? '',
           refresh: req.query.refresh === '1',
           token,
-          provider: llm,
+          taglineProvider: llm,
         });
       } finally {
         store.close();
       }
     },
   );
+
+  app.get<{ Querystring: { name?: string; limit?: string } }>('/api/v1/topic', async (req, reply) => {
+    const name = (req.query.name ?? '').trim();
+    if (!name) {
+      reply.status(400).send({ error: { code: 'invalid_topic', message: '缺少 name 参数' } });
+      return null;
+    }
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return await buildTopicView(store, name, {
+        token,
+        taglineProvider: llm,
+        limit: Number(req.query.limit ?? 20) || 20,
+      });
+    } catch (err) {
+      reply.status(502).send({ error: { code: 'topic_failed', message: (err as Error).message } });
+      return null;
+    } finally {
+      store.close();
+    }
+  });
+
+  // ── 收藏（stars）─────────────────────────────────────────
+  const allowWrite = () => process.env['GA_ALLOW_WRITE'] === '1';
+
+  app.get('/api/v1/stars', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listStars(500);
+      // provider 传 null：只取已有缓存，绝不在这里触发模型调用。
+      // 打开列表就烧掉几十次调用是很坏的默认行为。
+      const cached = await ensureTaglines(
+        items.map((it) => ({ fullName: it.fullName, description: it.description, primaryLanguage: it.language })),
+        { store, provider: null },
+      );
+      return {
+        writeEnabled: allowWrite(),
+        items: items.map((it) => ({ ...it, tagline: cached.get(it.fullName) ?? null })),
+      };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.post<{ Querystring: { taglines?: string } }>('/api/v1/stars/sync', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const client = new GhClient({ token });
+      const result = await syncStars(client, store);
+
+      // 可选：顺手给前 N 个缺中文一句话的仓库补标签（用快模型，批量并行）
+      const wantTaglines = Number(req.query.taglines ?? 0);
+      if (wantTaglines > 0) {
+        const needles = store
+          .listStars(wantTaglines)
+          .map((it) => ({ fullName: it.fullName, description: it.description, primaryLanguage: it.language }));
+        await ensureTaglines(needles, { store, provider: llm });
+      }
+
+      return result;
+    } finally {
+      store.close();
+    }
+  });
+
+  // 给收藏列表补中文一句话：只处理前 limit 个，按需触发
+  app.post<{ Querystring: { limit?: string } }>('/api/v1/stars/taglines', async (req) => {
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 40) || 40, 1), 200);
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listStars(limit);
+      await ensureTaglines(
+        items.map((it) => ({ fullName: it.fullName, description: it.description, primaryLanguage: it.language })),
+        { store, provider: llm },
+      );
+      return { updated: items.length };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Querystring: { target?: string } }>('/api/v1/stars/status', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    if (!target) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+      return null;
+    }
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return { starred: store.isStarred(target), writeEnabled: allowWrite() };
+    } finally {
+      store.close();
+    }
+  });
+
+  for (const [method, starred] of [['PUT', true], ['DELETE', false]] as const) {
+    app.route<{ Params: { owner: string; name: string } }>({
+      method,
+      url: '/api/v1/stars/:owner/:name',
+      handler: async (req, reply) => {
+        const store = new Store(DEFAULT_DB_PATH);
+        try {
+          const client = new GhClient({ token });
+          const result = await setStar(
+            client,
+            store,
+            { owner: req.params.owner, name: req.params.name },
+            starred,
+            allowWrite(),
+          );
+          if (!result.ok) reply.status(403);
+          return result;
+        } finally {
+          store.close();
+        }
+      },
+    });
+  }
 
   // ── 文件树与文件内容 ──────────────────────────────────────
   app.get<{ Querystring: { target?: string; refresh?: string } }>('/api/v1/tree', async (req, reply) => {
@@ -340,7 +471,7 @@ if (isMain) {
         return;
       }
       startScheduler({
-        provider: providerFromEnv(),
+        provider: fastProviderFromEnv(),
         token: process.env['GITHUB_TOKEN'],
         log: (m) => app.log.info(m),
       });

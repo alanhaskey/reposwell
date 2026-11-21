@@ -115,6 +115,8 @@ export function renderMarkdown(md, doc = document) {
     if (heading) {
       const el = doc.createElement(`h${Math.min(heading[1].length + 1, 6)}`);
       inline(doc, el, heading[2]);
+      // 记住原始标题，供「导读章节 → 原文位置」跳转时按标题文本定位
+      el.dataset.heading = heading[2].trim();
       frag.append(el);
       i++;
       continue;

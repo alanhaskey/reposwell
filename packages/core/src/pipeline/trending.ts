@@ -6,6 +6,7 @@
  * GitHub 不保留 Trending 历史，这份时间序列只能自己攒——越早开始越值钱。
  */
 import { fetchTrending, type TrendItem, type TrendPeriod } from '../github/trending.ts';
+import { normalizeTopic, searchTopicRepos } from '../github/search.ts';
 import type { Store } from '../db/store.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import { ensureTaglines } from './tagline.ts';
@@ -45,7 +46,8 @@ export interface TrendingOptions {
   refresh?: boolean;
   ttlMs?: number;
   token?: string | undefined;
-  provider?: LlmProvider | null;
+  /** 仅用于「中文一句话」这种轻任务——可以传快模型，不必占用判断用的强模型。 */
+  taglineProvider?: LlmProvider | null;
   /** 通知筛选口径（阈值、条数）。 */
   highlight?: HighlightOptions;
 }
@@ -114,7 +116,7 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
 
   const taglines = await ensureTaglines(
     items.map((i) => ({ fullName: i.fullName, description: i.description, primaryLanguage: i.primaryLanguage })),
-    { store, provider: opts.provider ?? null },
+    { store, provider: opts.taglineProvider ?? null },
   );
   for (const item of items) item.tagline = taglines.get(item.fullName) ?? null;
 
@@ -167,4 +169,44 @@ function toBatchItem(item: TrendItem) {
     forks: item.forks,
     starsPeriod: item.starsPeriod,
   };
+}
+
+export interface TopicView {
+  topic: string;
+  items: TrendingRow[];
+  notes: string[];
+}
+
+/**
+ * 话题下的仓库。与榜单共用同一套行结构，前端可以直接复用渲染。
+ * 话题不是时间序列，所以没有差分——change 恒为 same。
+ */
+export async function buildTopicView(
+  store: Store,
+  topic: string,
+  opts: { token?: string | undefined; taglineProvider?: LlmProvider | null; limit?: number } = {},
+): Promise<TopicView> {
+  const repos = await searchTopicRepos(topic, { token: opts.token, limit: opts.limit ?? 20 });
+  const notes: string[] = [];
+  if (repos.length === 0) notes.push(`话题「${topic}」下没有找到仓库`);
+
+  const taglines = await ensureTaglines(
+    repos.map((r) => ({ fullName: r.fullName, description: r.description, primaryLanguage: r.language })),
+    { store, provider: opts.taglineProvider ?? null },
+  );
+
+  const items: TrendingRow[] = repos.map((r, i) => ({
+    rank: i + 1,
+    fullName: r.fullName,
+    description: r.description,
+    tagline: taglines.get(r.fullName) ?? null,
+    primaryLanguage: r.language,
+    stars: r.stars,
+    forks: null,
+    starsPeriod: null,
+    change: 'same',
+    prevRank: null,
+  }));
+
+  return { topic: normalizeTopic(topic), items, notes };
 }

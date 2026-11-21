@@ -31,7 +31,7 @@ test('趋势差分：新进 / 上升 / 下降 / 掉出 各自判定正确', asyn
   // 第二批：three 掉出，four 新进，two 从 #2 升到 #1，one 从 #1 降到 #2
   store.saveTrendBatch('daily', '', [item('a/two'), item('a/one'), item('a/four')]);
 
-  const view = await buildTrendingView(store, { period: 'daily', provider: null });
+  const view = await buildTrendingView(store, { period: 'daily', taglineProvider: null });
 
   assert.equal(view.items.length, 3);
   assert.ok(view.previousAt, '应能找到上一批次');
@@ -52,7 +52,7 @@ test('趋势差分：首次抓取没有基线，全部按 new 处理且 dropped 
   const store = new Store(':memory:');
   store.saveTrendBatch('daily', '', [item('a/one'), item('a/two')]);
 
-  const view = await buildTrendingView(store, { period: 'daily', provider: null });
+  const view = await buildTrendingView(store, { period: 'daily', taglineProvider: null });
 
   assert.equal(view.previousAt, null);
   assert.ok(view.items.every((i) => i.change === 'new'));
@@ -67,8 +67,8 @@ test('趋势差分：不同周期互不干扰', async () => {
   await tick();
   store.saveTrendBatch('weekly', '', [item('b/other')]);
 
-  const weekly = await buildTrendingView(store, { period: 'weekly', provider: null });
-  const daily = await buildTrendingView(store, { period: 'daily', provider: null });
+  const weekly = await buildTrendingView(store, { period: 'weekly', taglineProvider: null });
+  const daily = await buildTrendingView(store, { period: 'daily', taglineProvider: null });
 
   assert.deepEqual(weekly.items.map((i) => i.fullName), ['b/other']);
   assert.deepEqual(daily.items.map((i) => i.fullName), ['a/one']);

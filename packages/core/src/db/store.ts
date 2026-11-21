@@ -13,6 +13,16 @@ import { dirname } from 'node:path';
 import type { Brief, BriefStatus, Profile } from '../types/domain.ts';
 import { FETCH_CACHE_VERSION } from '../config.ts';
 
+function safeParseArray(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export interface NotificationRow {
   id: number;
   created_at: string;
@@ -164,6 +174,29 @@ export class Store {
       );
 
       CREATE INDEX IF NOT EXISTS idx_trend_batch ON trend_snapshots(period, language, taken_at DESC);
+      -- 收藏的仓库。与 repos 表分开：不是每个收藏都会被解析成 profile
+      CREATE TABLE IF NOT EXISTS stars (
+        full_name    TEXT PRIMARY KEY,
+        starred_at   TEXT,
+        description  TEXT,
+        language     TEXT,
+        stars        INTEGER,
+        topics_json  TEXT,
+        archived     INTEGER NOT NULL DEFAULT 0,
+        html_url     TEXT,
+        synced_at    TEXT NOT NULL
+      );
+
+      -- 写操作审计。标星会改动用户真实账号，必须可回溯
+      CREATE TABLE IF NOT EXISTS star_actions (
+        id        INTEGER PRIMARY KEY,
+        at        TEXT NOT NULL,
+        action    TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        ok        INTEGER NOT NULL,
+        note      TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -428,6 +461,121 @@ export class Store {
   markAllRead(): number {
     const res = this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL').run(new Date().toISOString());
     return Number(res.changes ?? 0);
+  }
+
+  /** 全量替换收藏列表里的一批记录。 */
+  upsertStars(
+    items: readonly {
+      fullName: string;
+      starredAt: string | null;
+      description: string | null;
+      language: string | null;
+      stars: number | null;
+      topics: string[];
+      archived: boolean;
+      htmlUrl: string;
+    }[],
+  ): void {
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(
+      `INSERT INTO stars (full_name, starred_at, description, language, stars, topics_json, archived, html_url, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(full_name) DO UPDATE SET
+         starred_at = excluded.starred_at,
+         description = excluded.description,
+         language = excluded.language,
+         stars = excluded.stars,
+         topics_json = excluded.topics_json,
+         archived = excluded.archived,
+         html_url = excluded.html_url,
+         synced_at = excluded.synced_at`,
+    );
+    for (const it of items) {
+      stmt.run(
+        it.fullName,
+        it.starredAt,
+        it.description,
+        it.language,
+        it.stars,
+        JSON.stringify(it.topics),
+        it.archived ? 1 : 0,
+        it.htmlUrl,
+        now,
+      );
+    }
+  }
+
+  /** 同步后删除本地已不存在的收藏（用户在别处取消 star）。 */
+  pruneStars(keepFullNames: ReadonlySet<string>): number {
+    const rows = this.db.prepare('SELECT full_name FROM stars').all() as unknown as { full_name: string }[];
+    const drop = rows.filter((r) => !keepFullNames.has(r.full_name));
+    const stmt = this.db.prepare('DELETE FROM stars WHERE full_name = ?');
+    for (const r of drop) stmt.run(r.full_name);
+    return drop.length;
+  }
+
+  listStars(limit = 500): {
+    fullName: string;
+    starredAt: string | null;
+    description: string | null;
+    language: string | null;
+    stars: number | null;
+    topics: string[];
+    archived: boolean;
+    htmlUrl: string;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT full_name, starred_at, description, language, stars, topics_json, archived, html_url
+         FROM stars ORDER BY starred_at DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as {
+      full_name: string;
+      starred_at: string | null;
+      description: string | null;
+      language: string | null;
+      stars: number | null;
+      topics_json: string | null;
+      archived: number;
+      html_url: string;
+    }[];
+
+    return rows.map((r) => ({
+      fullName: r.full_name,
+      starredAt: r.starred_at,
+      description: r.description,
+      language: r.language,
+      stars: r.stars,
+      topics: safeParseArray(r.topics_json),
+      archived: r.archived === 1,
+      htmlUrl: r.html_url,
+    }));
+  }
+
+  removeStar(fullName: string): void {
+    this.db.prepare('DELETE FROM stars WHERE full_name = ?').run(fullName);
+  }
+
+  countStars(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM stars').get() as { n: number };
+    return row.n;
+  }
+
+  isStarred(fullName: string): boolean {
+    const row = this.db.prepare('SELECT 1 AS x FROM stars WHERE full_name = ?').get(fullName);
+    return row !== undefined;
+  }
+
+  recordStarAction(action: 'star' | 'unstar', fullName: string, ok: boolean, note?: string): void {
+    this.db
+      .prepare('INSERT INTO star_actions (at, action, full_name, ok, note) VALUES (?, ?, ?, ?, ?)')
+      .run(new Date().toISOString(), action, fullName, ok ? 1 : 0, note ?? null);
+  }
+
+  recentStarActions(limit = 20): { at: string; action: string; full_name: string; ok: number; note: string | null }[] {
+    return this.db
+      .prepare('SELECT at, action, full_name, ok, note FROM star_actions ORDER BY id DESC LIMIT ?')
+      .all(limit) as unknown as { at: string; action: string; full_name: string; ok: number; note: string | null }[];
   }
 
   getTagline(fullName: string, srcHash: string): string | null {
