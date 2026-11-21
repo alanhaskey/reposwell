@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github-assistant.local/contracts/readme.v1.schema.json",
+  "title": "ReadmeDigest v1 — README 导读（独立并行任务）",
+  "description": "与 brief 并行生成：输入只有 README 章节，输出是逐节中文导语 + 对 README 本身的可用性评估。刻意不复用 brief 的结论——那样等于让第二个模型读二手中介，既贵又失准。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "summary",
+    "quality",
+    "sections"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "readme/1"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 280,
+      "description": "两到三句话：这份 README 讲了什么、信息密度如何、最该看哪一节。不要复述项目定位（brief 已有），重点是「怎么读它」。"
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "issues"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "thin",
+            "ok",
+            "rich"
+          ],
+          "description": "thin=几乎没有可用信息（只有标题/徽章/一行描述）；ok=能看懂但缺关键环节；rich=安装、用法、限制都讲清楚了。"
+        },
+        "issues": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "maxLength": 70
+          },
+          "description": "这份 README 自己缺什么，例如「没有安装步骤」「缺少失败场景说明」。中文写，必须具体。"
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "maxItems": 14,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "heading",
+          "digest",
+          "important"
+        ],
+        "properties": {
+          "heading": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "逐字照抄原文标题，不翻译——它要能对上页面里的章节。"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "如 README.md#L12-L40，供点击跳转。无法定位时为 null。"
+          },
+          "digest": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 90,
+            "description": "这一节的中文一句话：讲了什么。全中文，术语按映射表本地化。"
+          },
+          "important": {
+            "type": "boolean",
+            "description": "true=不看这节会踩坑（安装、限制、破坏性变更）；false=可略读。"
+          }
+        }
+      }
+    }
+  }
+}

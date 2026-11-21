@@ -43,4 +43,4 @@ export const DEFAULT_FETCH_TTL_MS = Number(process.env['GA_FETCH_TTL_MS'] ?? 30 
  * 抓取缓存的结构版本。payload 的字段形状一变就必须 +1，否则旧缓存会被当成新数据用，
  * 表现为「新加的字段永远是空」这种极难排查的故障。
  */
-export const FETCH_CACHE_VERSION = 2;
+export const FETCH_CACHE_VERSION = 3;

@@ -36,7 +36,7 @@ pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 
 ```bash
 pnpm typecheck   # tsc --noEmit
-pnpm test        # 49 个用例：契约、五道闸门、行号保真、指标、license、管线降级
+pnpm test        # 57 个用例：契约、五道闸门、行号保真、指标、license、管线降级
 node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照表
 ```
 
@@ -54,5 +54,8 @@ node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照�
 - **全中文**：术语映射 + 自动拦截中英混杂
 - **调度器**：常驻时自动抓榜（日榜 2 小时、周榜 6 小时），幂等且有失败隔离
 - **通知闭环**：新进/涨幅异常筛选 → 站内收件箱 + RSS 订阅 + Webhook
+- **详情页**：首屏信息（标题/简介/star-watch-fork/标签）→ 判断 → 文件树（可检索、可查看）→ 协议与可下载发布 → README
+- **README 导读**：不再按语言跳过；逐节中文导语 + 文档质量评估 + 图片图集
+- **并行**：brief 与 README 导读按证据来源并行，各自缓存
 
 OAuth 与 stars 管理尚未实现。

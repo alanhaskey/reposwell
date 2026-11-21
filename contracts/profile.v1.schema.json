@@ -142,6 +142,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "watchers": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "GitHub 的 watchers（即 subscribers），界面上显示为「Watch」。"
+        },
         "openIssues": {
           "type": "integer",
           "minimum": 0
@@ -299,6 +307,36 @@
               "publishedAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "assets": {
+                "type": "array",
+                "maxItems": 12,
+                "description": "发布产物（可直接下载）。只保留体积有意义的前若干项。",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "downloadUrl"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "sizeKb": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "downloadUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
               }
             }
           }

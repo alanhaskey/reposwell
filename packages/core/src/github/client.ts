@@ -49,11 +49,32 @@ export interface GhContentEntry {
   size: number;
 }
 
+export interface GhReleaseAsset {
+  name: string;
+  size: number;
+  browser_download_url: string;
+}
+
 export interface GhRelease {
   tag_name: string;
   published_at: string | null;
+  html_url?: string;
+  zipball_url?: string | null;
+  tarball_url?: string | null;
   draft: boolean;
   prerelease: boolean;
+  assets?: GhReleaseAsset[];
+}
+
+export interface GhTreeEntry {
+  path: string;
+  type: 'blob' | 'tree' | 'commit';
+  size?: number;
+}
+
+export interface GhTree {
+  entries: GhTreeEntry[];
+  truncated: boolean;
 }
 
 export interface RateLimitInfo {
@@ -205,6 +226,47 @@ export class GhClient {
       const json = (await res.json()) as { sha?: string };
       return json.sha ?? null;
     });
+  }
+
+  /** 递归文件树。仓库很大时 GitHub 自己会标记 truncated。 */
+  async getTree(owner: string, name: string, ref: string, maxEntries = 6000): Promise<GhTree | null> {
+    return this.optional(
+      `/repos/${owner}/${name}/git/trees/${encodeURIComponent(ref)}?recursive=1`,
+      async (res) => {
+        const json = (await res.json()) as { tree?: GhTreeEntry[]; truncated?: boolean };
+        const entries = (json.tree ?? []).filter((e) => e.type === 'blob' || e.type === 'tree');
+        const cut = entries.length > maxEntries;
+        return {
+          entries: cut ? entries.slice(0, maxEntries) : entries,
+          truncated: Boolean(json.truncated) || cut,
+        };
+      },
+    );
+  }
+
+  /** 单文件内容。超过 1MB 或非文本时返回 null，由调用方降级。 */
+  async getFileContent(
+    owner: string,
+    name: string,
+    path: string,
+    ref: string,
+  ): Promise<{ text: string; sizeKb: number } | null> {
+    return this.optional(
+      `/repos/${owner}/${name}/contents/${encodeURI(path)}?ref=${encodeURIComponent(ref)}`,
+      async (res) => {
+        const json = (await res.json()) as {
+          content?: string;
+          encoding?: string;
+          size?: number;
+        };
+        if (json.encoding !== 'base64' || !json.content) return null;
+        if ((json.size ?? 0) > 1_000_000) return null;
+        return {
+          text: Buffer.from(json.content, 'base64').toString('utf8'),
+          sizeKb: Math.round((json.size ?? 0) / 1024),
+        };
+      },
+    );
   }
 
   /** 用 Link 头取总页数，比全量拉取省配额。 */

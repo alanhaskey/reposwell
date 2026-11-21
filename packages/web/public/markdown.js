@@ -30,14 +30,27 @@ function inline(doc, target, text) {
 }
 
 function appendEmphasis(doc, target, text) {
-  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
+  // 图片必须先于链接匹配：![alt](src) 里的 [alt](src) 否则会被当成链接，留下一个孤零零的 !
+  const pattern = /(!\[[^\]]*\]\([^)]+\)|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
   for (const m of text.matchAll(pattern)) {
     const idx = m.index ?? 0;
     if (idx > last) target.append(doc.createTextNode(text.slice(last, idx)));
     const token = m[0];
 
-    if (token.startsWith('**')) {
+    if (token.startsWith('![')) {
+      const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
+      const src = imgMatch?.[2]?.trim() ?? '';
+      if (imgMatch && LINK_SAFE.test(src)) {
+        const img = doc.createElement('img');
+        img.src = src;
+        img.alt = imgMatch[1] ?? '';
+        img.loading = 'lazy';
+        img.className = 'md-img';
+        target.append(img);
+      }
+      // 非 http 图片（data:、相对路径残留）直接丢弃，不生成破损图
+    } else if (token.startsWith('**')) {
       const strong = doc.createElement('strong');
       strong.textContent = token.slice(2, -2);
       target.append(strong);

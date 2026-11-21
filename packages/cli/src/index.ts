@@ -150,11 +150,9 @@ function render(view: RepoView): void {
     }
   } else {
     const why =
-      skipReason === 'zh_readme'
-        ? `自带中文 README（${profile.quality.zhReadmePath ?? profile.quality.readmePath}），已跳过解析`
-        : skipReason === 'no_llm'
-          ? '未配置 DEEPSEEK_API_KEY，只输出客观档案'
-          : '未能生成解析结论';
+      skipReason === 'no_llm'
+        ? '未配置 DEEPSEEK_API_KEY，只输出客观档案'
+        : '未能生成解析结论';
     out.push(`○ ${why}`);
     out.push('');
   }
@@ -173,6 +171,11 @@ function render(view: RepoView): void {
 
   if (readme) {
     out.push(`README  ${readme.path} · ${(profile.quality.readmeBytes / 1024).toFixed(1)} KB · ${readme.lang}`);
+    const d = readme.digest;
+    if (d) {
+      out.push(`文档评估  ${d.quality.level}${d.quality.issues.length > 0 ? ` — ${d.quality.issues.join('；')}` : ''}`);
+      out.push(`导读  ${d.summary}`);
+    }
   }
   if (brief) {
     out.push(`证据  ${brief.content.citations.length} 条 · prompt ${brief.provenance.promptVersion} · ${brief.provenance.model ?? '?'}`);
@@ -185,13 +188,18 @@ function render(view: RepoView): void {
   console.log(out.join('\n'));
 }
 
+// 用 process.exitCode 而不是 process.exit()：
+// 后者会在大输出（--json 几十 KB）尚未 flush 到管道时直接截断，
+// 表现为下游拿到半截 JSON，且本地看起来"命令成功"。
 main()
-  .then((code) => process.exit(code))
+  .then((code) => {
+    process.exitCode = code;
+  })
   .catch((err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`错误：${msg}`);
     if (process.env['GA_DEBUG']) console.error(err);
-    process.exit(1);
+    process.exitCode = 1;
   });
 
 void PROMPT_VERSION;

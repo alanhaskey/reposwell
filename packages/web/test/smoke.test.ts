@@ -148,7 +148,23 @@ const VIEW = {
       confidence: 0.8,
     },
   },
-  readme: { path: 'README.md', text: '# hono', lang: 'en' },
+  readme: {
+    path: 'README.md',
+    lang: 'en',
+    baseUrl: 'https://raw.githubusercontent.com/honojs/hono/abc/',
+    images: [{ src: 'https://raw.githubusercontent.com/honojs/hono/abc/docs/a.png', alt: '路由示意' }],
+    text: '# hono\n\n## Quick Start\n\n```bash\nnpm create hono\n```\n',
+    digest: {
+        schemaVersion: 'readme/1',
+        provenance: { status: 'ok', promptVersion: 'r1', generatedAt: new Date().toISOString() },
+        summary: '这份 README 信息密度偏低，大部分实质内容外链到官方文档。',
+        quality: { level: 'ok', issues: ['Quick Start 只有一行命令', '无中间件示例'] },
+        sections: [
+          { heading: 'Quick Start', ref: 'README.md#L40-L47', digest: '仅给出一条脚手架命令。', important: true },
+          { heading: 'Features', ref: 'README.md#L1-L33', digest: '列出路由、轻量、多运行时等特性。', important: false },
+        ],
+      },
+  },
   skipReason: null,
   notes: [],
 };
@@ -213,8 +229,13 @@ test('前端：首屏自动打开最近一条，页面必须有内容', async ()
   assert.ok(seen.some((u) => u.includes('/recent')), '首屏应当拉取最近解析记录');
   assert.match(stageText, /honojs\/hono|极简 Web 框架/, `首屏应展示真实内容，实际：${stageText.slice(0, 120)}`);
   assert.match(stageText, /构建于网页标准之上的轻量框架/, '「关于」应作为副标题出现');
+  assert.match(stageText, /33\.0k/, '首屏应展示 star 数');
+  assert.match(stageText, /typescript/, '主题标签应展示');
   assert.match(stageText, /证据充分/, '置信度应翻译成可行动的「证据充分」');
   assert.match(stageText, /MIT/, '协议徽标应渲染');
+  assert.match(stageText, /信息密度偏低/, 'README 导读总结必须渲染');
+  assert.match(stageText, /Quick Start 只有一行命令/, 'README 质量缺陷必须渲染');
+  assert.match(stageText, /路由示意/, 'README 图片应进入图集');
 
   assert.ok(FakeEventSource.all.length > 0, '应当用 SSE 获取真实阶段进度');
   assert.ok(
@@ -303,20 +324,29 @@ const VIEW_ZH = {
   profile: {
     ...VIEW.profile,
     subject: { ...VIEW.profile.subject, fullName: 'tj/commander.js', htmlUrl: 'https://github.com/tj/commander.js' },
-    quality: { readmeBytes: 27832, readmePath: 'Readme_zh-CN.md', readmeLang: 'zh', hasZhReadme: true },
+    quality: { readmeBytes: 27832, readmePath: 'Readme.zh-CN.md', readmeLang: 'zh', hasZhReadme: true },
     license: { spdx: 'MIT', risk: 'none', reason: 'MIT 宽松许可证。', summary: '最宽松：保留版权声明即可商用。' },
   },
-  brief: null,
+  brief: VIEW.brief,
   readme: {
-    path: 'Readme_zh-CN.md',
+    path: 'Readme.zh-CN.md',
     lang: 'zh',
-    text: '# Commander.js 中文文档\n\n一个命令行接口的完整解决方案。\n\n## 安装\n\n```bash\nnpm i commander\n```\n',
+    baseUrl: 'https://raw.githubusercontent.com/tj/commander.js/abc/',
+    images: [],
+    text: '# Commander.js 中文文档\n\n一个命令行接口的完整解决方案。\n',
+    digest: {
+      schemaVersion: 'readme/1',
+      provenance: { status: 'ok', promptVersion: 'r1', generatedAt: new Date().toISOString() },
+      summary: '中文 README 同样偏薄，安装说明之外几乎无用法细节。',
+      quality: { level: 'thin', issues: ['缺少参数说明'] },
+      sections: [{ heading: '安装', ref: null, digest: '一行 npm 安装命令。', important: true }],
+    },
   },
-  skipReason: 'zh_readme',
-  notes: ['主 README 为英文版，Readme_zh-CN.md 为中文译本，可能滞后于原文'],
+  skipReason: null,
+  notes: ['另有中文译本 Readme_zh-CN.md，可能滞后于主 README'],
 };
 
-test('前端：中文 README 要内联渲染原文，不能只留一条跳转链接', async () => {
+test('前端：中文 README 也要被导读（不再因为语言而跳过）', async () => {
   const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
   loc.href = 'http://127.0.0.1:8787/?repo=tj/commander.js';
 
@@ -331,9 +361,9 @@ test('前端：中文 README 要内联渲染原文，不能只留一条跳转链
   await flush();
 
   const text = node('#stage').collectText();
-  assert.match(text, /一个命令行接口的完整解决方案/, '中文 README 正文必须出现在页面上');
-  assert.match(text, /安装/, 'README 的标题应被 markdown 渲染成结构');
-  assert.match(text, /已跳过解析/, '跳过解析的原因要说明');
+  assert.match(text, /中文 README 同样偏薄/, '中文 README 同样要生成导读，不能因为语言而跳过');
+  assert.match(text, /缺少参数说明/, '中文 README 的质量缺陷也要指出');
+  assert.match(text, /一个命令行接口的完整解决方案/, '原文仍可展开查看');
 });
 
 

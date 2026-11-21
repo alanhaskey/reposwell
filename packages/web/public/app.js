@@ -45,6 +45,9 @@ const state = {
   trendRefresh: false,
   inbox: null,
   inboxOpen: false,
+  tree: null,
+  treeFilter: '',
+  treeFilterInput: null,
 };
 
 const STAGE_LABEL = {
@@ -190,203 +193,392 @@ function renderSidebar() {
 
 // ── 详情 ────────────────────────────────────────────────────
 
-function renderHead(profile, brief, skipReason) {
-  const head = el('div', { class: 'head' });
-  const subject = profile.subject;
+/** 首屏要回答的第一个问题：这是什么、有多少人在看它。 */
+function renderHero(profile, brief) {
+  const { subject, facts, health } = profile;
+  const hero = el('header', { class: 'hero' });
 
-  head.append(
-    el('div', { class: 'repo' },
-      el('a', { href: subject.htmlUrl, target: '_blank', rel: 'noreferrer', text: subject.fullName }),
-      subject.archived ? el('span', { text: '已归档' }) : null,
-      subject.isFork ? el('span', { text: 'fork' }) : null,
+  const top = el('div', { class: 'hero-top' },
+    el('a', { class: 'repo-name', href: subject.htmlUrl, target: '_blank', rel: 'noreferrer', text: subject.fullName }),
+  );
+  if (subject.archived) top.append(el('span', { class: 'mini-badge', text: '已归档' }));
+  if (subject.isFork) top.append(el('span', { class: 'mini-badge', text: 'fork' }));
+  hero.append(top);
+
+  const about = brief?.content.identity.about ?? facts.description;
+  if (about) hero.append(el('p', { class: 'hero-about', text: about }));
+
+  const base = `https://github.com/${subject.fullName}`;
+  const num = (v, href, key) =>
+    el('a', { class: 'stat', href, target: '_blank', rel: 'noreferrer' },
+      el('b', { class: 'stat-val', text: v }),
+      el('span', { class: 'stat-key', text: key }));
+
+  hero.append(el('div', { class: 'stats' },
+    num(fmtNum(health.stars), `${base}/stargazers`, 'Star'),
+    num(health.watchers === null || health.watchers === undefined ? '—' : fmtNum(health.watchers), `${base}/watchers`, 'Watch'),
+    num(fmtNum(health.forks), `${base}/forks`, 'Fork'),
+    health.starsPerDay30 !== null && health.starsPerDay30 !== undefined
+      ? num(`+${health.starsPerDay30}`, `${base}/graphs/star-history`, 'Star/天')
+      : null,
+  ));
+
+  const meta = [
+    `${health.commitPerWeek90} 提交/周`,
+    health.contributors === null ? '贡献者未知' : `${health.contributors} 贡献者`,
+    health.openIssues !== undefined ? `${health.openIssues} 待处理` : null,
+    health.releaseCadenceDays !== null && health.releaseCadenceDays !== undefined ? `${health.releaseCadenceDays} 天/版` : null,
+  ].filter(Boolean);
+  hero.append(el('div', { class: 'hero-meta', text: meta.join(' · ') }));
+
+  if (facts.topics?.length) {
+    hero.append(el('div', { class: 'topics' },
+      facts.topics.slice(0, 12).map((t) => el('span', { class: 'tag', text: t }))));
+  }
+  return hero;
+}
+
+function renderVerdict(brief, profile) {
+  const c = brief.content;
+  const [label, badgeCls] = VERDICT[c.verdict.label] ?? ['—', ''];
+  const [evLabel] = evidenceStrength(c.confidence);
+
+  const wrap = el('div', { class: 'verdict-card' },
+    el('div', { class: 'verdict-top' },
+      el('span', { class: `badge ${badgeCls} tip`, tabindex: '0' },
+        label,
+        el('span', { class: 'tip-pop', text: VERDICT_HELP[c.verdict.label] ?? '' }),
+      ),
+      el('span', { class: 'evidence tip tip-line', tabindex: '0' },
+        evLabel,
+        el('span', { class: 'tip-pop', text: evidenceTip(profile, brief) }),
+      ),
+      el('span', { class: 'verdict-reason', text: c.verdict.reason }),
     ),
   );
 
-  if (brief) {
-    const c = brief.content;
-    const [label, badgeCls] = VERDICT[c.verdict.label] ?? ['—', ''];
-    head.append(el('h1', { class: 'oneliner', text: c.identity.oneLiner }));
-
-    // 「关于」独立成副标题：标题回答「是什么」，关于回答「项目自己怎么说」
-    if (c.identity.about) {
-      head.append(el('div', { class: 'about', text: c.identity.about }));
-    }
-
-    const [evLabel] = evidenceStrength(c.confidence);
-    head.append(
-      el('div', { class: 'verdict' },
-        el('span', { class: `badge ${badgeCls} tip`, tabindex: '0' },
-          label,
-          el('span', { class: 'tip-pop', text: VERDICT_HELP[c.verdict.label] ?? '' }),
-        ),
-        el('span', { class: 'evidence tip', tabindex: '0' },
-          evLabel,
-          el('span', { class: 'tip-pop', text: evidenceTip(profile, brief) }),
-        ),
-        el('span', { class: 'reason', text: c.verdict.reason }),
-      ),
-    );
-    if (c.verdict.bestFor) {
-      head.append(el('div', { style: 'margin-top:9px;font-size:12.5px;color:var(--faint)' }, `最适合 ${c.verdict.bestFor}`));
-    }
-  } else {
-    head.append(el('h1', { class: 'oneliner', text: profile.facts.description ?? profile.subject.fullName }));
-    if (skipReason === 'zh_readme') {
-      head.append(
-        el('div', { class: 'verdict' },
-          el('span', { class: 'badge b-watch', text: '已跳过解析' }),
-          el('span', { class: 'reason', text: '自带中文 README' }),
-          el('button', {
-            class: 'ref',
-            style: 'cursor:pointer',
-            onclick: () => load(profile.subject.fullName, { force: true }),
-            text: '生成精简介绍',
-          }),
-        ),
-      );
-    } else if (skipReason === 'no_llm') {
-      head.append(el('div', { class: 'verdict' }, el('span', { class: 'reason', text: '未配置模型，仅客观数据' })));
-    }
+  if (c.verdict.bestFor) {
+    wrap.append(el('div', { class: 'verdict-best', text: `最适合 ${c.verdict.bestFor}` }));
   }
-
-  return head;
+  if (c.identity.notFor.length > 0) {
+    wrap.append(el('div', { class: 'chips' },
+      c.identity.notFor.map((t) => el('span', { class: 'chip-no', text: t }))));
+  }
+  return wrap;
 }
 
 function renderCaps(brief, subject) {
   const c = brief.content;
   if (c.capabilities.length === 0) return null;
 
-  const section = el('section', { class: 'section' },
+  return el('section', { class: 'section' },
     el('div', { class: 'section-head' },
       el('h2', { text: '能力' }),
-      el('span', { class: 'count', text: String(c.capabilities.length) }),
-    ),
-  );
-
-  for (const cap of c.capabilities) {
-    const refs = cap.citations.map((id) => c.citations.find((x) => x.id === id)).filter(Boolean);
-    section.append(
-      el('div', { class: 'cap' },
+      el('span', { class: 'count', text: String(c.capabilities.length) })),
+    ...c.capabilities.map((cap) => {
+      const refs = cap.citations.map((id) => c.citations.find((x) => x.id === id)).filter(Boolean);
+      return el('div', { class: 'cap' },
         el('div', { class: 'cap-top' },
           el('span', { class: 'cap-name', text: cap.name }),
-          el('span', { class: 'cap-detail', text: cap.detail }),
-        ),
+          el('span', { class: 'cap-detail', text: cap.detail })),
         refs.length > 0
           ? el('div', { class: 'refs' }, refs.map((r) =>
-              el('a', {
-                class: 'ref',
-                href: citeUrl(r.ref, subject),
-                target: '_blank',
-                rel: 'noreferrer',
-                tabindex: '0',
-              },
+              el('a', { class: 'ref', href: citeUrl(r.ref, subject), target: '_blank', rel: 'noreferrer', tabindex: '0' },
                 shortRef(r.ref),
-                el('span', { class: 'ref-pop', text: r.quote }),
-              ),
-            ))
+                el('span', { class: 'ref-pop', text: r.quote }))))
           : null,
-      ),
-    );
+      );
+    }),
+  );
+}
+
+// ── 文件树 ──────────────────────────────────────────────────
+
+let treeListEl = null;
+
+async function loadTree(target) {
+  state.tree = { loading: true, entries: [], error: null, truncated: false };
+  paintTree();
+  try {
+    const res = await fetch(`/api/v1/tree?target=${encodeURIComponent(target)}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.tree = { loading: false, entries: body.entries ?? [], error: null, truncated: body.truncated };
+  } catch (err) {
+    state.tree = { loading: false, entries: [], error: err?.message ?? '加载失败', truncated: false };
   }
+  paintTree();
+}
+
+function paintTree() {
+  if (!treeListEl) return;
+  treeListEl.replaceChildren();
+  const t = state.tree;
+
+  if (!t || t.loading) {
+    treeListEl.append(el('div', { class: 'skeleton' }, el('div', { class: 'sk sk-line', style: 'width:60%' })),
+      el('div', { class: 'sk sk-line', style: 'width:45%' }));
+    return;
+  }
+  if (t.error) {
+    treeListEl.append(el('div', { class: 'notice', text: t.error }));
+    return;
+  }
+
+  const q = (state.treeFilter ?? '').trim().toLowerCase();
+  const files = t.entries.filter((e) => !q || e.path.toLowerCase().includes(q));
+  const limit = 150;
+  const shown = files.slice(0, limit);
+
+  if (files.length === 0) {
+    treeListEl.append(el('div', { class: 'empty', text: '无匹配文件' }));
+    return;
+  }
+
+  treeListEl.append(el('div', { class: 'tree' }, shown.map((entry) =>
+    el('button', {
+      class: `tree-row${entry.type === 'dir' ? ' is-dir' : ''}`,
+      onclick: () => {
+        if (entry.type === 'dir') {
+          state.treeFilter = entry.path + '/';
+          if (state.treeFilterInput) state.treeFilterInput.value = state.treeFilter;
+          paintTree();
+        } else {
+          openFile(state.active, entry.path);
+        }
+      },
+    },
+      el('span', { class: 'tree-path', text: entry.path }),
+      entry.size !== null && entry.size !== undefined && entry.type === 'file'
+        ? el('span', { class: 'tree-size', text: formatSize(entry.size) })
+        : null,
+    ))));
+
+  if (files.length > limit) {
+    treeListEl.append(el('div', { class: 'tree-more', text: `还有 ${files.length - limit} 项，继续输入以缩小范围` }));
+  }
+  if (t.truncated) {
+    treeListEl.append(el('div', { class: 'tree-more', text: '仓库文件过多，列表已截断' }));
+  }
+}
+
+function formatSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}K`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}M`;
+}
+
+function renderTreeSection(profile) {
+  const input = el('input', {
+    class: 'filter tree-filter',
+    placeholder: '筛选路径',
+    oninput: (e) => {
+      state.treeFilter = e.target.value;
+      paintTree();
+    },
+  });
+  state.treeFilterInput = input;
+
+  treeListEl = el('div', { class: 'tree-list' });
+  const section = el('section', { class: 'section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: '文件' }),
+      el('span', { class: 'count', text: '可检索 · 点击查看' })),
+    input,
+    treeListEl,
+  );
+  loadTree(profile.subject.fullName);
   return section;
 }
 
-function renderDetail(view) {
-  const { profile, brief, skipReason } = view;
-  const wrap = el('div', { class: 'detail' });
-  wrap.append(renderHead(profile, brief, skipReason));
+async function openFile(target, path) {
+  const overlay = el('div', { class: 'modal' });
+  const close = () => overlay.remove();
+  const body = el('div', { class: 'modal-body' });
+  overlay.append(el('div', { class: 'modal-head' },
+    el('span', { class: 'modal-path', text: path }),
+    el('span', { class: 'spacer' }),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '关闭', onclick: close }),
+  ), body);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+  body.append(el('div', { class: 'skeleton' }, el('div', { class: 'sk sk-line', style: 'width:70%' })));
+  document.body.append(overlay);
 
-  if (!brief) {
-    // 自带中文 README 时，直接把原文渲染出来——让用户跳转到 GitHub 才能读，
-    // 等于把「跳过解析」做成了「什么都不给」。
-    if (view.readme && view.readme.lang === 'zh') {
-      wrap.append(renderReadme(view.readme));
+  try {
+    const res = await fetch(`/api/v1/file?target=${encodeURIComponent(target)}&path=${encodeURIComponent(path)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
+    body.replaceChildren(el('pre', { class: 'file-pre', text: data.text }));
+  } catch (err) {
+    body.replaceChildren(el('div', { class: 'notice', text: err?.message ?? '读取失败' }));
+  }
+}
+
+// ── 协议与发布 ───────────────────────────────────────────────
+
+function renderLicenseBox(profile) {
+  const lic = profile.license;
+  const riskCls = lic.risk === 'high' ? 'risk-high' : lic.risk === 'caution' ? 'risk-caution' : 'risk-none';
+  return el('section', { class: 'section' },
+    el('div', { class: 'section-head' }, el('h2', { text: '协议' })),
+    el('div', { class: 'box' },
+      el('span', { class: `lic-chip ${riskCls} tip`, tabindex: '0' },
+        lic.spdx ?? '未声明',
+        el('span', { class: 'tip-pop', text: lic.summary ?? lic.reason ?? '' })),
+      el('div', { class: 'box-note', text: lic.summary ?? lic.reason ?? '' }),
+    ),
+  );
+}
+
+function renderReleases(profile) {
+  const releases = profile.facts.releases ?? [];
+  const section = el('section', { class: 'section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: '发布' }),
+      el('span', { class: 'count', text: releases.length > 0 ? `最新 ${releases[0].tag}` : '' })));
+
+  if (releases.length === 0) {
+    section.append(el('div', { class: 'empty', text: '没有发布版本' }));
+    return section;
+  }
+
+  const latest = releases[0];
+  const box = el('div', { class: 'box' });
+
+  box.append(el('div', { class: 'rel-head' },
+    el('span', { class: 'rel-tag', text: latest.tag }),
+    el('span', { class: 'rel-date', text: relTime(latest.publishedAt) })));
+
+  const assets = latest.assets ?? [];
+  if (assets.length > 0) {
+    box.append(el('div', { class: 'assets' }, assets.map((a) =>
+      el('a', { class: 'asset', href: a.downloadUrl, rel: 'noreferrer', download: '' },
+        el('span', { class: 'asset-name', text: a.name }),
+        a.sizeKb !== null && a.sizeKb !== undefined ? el('span', { class: 'asset-size', text: `${a.sizeKb}KB` }) : null,
+      ))));
+  }
+
+  if (releases.length > 1) {
+    box.append(el('details', { class: 'rel-old' },
+      el('summary', { text: `更早 ${releases.length - 1} 个版本` }),
+      ...releases.slice(1).map((r) =>
+        el('div', { class: 'rel-row' },
+          el('span', { class: 'rel-tag sm', text: r.tag }),
+          el('span', { class: 'rel-date', text: (r.publishedAt ?? '').slice(0, 10) })))));
+  }
+  section.append(box);
+  return section;
+}
+
+// ── README ──────────────────────────────────────────────────
+
+const QUALITY_TEXT = {
+  thin: ['信息很薄', 'risk-high'],
+  ok: ['信息一般', 'risk-caution'],
+  rich: ['信息完整', 'risk-none'],
+};
+
+function renderReadmeSection(readme, subject) {
+  const d = readme.digest;
+  const section = el('section', { class: 'section readme-section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: 'README' }),
+      el('span', { class: 'count', text: readme.path })));
+
+  if (d) {
+    const [qlabel, qcls] = QUALITY_TEXT[d.quality.level] ?? ['', ''];
+    const card = el('div', { class: 'digest' },
+      el('div', { class: 'digest-top' },
+        el('span', { class: `lic-chip ${qcls}`, text: qlabel }),
+        el('span', { class: 'digest-note', text: '模型对这份文档本身的评估' })),
+      el('p', { class: 'digest-summary', text: d.summary }));
+    if (d.quality.issues.length > 0) {
+      card.append(el('div', { class: 'digest-issues' },
+        d.quality.issues.map((i) => el('div', { class: 'digest-issue', text: i }))));
     }
-    wrap.append(renderHealth(profile));
-    return wrap;
+    section.append(card);
+
+    if (d.sections.length > 0) {
+      section.append(el('div', { class: 'toc' }, d.sections.map((s) =>
+        el('button', {
+          class: `toc-row${s.important ? ' is-key' : ''}`,
+          title: s.ref ? '跳转到 GitHub 对应行' : '',
+          onclick: () => {
+            if (!s.ref) return;
+            window.open(citeUrl(s.ref, subject), '_blank', 'noreferrer');
+          },
+        },
+          el('span', { class: 'toc-head', text: s.heading }),
+          el('span', { class: 'toc-digest', text: s.digest }),
+          s.important ? el('span', { class: 'toc-key', text: '必看' }) : null,
+        ))));
+    }
+  } else {
+    section.append(el('div', { class: 'empty', text: '未生成导读（未配置模型或解析失败）' }));
   }
 
-  const c = brief.content;
-
-  if (c.identity.notFor.length > 0) {
-    wrap.append(
-      el('section', { class: 'section' },
-        el('div', { class: 'section-head' }, el('h2', { text: '不适合' })),
-        el('div', { class: 'chips' }, c.identity.notFor.map((t) => el('span', { class: 'chip-no', text: t }))),
-      ),
-    );
+  if (readme.images?.length > 0) {
+    section.append(el('div', { class: 'gallery' }, readme.images.map((img) =>
+      el('figure', { class: 'shot' },
+        el('img', { src: img.src, alt: img.alt, loading: 'lazy' }),
+        img.alt ? el('figcaption', { text: img.alt }) : null))));
   }
 
-  const caps = renderCaps(brief, profile.subject);
-  if (caps) wrap.append(caps);
+  section.append(el('details', { class: 'md-wrap' },
+    el('summary', { text: '原文' }),
+    el('div', { class: 'md' }, renderMarkdown(readme.text))));
 
-  if (c.alternatives.length > 0) {
-    wrap.append(
-      el('section', { class: 'section' },
+  return section;
+}
+
+// ── 组装 ────────────────────────────────────────────────────
+
+function renderDetail(view) {
+  const { profile, brief } = view;
+  const wrap = el('div', { class: 'detail' });
+
+  wrap.append(renderHero(profile, brief));
+
+  if (brief) {
+    wrap.append(renderVerdict(brief, profile));
+    const caps = renderCaps(brief, profile.subject);
+    if (caps) wrap.append(caps);
+
+    const c = brief.content;
+    if (c.alternatives.length > 0) {
+      wrap.append(el('section', { class: 'section' },
         el('div', { class: 'section-head' }, el('h2', { text: '同类' })),
         ...c.alternatives.map((a) =>
           el('div', { class: 'alt' },
             el('span', { class: 'alt-name', text: a.name }),
-            el('span', { class: 'alt-why', text: a.whenBetter }),
-          ),
-        ),
-      ),
-    );
-  }
-
-  if (c.warnings.length > 0) {
-    wrap.append(
-      el('section', { class: 'section' },
+            el('span', { class: 'alt-why', text: a.whenBetter })))));
+    }
+    if (c.warnings.length > 0) {
+      wrap.append(el('section', { class: 'section' },
         el('div', { class: 'section-head' }, el('h2', { text: '警告' })),
-        ...c.warnings.map((w) => el('div', { class: 'warn', text: w })),
-      ),
-    );
+        ...c.warnings.map((w) => el('div', { class: 'warn', text: w }))));
+    }
+  } else if (view.skipReason === 'no_llm') {
+    wrap.append(el('div', { class: 'verdict-card' },
+      el('div', { class: 'verdict-top' },
+        el('span', { class: 'badge b-watch', text: '未配置模型' }),
+        el('span', { class: 'verdict-reason', text: '以下为客观数据与 README 原文' }))));
   }
 
-  wrap.append(renderHealth(profile));
+  wrap.append(el('div', { class: 'two-col' },
+    renderTreeSection(profile),
+    el('div', { class: 'col-stack' },
+      renderLicenseBox(profile),
+      renderReleases(profile))));
+
+  if (view.readme) {
+    wrap.append(renderReadmeSection(view.readme, profile.subject));
+  }
+
   return wrap;
-}
-
-function renderReadme(readme) {
-  return el('section', { class: 'section' },
-    el('div', { class: 'section-head' },
-      el('h2', { text: 'README' }),
-      el('span', { class: 'count', text: readme.path }),
-    ),
-    el('details', { class: 'md-wrap', open: '' },
-      el('summary', { text: '展开 / 收起' }),
-      el('div', { class: 'md' }, renderMarkdown(readme.text)),
-    ),
-  );
-}
-
-function renderHealth(profile) {
-  const h = profile.health;
-  const nums = [
-    ['star', fmtNum(h.stars)],
-    ['fork', fmtNum(h.forks)],
-    ['提交/周', String(h.commitPerWeek90)],
-    ['贡献者', h.contributors === null ? '—' : fmtNum(h.contributors)],
-  ];
-  if (h.starsPerDay30 !== null && h.starsPerDay30 !== undefined) nums.push(['增速/天', `+${h.starsPerDay30}`]);
-  if (h.releaseCadenceDays !== null && h.releaseCadenceDays !== undefined) nums.push(['发版间隔', `${h.releaseCadenceDays}d`]);
-  if (h.openIssues !== undefined) nums.push(['待处理', fmtNum(h.openIssues)]);
-
-  const riskCls = profile.license.risk === 'high' ? 'risk-high' : profile.license.risk === 'caution' ? 'risk-caution' : '';
-
-  return el('section', { class: 'section' },
-    el('div', { class: 'section-head' }, el('h2', { text: '健康' })),
-    el('div', { class: 'nums' }, nums.map(([k, v]) =>
-      el('div', {}, el('div', { class: 'num-val', text: v }), el('div', { class: 'num-key', text: k })),
-    )),
-    el('div', { class: 'lic' },
-      el('span', { class: `lic-chip ${riskCls} tip`, tabindex: '0' },
-        profile.license.spdx ?? '未声明许可',
-        el('span', { class: 'tip-pop', text: profile.license.summary ?? profile.license.reason ?? '' }),
-      ),
-      profile.license.reason ? el('span', { text: profile.license.reason }) : null,
-    ),
-  );
 }
 
 // ── 骨架 / 空态 ─────────────────────────────────────────────

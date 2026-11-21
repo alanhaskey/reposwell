@@ -34,7 +34,8 @@ const ZH_README_RE = /^readme[.\-_]?(zh|cn|zh[-_]?cn|zh[-_]?hans|chinese)/i;
 export interface ProfileBuildResult {
   profile: Profile;
   readme: { path: string; text: string; lang: ReadmeLang } | null;
-  zhReadme: { path: string; text: string } | null;
+  /** 仅记录中文译本的路径，不再抓正文——分析统一针对主 README。 */
+  zhReadmePath: string | null;
   /** 可选的 manifest 路径（按优先级），由解析阶段按需拉取，避免跳过时浪费配额。 */
   manifestCandidates: string[];
   notes: string[];
@@ -82,7 +83,31 @@ export async function buildProfile(
 
   const releaseList: Release[] = (releases ?? [])
     .filter((r) => !r.draft && r.published_at !== null)
-    .map((r) => ({ tag: r.tag_name, publishedAt: r.published_at as string }));
+    .map((r) => ({
+      tag: r.tag_name,
+      publishedAt: r.published_at as string,
+      assets: [
+        ...(r.assets ?? [])
+          .filter((a) => a.browser_download_url)
+          .map((a) => ({
+            name: a.name,
+            sizeKb: a.size ? Math.max(1, Math.round(a.size / 1024)) : null,
+            downloadUrl: a.browser_download_url,
+          })),
+        // 很多仓库不发预编译产物，只提供源码包。用 github.com/archive 而不是 api.github.com，
+        // 后者匿名访问会 302 到 codeload，浏览器直接点会显得莫名奇妙。
+        {
+          name: '源码 (.zip)',
+          sizeKb: null,
+          downloadUrl: `https://github.com/${fullName}/archive/refs/tags/${r.tag_name}.zip`,
+        },
+        {
+          name: '源码 (.tar.gz)',
+          sizeKb: null,
+          downloadUrl: `https://github.com/${fullName}/archive/refs/tags/${r.tag_name}.tar.gz`,
+        },
+      ].slice(0, 12),
+    }));
 
   const bus = assessBusFactor(contributors, perWeek);
   const license = assessLicense(repo.license?.spdx_id ?? null);
@@ -90,6 +115,7 @@ export async function buildProfile(
   const health: Health = {
     stars: repo.stargazers_count,
     forks: repo.forks_count,
+    watchers: repo.subscribers_count ?? null,
     openIssues: repo.open_issues_count,
     contributors: contributors ?? null,
     createdAt: repo.created_at,
@@ -113,7 +139,7 @@ export async function buildProfile(
   };
 
   let readmeInfo: ProfileBuildResult['readme'] = null;
-  let zhReadmeInfo: ProfileBuildResult['zhReadme'] = null;
+  let zhReadmePath: string | null = null;
   let readmeBlobSha: string | null = null;
   let readmePath: string | null = null;
   let readmeBytes = 0;
@@ -131,19 +157,11 @@ export async function buildProfile(
   }
 
   if (zhEntry) {
-    const zh = await client.getFileText(target.owner, target.name, zhEntry.path, branch);
-    if (zh) {
-      zhReadmeInfo = { path: zhEntry.path, text: zh.text };
-      const primaryLang = readmeLang;
-      // 主 README 是英文但有中文版时，语言以中文版为准（决定是否跳过解析）
-      if (primaryLang !== 'zh') {
-        readmeLang = 'zh';
-        // 社区维护的译文常常滞后于英文原文，跳过解析时必须在界面上说清这件事，
-        // 否则用户会把一份过期文档当成项目现状。
-        notes.push(`主 README 为${primaryLang === 'en' ? '英文' : '非中文'}版，${zhEntry.path} 为中文译本，可能滞后于原文`);
-      }
-    } else {
-      notes.push(`检测到中文 README（${zhEntry.path}）但内容获取失败`);
+    zhReadmePath = zhEntry.path;
+    if (readmeLang !== 'zh') {
+      // 社区译文常滞后于原文。既然现在一律解析主 README，这里只需提示译本存在，
+      // 不必也不该把用户引向可能过期的中文版。
+      notes.push(`另有中文译本 ${zhEntry.path}，可能滞后于主 README`);
     }
   }
 
@@ -176,7 +194,7 @@ export async function buildProfile(
     facts,
   };
 
-  return { profile, readme: readmeInfo, zhReadme: zhReadmeInfo, manifestCandidates, notes };
+  return { profile, readme: readmeInfo, zhReadmePath, manifestCandidates, notes };
 }
 
 function commitmentFromParticipation(participation: number[] | null): number | null {

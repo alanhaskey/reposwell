@@ -46,6 +46,7 @@ export interface Quality {
 export interface Health {
   stars: number;
   forks: number;
+  watchers?: number | null;
   openIssues: number;
   contributors?: number | null;
   createdAt?: string | null;
@@ -67,9 +68,17 @@ export interface LicenseInfo {
   summary?: string | null;
 }
 
+export interface ReleaseAsset {
+  name: string;
+  sizeKb: number | null;
+  downloadUrl: string;
+}
+
 export interface Release {
   tag: string;
   publishedAt: string;
+  /** 可直接点击下载的发布产物。 */
+  assets?: ReleaseAsset[];
 }
 
 export interface Facts {
@@ -156,12 +165,37 @@ export interface Brief {
   content: BriefContent;
 }
 
-/** 管线对外的统一响应形态。brief 为 null 是合法状态（中文 README 跳过 / 未配置 LLM）。 */
+export interface ReadmeSectionDigest {
+  heading: string;
+  ref: string | null;
+  digest: string;
+  important: boolean;
+}
+
+export interface ReadmeDigest {
+  schemaVersion: 'readme/1';
+  provenance: Provenance;
+  summary: string;
+  quality: { level: 'thin' | 'ok' | 'rich'; issues: string[] };
+  sections: ReadmeSectionDigest[];
+}
+
+export interface ReadmeView {
+  path: string;
+  text: string;
+  lang: ReadmeLang;
+  /** 相对图片路径的解析基准（raw.githubusercontent.com 上该文件所在目录）。 */
+  baseUrl: string;
+  images: { src: string; alt: string }[];
+  digest: ReadmeDigest | null;
+}
+
+/** 管线对外的统一响应形态。brief 为 null 是合法状态（未配置模型 / 模型失败）。 */
 export interface RepoView {
   profile: Profile;
   brief: Brief | null;
-  readme: { path: string; text: string; lang: ReadmeLang } | null;
-  skipReason: 'zh_readme' | 'no_llm' | null;
+  readme: ReadmeView | null;
+  skipReason: 'no_llm' | null;
   notes: string[];
 }
 

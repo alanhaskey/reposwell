@@ -152,6 +152,17 @@ export class Store {
         read_at      TEXT
       );
 
+      -- README 导读独立缓存：它与 brief 是两个并行任务，各自失效
+      CREATE TABLE IF NOT EXISTS readme_digests (
+        id              INTEGER PRIMARY KEY,
+        repo_id         INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+        readme_blob_sha TEXT NOT NULL,
+        prompt_version  TEXT NOT NULL,
+        digest_json     TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        UNIQUE (repo_id, readme_blob_sha, prompt_version)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_trend_batch ON trend_snapshots(period, language, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
@@ -472,6 +483,31 @@ export class Store {
         return { fullName: row.full_name, oneLiner: null, verdict: null, confidence: null, at: row.last_synced_at ?? '' };
       }
     });
+  }
+
+  findReadmeDigest(repoId: number, blobSha: string, promptVersion: string): unknown | null {
+    const row = this.db
+      .prepare(
+        'SELECT digest_json FROM readme_digests WHERE repo_id = ? AND readme_blob_sha = ? AND prompt_version = ? LIMIT 1',
+      )
+      .get(repoId, blobSha, promptVersion) as { digest_json: string } | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.digest_json);
+    } catch {
+      return null;
+    }
+  }
+
+  saveReadmeDigest(repoId: number, blobSha: string, promptVersion: string, digest: unknown): void {
+    this.db
+      .prepare(
+        `INSERT INTO readme_digests (repo_id, readme_blob_sha, prompt_version, digest_json, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(repo_id, readme_blob_sha, prompt_version) DO UPDATE SET
+           digest_json = excluded.digest_json, created_at = excluded.created_at`,
+      )
+      .run(repoId, blobSha, promptVersion, JSON.stringify(digest), new Date().toISOString());
   }
 
   countBriefs(repoId: number): number {

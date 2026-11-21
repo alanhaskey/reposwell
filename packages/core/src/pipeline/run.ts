@@ -13,8 +13,10 @@ import { buildProfile, type ProfileBuildResult } from './profile.ts';
 import { analyze } from './analyze.ts';
 import { PROMPT_VERSION } from '../validate/contracts.ts';
 import { DEFAULT_DB_PATH, DEFAULT_FETCH_TTL_MS } from '../config.ts';
+import { extractImages, prepareReadmeMarkdown, readmeBaseUrl } from '../github/images.ts';
+import { analyzeReadme, README_PROMPT_VERSION } from './readme-digest.ts';
 import type { LlmProvider } from '../llm/provider.ts';
-import type { Profile, RepoView } from '../types/domain.ts';
+import type { Profile, ReadmeView, RepoView } from '../types/domain.ts';
 
 /** 管线阶段。前端用它显示真实进度，而不是靠定时器假装。 */
 export type RunStage = 'resolve' | 'fetch' | 'profile' | 'skip' | 'cache' | 'analyze' | 'done';
@@ -96,17 +98,29 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
       );
     }
 
-    // 展示用 README 优先中文版：用户要的是"看得懂"，而分析用英文原文（信息更全）。
-    const displayReadme = built.zhReadme
-      ? { path: built.zhReadme.path, text: built.zhReadme.text, lang: 'zh' as const }
-      : built.readme;
-    const base = { profile, readme: displayReadme, notes };
+    // README 一律以「主 README」为准来展示与分析：
+    // 导读里的章节标题必须能对上原文，否则中文译本 + 英文标题会互相打架。
+    const baseUrl = readmeBaseUrl(
+      profile.subject.owner ?? target.owner,
+      profile.subject.name ?? target.name,
+      profile.subject.headSha || profile.subject.defaultBranch,
+      built.readme?.path ?? 'README.md',
+    );
 
-    // 自带中文 README → 默认不解析。用户要的是"看得懂"，不是"多一份摘要"。
-    if (profile.quality.readmeLang === 'zh' && !opts.force) {
-      emit('done');
-      return { ...base, brief: null, skipReason: 'zh_readme' };
+    let readme: ReadmeView | null = null;
+    if (built.readme) {
+      // 先归一化（HTML img → markdown、相对路径 → 绝对），再同时供渲染与图集使用
+      const normalized = prepareReadmeMarkdown(built.readme.text, baseUrl);
+      readme = {
+        path: built.readme.path,
+        text: normalized,
+        lang: built.readme.lang,
+        baseUrl,
+        images: extractImages(normalized, baseUrl),
+        digest: null,
+      };
     }
+    const base = { profile, readme, notes };
 
     const provider = opts.llmFactory ? opts.llmFactory(profile) : (opts.llm ?? null);
     if (!provider) {
@@ -114,45 +128,71 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
       return { ...base, brief: null, skipReason: 'no_llm' };
     }
 
-    if (!opts.noCache) {
-      const reused = store.findReusableBrief(
-        repoId,
-        profile.subject.headSha,
-        profile.subject.readmeBlobSha,
-        PROMPT_VERSION,
+    const blobSha = profile.subject.readmeBlobSha;
+
+    // 两份缓存各自独立：brief 只依赖 README 内容，导读只依赖章节结构，
+    // 它们可以分别失效、分别命中。
+    const cachedBrief =
+      !opts.noCache
+        ? store.findReusableBrief(repoId, profile.subject.headSha, blobSha, PROMPT_VERSION)
+        : null;
+    const cachedDigest =
+      !opts.noCache && blobSha && readme
+        ? store.findReadmeDigest(repoId, blobSha, README_PROMPT_VERSION)
+        : null;
+
+    if (cachedBrief) {
+      cachedBrief.brief.provenance.cacheHit = true;
+      cachedBrief.brief.provenance.cacheKey = cachedBrief.cacheKey;
+    }
+    if (cachedDigest && readme) {
+      readme.digest = cachedDigest as ReadmeView['digest'];
+    }
+
+    if (cachedBrief) emit('cache');
+
+    // 必须在 jobs 之前声明：闭包里要赋值给它，晚于 await 声明会撞 TDZ
+    let brief = cachedBrief?.brief ?? null;
+
+    // 只有真需要跑的任务才进并发池；两个任务输入不相交，可并行
+    const jobs: Promise<void>[] = [];
+
+    if (!cachedBrief && readme) {
+      jobs.push(
+        analyze(profile, built.readme!, {
+          provider,
+          client,
+          target,
+          manifestCandidates: built.manifestCandidates,
+        }).then((outcome) => {
+          notes.push(...outcome.issues);
+          if (outcome.brief) {
+            brief = outcome.brief;
+            store.saveBrief(repoId, profile.subject.headSha, outcome.brief, blobSha, PROMPT_VERSION);
+          }
+        }),
       );
-      if (reused) {
-        const brief = structuredClone(reused.brief);
-        brief.provenance.cacheHit = true;
-        brief.provenance.cacheKey = reused.cacheKey;
-        emit('cache');
-        emit('done');
-        return { ...base, brief, skipReason: null };
-      }
     }
 
-    if (!built.readme) {
-      // 没有 README 也要正常收尾：漏发 done 会让前端把「正常返回」误判成「连接中断」
-      emit('done');
-      return { ...base, brief: null, skipReason: null };
+    if (!cachedDigest && readme && built.readme) {
+      jobs.push(
+        analyzeReadme(profile, built.readme, { provider }).then((outcome) => {
+          notes.push(...outcome.issues);
+          if (outcome.digest) {
+            readme!.digest = outcome.digest;
+            if (blobSha) store.saveReadmeDigest(repoId, blobSha, README_PROMPT_VERSION, outcome.digest);
+          }
+        }),
+      );
     }
 
-    emit('analyze');
-    const outcome = await analyze(profile, built.readme, {
-      provider,
-      client,
-      target,
-      manifestCandidates: built.manifestCandidates,
-    });
-
-    notes.push(...outcome.issues);
-
-    if (outcome.brief) {
-      store.saveBrief(repoId, profile.subject.headSha, outcome.brief, profile.subject.readmeBlobSha, PROMPT_VERSION);
+    if (jobs.length > 0) {
+      emit('analyze');
+      await Promise.all(jobs);
     }
 
     emit('done');
-    return { ...base, brief: outcome.brief, skipReason: null };
+    return { ...base, brief, skipReason: null };
   } finally {
     store.close();
   }

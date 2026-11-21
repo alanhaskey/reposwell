@@ -8,7 +8,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
+import { DeepSeekProvider, run, buildTrendingView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -27,6 +27,10 @@ export interface ServerOptions {
  * 单用户场景下「双击按钮」是最常见的重复计费来源，用一个 in-flight 表就能挡掉。
  */
 const inFlight = new Map<string, Promise<RepoView>>();
+
+/** 文件树很短命，放内存即可；不落库是为了避免大仓库的 tree 撑爆 SQLite。 */
+const treeCache = new Map<string, { at: number; value: unknown }>();
+const TREE_TTL_MS = 10 * 60 * 1000;
 
 function providerFromEnv(): LlmProvider | null {
   const apiKey = process.env['DEEPSEEK_API_KEY'];
@@ -101,6 +105,67 @@ export function buildServer(opts: ServerOptions = {}) {
       }
     },
   );
+
+  // ── 文件树与文件内容 ──────────────────────────────────────
+  app.get<{ Querystring: { target?: string; refresh?: string } }>('/api/v1/tree', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    if (!target) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+      return null;
+    }
+
+    const key = target.toLowerCase();
+    const hit = treeCache.get(key);
+    if (hit && req.query.refresh !== '1' && Date.now() - hit.at < TREE_TTL_MS) {
+      return hit.value;
+    }
+
+    const { owner, name } = resolveTarget(target);
+    const client = new GhClient({ token });
+    const repo = await client.getRepo(owner, name);
+    const branch = repo.default_branch || 'main';
+    const tree = await client.getTree(owner, name, branch);
+
+    if (!tree) {
+      reply.status(502).send({ error: { code: 'tree_unavailable', message: 'GitHub 未返回文件树' } });
+      return null;
+    }
+
+    const value = {
+      ref: branch,
+      truncated: tree.truncated,
+      total: tree.entries.length,
+      entries: tree.entries.map((e) => ({ path: e.path, type: e.type === 'tree' ? 'dir' : 'file', size: e.size ?? null })),
+    };
+    treeCache.set(key, { at: Date.now(), value });
+    return value;
+  });
+
+  app.get<{ Querystring: { target?: string; path?: string; ref?: string } }>('/api/v1/file', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    const path = (req.query.path ?? '').trim();
+    if (!target || !path) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 或 path 参数' } });
+      return null;
+    }
+    // 只允许仓库内相对路径
+    if (path.startsWith('/') || path.split('/').includes('..')) {
+      reply.status(400).send({ error: { code: 'invalid_path', message: '非法路径' } });
+      return null;
+    }
+
+    const { owner, name } = resolveTarget(target);
+    const client = new GhClient({ token });
+    const file = await client.getFileContent(owner, name, path, req.query.ref || 'HEAD');
+
+    if (!file) {
+      reply.status(415).send({
+        error: { code: 'not_text', message: '该文件不是可读文本，或体积超过 1MB' },
+      });
+      return null;
+    }
+    return { path, sizeKb: file.sizeKb, text: file.text.slice(0, 200_000) };
+  });
 
   // ── 收件箱与订阅 ───────────────────────────────────────────
   app.get<{ Querystring: { limit?: string } }>('/api/v1/inbox', async (req) => {
