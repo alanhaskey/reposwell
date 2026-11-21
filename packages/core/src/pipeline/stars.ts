@@ -99,22 +99,15 @@ export async function setStar(
 
   // 本地状态跟着改：不必为了看见变化再全量同步一次
   if (starred) {
-    store.upsertStars([
-      {
-        fullName,
-        starredAt: new Date().toISOString(),
-        description: null,
-        language: null,
-        stars: null,
-        topics: [],
-        archived: false,
-        htmlUrl: `https://github.com/${fullName}`,
-      },
-    ]);
+    store.markStarred(fullName, new Date().toISOString());
   } else {
     // 只删这一条：早先写成 pruneStars(new Set()) 会把全部收藏清空
     store.removeStar(fullName);
   }
+
+  // 星数缓存在 fetch_cache 里（TTL 30 分钟）。不失效的话，
+  // 用户标星后看到的数字要等半小时才变，会以为操作没生效。
+  store.invalidateFetchCache(fullName);
 
   return { ok: true, starred };
 }

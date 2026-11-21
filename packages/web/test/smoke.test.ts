@@ -520,3 +520,57 @@ test('前端：输入后立刻显示加载态，结果回来才替换', async ()
   assert.match(doneText, /搜索结果/, '结果回来后应切换为结果列表');
   assert.match(doneText, /imgproxy\/imgproxy/);
 });
+
+
+test('前端：标星切换后星数当场 ±1，不靠重新加载', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+
+  // 用个位数星数，才能看出 ±1 到底有没有生效（33k +1 依然是 33.0k，证明不了什么）
+  const smallView = {
+    ...VIEW,
+    starred: false,
+    profile: { ...VIEW.profile, health: { ...VIEW.profile.health, stars: 5 } },
+  };
+  nextView = smallView;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes('/api/v1/stars/') && init?.method === 'PUT') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, starred: true }) };
+    }
+    if (u.includes('/api/v1/stars')) {
+      return { ok: true, status: 200, json: async () => ({ writeEnabled: true, items: [] }) };
+    }
+    if (u.includes('/health')) return { ok: true, status: 200, json: async () => ({ starWriteEnabled: true }) };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => smallView };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?star=1`);
+  await flush();
+  await flush();
+
+  const before = node('#stage').collectText();
+  assert.match(before, /\b5\b/, `初始应显示 5 星，实际片段：${before.slice(0, 90)}`);
+
+  // 点 Star 按钮
+  const clickable = (function find(n: unknown): ((e: unknown) => void) | null {
+    const node = n as { className?: string; children?: unknown[]; listeners?: Record<string, ((e: unknown) => void)[]> };
+    if (String(node.className ?? '').includes('star-btn')) return node.listeners?.['click']?.[0] ?? null;
+    for (const child of node.children ?? []) {
+      const hit = find(child);
+      if (hit) return hit;
+    }
+    return null;
+  })(node('#stage'));
+
+  assert.ok(clickable, '应当能定位到 Star 按钮');
+  clickable({});
+  await new Promise((r) => setTimeout(r, 60));
+
+  const after = node('#stage').collectText();
+  assert.match(after, /\b6\b/, `标星成功后星数应立刻变成 6，实际：${after.slice(0, 90)}`);
+  assert.match(after, /★/, '按钮状态应切换为已标星');
+});

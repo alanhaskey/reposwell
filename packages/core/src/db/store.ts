@@ -561,6 +561,30 @@ export class Store {
     }));
   }
 
+  /**
+   * 只更新标星状态，不动其它字段。
+   * 之前的写法是 upsertStars 传一堆 null，结果「标星」会把自己本地记录的
+   * description/language/stars 全部清空——列表里那行就变成了空白。
+   */
+  markStarred(fullName: string, starredAt: string | null): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO stars (full_name, starred_at, synced_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(full_name) DO UPDATE SET starred_at = excluded.starred_at, synced_at = excluded.synced_at`,
+      )
+      .run(fullName, starredAt ?? now, now);
+  }
+
+  /** 写操作后让抓取缓存失效：否则星数要等 30 分钟 TTL 才更新。 */
+  invalidateFetchCache(fullName: string): boolean {
+    const row = this.db.prepare('SELECT id FROM repos WHERE full_name = ?').get(fullName) as { id: number } | undefined;
+    if (!row) return false;
+    this.db.prepare('DELETE FROM fetch_cache WHERE repo_id = ?').run(row.id);
+    return true;
+  }
+
   removeStar(fullName: string): void {
     this.db.prepare('DELETE FROM stars WHERE full_name = ?').run(fullName);
   }

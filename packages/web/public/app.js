@@ -880,8 +880,18 @@ async function toggleStar(fullName, starred) {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    toast(starred ? '已收藏' : '已取消收藏');
-    if (state.view) state.view.starred = body.starred;
+    toast(starred ? '已标星' : '已取消标星');
+
+    if (state.view) {
+      state.view.starred = body.starred;
+      // 星数要当场 ±1：只翻转徽标不改数字，用户会以为操作没生效而反复点击
+      // （这正是「取消 star 但数字还是 1」的直接原因）
+      const h = state.view.profile?.health;
+      if (h && typeof h.stars === 'number') {
+        h.stars = Math.max(0, h.stars + (body.starred ? 1 : -1));
+      }
+      render();
+    }
     await loadStars();
   } catch (err) {
     toast(err?.message ?? '操作失败');
