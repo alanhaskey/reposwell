@@ -193,6 +193,42 @@ export class Store {
       );
   }
 
+  /**
+   * 最近解析过的仓库。空态用它代替一句「请输入仓库地址」——
+   * 用真实数据填充空白，比用文字解释界面更符合零冗余。
+   */
+  recent(limit = 8): { fullName: string; oneLiner: string | null; verdict: string | null; confidence: number | null; at: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.full_name, r.last_synced_at, b.brief_json
+         FROM repos r
+         LEFT JOIN briefs b ON b.id = (SELECT MAX(id) FROM briefs WHERE repo_id = r.id)
+         ORDER BY r.last_synced_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as { full_name: string; last_synced_at: string | null; brief_json: string | null }[];
+
+    return rows.map((row) => {
+      if (!row.brief_json) {
+        return { fullName: row.full_name, oneLiner: null, verdict: null, confidence: null, at: row.last_synced_at ?? '' };
+      }
+      try {
+        const brief = JSON.parse(row.brief_json) as {
+          content?: { identity?: { oneLiner?: string }; verdict?: { label?: string }; confidence?: number };
+        };
+        return {
+          fullName: row.full_name,
+          oneLiner: brief.content?.identity?.oneLiner ?? null,
+          verdict: brief.content?.verdict?.label ?? null,
+          confidence: brief.content?.confidence ?? null,
+          at: row.last_synced_at ?? '',
+        };
+      } catch {
+        return { fullName: row.full_name, oneLiner: null, verdict: null, confidence: null, at: row.last_synced_at ?? '' };
+      }
+    });
+  }
+
   countBriefs(repoId: number): number {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM briefs WHERE repo_id = ?').get(repoId) as { n: number };
     return row.n;

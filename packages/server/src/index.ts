@@ -5,7 +5,7 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run } from '@ga/core';
+import { DeepSeekProvider, run, Store, DEFAULT_DB_PATH } from '@ga/core';
 import type { LlmProvider, RepoView } from '@ga/core';
 
 interface HttpError extends Error {
@@ -77,6 +77,16 @@ export function buildServer(opts: ServerOptions = {}) {
     githubAuthenticated: Boolean(token),
   }));
 
+  // 空态数据源：没有它，首屏就是一张白纸——这是设计稿里写明了却没实现的空态。
+  app.get('/api/v1/recent', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return { items: store.recent(8) };
+    } finally {
+      store.close();
+    }
+  });
+
   app.get<{ Params: { owner: string; name: string }; Querystring: { refresh?: string } }>(
     '/api/v1/repos/:owner/:name',
     async (req) => {
@@ -94,6 +104,14 @@ export function buildServer(opts: ServerOptions = {}) {
       return load(`${owner}/${name}`, { noCache: true, force: true });
     },
   );
+
+  // 路径段数不对时给出可判定的 400，而不是让框架回一个「Route not found」的 404——
+  // 对 agent 而言，404 意味着「资源不存在」，400 意味着「你的输入有问题」，两者处理方式完全不同。
+  app.all('/api/v1/repos/*', async (_req, reply) => {
+    reply.status(400).send({
+      error: { code: 'invalid_target', message: '目标需要形如 owner/repo 或完整 GitHub 地址' },
+    });
+  });
 
   async function load(
     target: string,

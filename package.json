@@ -9,7 +9,7 @@
   "scripts": {
     "ga": "node packages/cli/src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test 'packages/core/test/*.test.ts'"
+    "test": "node --test 'packages/*/test/*.test.ts'"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

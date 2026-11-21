@@ -7,6 +7,8 @@ const state = {
   view: null,
   raw: false,
   loading: false,
+  /** undefined = 还没拉；[] = 拉到了但为空。两者渲染不同。 */
+  recent: undefined,
 };
 
 const stage = document.querySelector('#stage');
@@ -16,6 +18,10 @@ const form = document.querySelector('#search');
 const input = document.querySelector('#q');
 
 // ── DOM 小工具（用 textContent 构造，不拼 innerHTML，避免模型输出里的尖括号出问题）
+
+function isNode(x) {
+  return typeof x === 'object' && x !== null && typeof x.nodeType === 'number';
+}
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -29,7 +35,8 @@ function el(tag, props = {}, ...children) {
   }
   for (const child of children.flat()) {
     if (child === null || child === undefined || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    // 不用 instanceof Node：跨 iframe/realm 的节点不满足该判断，会静默退化成字符串。
+    node.append(isNode(child) ? child : document.createTextNode(String(child)));
   }
   return node;
 }
@@ -245,6 +252,60 @@ function renderMeta(view) {
   meta.append(el('span', { text: profile.subject.headSha.slice(0, 7) || '—' }));
 }
 
+/** 输入守卫：不把明显不合法的目标发出去换一个看不懂的 404。 */
+function normalizeInput(raw) {
+  const v = raw.trim();
+  if (!v) return null;
+  if (v.includes('/')) return v;
+  return null;
+}
+
+const VERDICT_SHORT = { worth: '值得看', watch: '观望', skip: '跳过', insufficient: '不足' };
+
+/** 空态：用最近解析过的仓库填充，而不是写一句「请输入仓库地址」。 */
+function renderEmpty() {
+  const wrap = el('div', { class: 'empty' });
+
+  if (state.recent === undefined) {
+    wrap.append(el('div', { class: 'skeleton', text: '…' }));
+  } else if (state.recent.length === 0) {
+    wrap.append(el('div', { class: 'hint', text: 'owner/repo' }));
+  } else {
+    for (const item of state.recent) {
+      wrap.append(
+        el('button', {
+          class: 'recent',
+          onclick: () => {
+            input.value = item.fullName;
+            load(item.fullName);
+          },
+        },
+          el('span', { class: 'recent-name', text: item.fullName }),
+          el('span', { class: 'recent-line', text: item.oneLiner ?? '' }),
+          item.verdict
+            ? el('span', { class: `recent-v v-${item.verdict}`, text: VERDICT_SHORT[item.verdict] ?? '' })
+            : null,
+        ),
+      );
+    }
+  }
+
+  stage.replaceChildren(wrap);
+  meta.replaceChildren();
+}
+
+async function ensureRecent() {
+  if (state.recent !== undefined) return;
+  try {
+    const res = await fetch('/api/v1/recent');
+    const body = await res.json();
+    state.recent = body.items ?? [];
+  } catch {
+    state.recent = [];
+  }
+  if (!state.view && !state.loading) render();
+}
+
 function render() {
   if (state.loading) {
     stage.replaceChildren(el('div', { class: 'skeleton', text: '解析中…' }));
@@ -252,8 +313,7 @@ function render() {
     return;
   }
   if (!state.view) {
-    stage.replaceChildren();
-    meta.replaceChildren();
+    renderEmpty();
     return;
   }
   if (state.view.error) {
@@ -326,11 +386,19 @@ async function requestBrief(repo) {
 
 form.addEventListener('submit', (e) => {
   e.preventDefault();
-  load(input.value.trim());
+  const target = normalizeInput(input.value);
+  if (!target) {
+    state.view = { error: '需要 owner/repo 或完整 GitHub 地址' };
+    render();
+    return;
+  }
+  load(target);
 });
 
 const initial = new URL(location.href).searchParams.get('repo');
 if (initial) {
   input.value = initial;
   load(initial);
+} else {
+  ensureRecent();
 }
