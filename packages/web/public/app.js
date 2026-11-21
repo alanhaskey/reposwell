@@ -470,11 +470,17 @@ function paintTree() {
   }
 }
 
+/** 字节数 → 人类可读体积。整数不补小数位（1 KB 而不是 1.0 KB）。 */
 function formatSize(bytes) {
-  if (!bytes) return '';
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}K`;
-  return `${(bytes / 1024 / 1024).toFixed(1)}M`;
+  if (!bytes || bytes < 1) return '';
+  const round = (n) => String(Math.round(n * 10) / 10);
+
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${round(kb)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${round(mb)} MB`;
+  return `${round(mb / 1024)} GB`;
 }
 
 function renderTreeSection(profile) {
@@ -554,7 +560,9 @@ function renderReleases(profile) {
     box.append(el('div', { class: 'assets' }, assets.map((a) =>
       el('a', { class: 'asset', href: a.downloadUrl, rel: 'noreferrer', download: '' },
         el('span', { class: 'asset-name', text: a.name }),
-        a.sizeKb !== null && a.sizeKb !== undefined ? el('span', { class: 'asset-size', text: `${a.sizeKb}KB` }) : null,
+        a.sizeKb !== null && a.sizeKb !== undefined
+          ? el('span', { class: 'asset-size', text: formatSize(a.sizeKb * 1024) })
+          : null,
       ))));
   }
 

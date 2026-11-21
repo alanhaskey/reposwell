@@ -118,7 +118,22 @@ const VIEW = {
       releaseCadenceDays: 4.7,
     },
     license: { spdx: 'MIT', risk: 'none', reason: 'MIT 宽松许可证。' },
-    facts: { description: 'Web framework', topics: ['typescript'], language: 'TypeScript', sizeKb: 900 },
+    facts: {
+      description: 'Web framework',
+      topics: ['typescript'],
+      language: 'TypeScript',
+      sizeKb: 900,
+      releases: [
+        {
+          tag: 'v4.13.19',
+          publishedAt: new Date().toISOString(),
+          assets: [
+            { name: 'LiteStats-1.4.0.dmg', sizeKb: 3096, downloadUrl: 'https://example.com/a.dmg' },
+            { name: 'SHA256SUMS.txt', sizeKb: 1, downloadUrl: 'https://example.com/b.txt' },
+          ],
+        },
+      ],
+    },
   },
   brief: {
     schemaVersion: 'brief/1',
@@ -611,4 +626,27 @@ test('前端：文件区按目录层级展开，而不是一把平铺', async ()
   assert.match(treeText, /▸ ?router/, '二级目录默认折叠（带 ▸，只显示目录名）');
   assert.ok(!/trie\.ts/.test(treeText), '折叠目录里的文件不应直接出现');
   assert.match(treeText, /README\.md/, '顶层文件应可见');
+});
+
+
+test('前端：发布产物的体积会进位到 MB/GB，而不是一律显示 KB', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?size=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /3 MB/, `3096KB 应显示为 3 MB，实际：${text.slice(0, 200)}`);
+  assert.match(text, /1 KB/, '1KB 应显示为 1 KB');
+  assert.doesNotMatch(text, /3096KB/, '不应再出现未进位的 KB 原值');
 });
