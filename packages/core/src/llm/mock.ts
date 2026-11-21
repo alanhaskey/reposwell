@@ -18,6 +18,10 @@ export class MockProvider implements LlmProvider {
   async complete(req: LlmRequest): Promise<LlmResponse> {
     return { json: this.responder(req), model: 'mock' };
   }
+
+  async completeText(req: LlmRequest): Promise<{ text: string; model: string }> {
+    return { text: `[mock 译文] ${req.user.slice(0, 40)}`, model: 'mock' };
+  }
 }
 
 const KIND_BY_KEYWORD: [RegExp, string][] = [

@@ -202,6 +202,8 @@ export interface RepoView {
   starred?: boolean;
   /** 是否已在本地收藏（关注）。与 starred 是两件不同的事。 */
   bookmarked?: boolean;
+  /** true = 这只是抓到客观信息、模型结果尚未补齐的半成品。 */
+  partial?: boolean;
 }
 
 /** 喂给模型的证据表条目。citation.ref 必须逐字取自这里的 ref。 */

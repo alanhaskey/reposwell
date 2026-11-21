@@ -45,8 +45,9 @@ const state = {
   inboxOpen: false,
   tree: null,
   treeOpen: new Set(),
-  treeFilter: '',
-  treeFilterInput: null,
+  readmeZh: new Map(),
+  readmeShowZh: false,
+  translateLoading: false,
   trendMode: 'trending',
   language: '',
   topic: '',
@@ -460,35 +461,6 @@ function paintTree() {
     return;
   }
 
-  const q = (state.treeFilter ?? '').trim().toLowerCase();
-
-  // 有筛选条件时退化为平铺列表：在树里做过滤会把父级路径也藏起来，反而难找
-  if (q !== '') {
-    const files = t.entries.filter((e) => e.path.toLowerCase().includes(q));
-    if (files.length === 0) {
-      treeListEl.append(el('div', { class: 'empty', style: 'padding:8px', text: '无匹配文件' }));
-      return;
-    }
-    const limit = 150;
-    for (const entry of files.slice(0, limit)) {
-      treeListEl.append(el('button', {
-        class: `tree-row${entry.type === 'dir' ? ' is-dir' : ''}`,
-        onclick: () => {
-          if (entry.type === 'dir') return;
-          openFile(state.active, entry.path);
-        },
-      },
-        el('span', { class: 'tree-caret' }),
-        el('span', { class: 'tree-path', text: entry.path }),
-        entry.size ? el('span', { class: 'tree-size', text: formatSize(entry.size) }) : null,
-      ));
-    }
-    if (files.length > limit) {
-      treeListEl.append(el('div', { class: 'tree-more', text: `还有 ${files.length - limit} 项，继续输入以缩小范围` }));
-    }
-    return;
-  }
-
   const root = buildTree(t.entries);
   paintNode(root, 0, treeListEl);
 
@@ -505,22 +477,11 @@ function formatSize(bytes) {
 }
 
 function renderTreeSection(profile) {
-  const input = el('input', {
-    class: 'filter tree-filter',
-    placeholder: '筛选路径',
-    oninput: (e) => {
-      state.treeFilter = e.target.value;
-      paintTree();
-    },
-  });
-  state.treeFilterInput = input;
-
   treeListEl = el('div', { class: 'tree-list' });
   const section = el('section', { class: 'section' },
     el('div', { class: 'section-head' },
       el('h2', { text: '文件' }),
-      el('span', { class: 'count', text: '可检索 · 点击查看' })),
-    input,
+      el('span', { class: 'count', text: '点击查看内容' })),
     treeListEl,
   );
   loadTree(profile.subject.fullName);
@@ -610,12 +571,58 @@ function renderReleases(profile) {
 
 // ── README ──────────────────────────────────────────────────
 
+async function ensureTranslation(target) {
+  if (state.readmeZh.has(target)) return true;
+  state.translateLoading = true;
+  render();
+  try {
+    const res = await fetch(`/api/v1/translate?target=${encodeURIComponent(target)}`, { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.readmeZh.set(target, body.text);
+    toast(body.cached ? '已载入译文' : '翻译完成');
+    return true;
+  } catch (err) {
+    toast(err?.message ?? '翻译失败');
+    return false;
+  } finally {
+    state.translateLoading = false;
+    render();
+  }
+}
+
+function toggleTranslation(target) {
+  if (state.readmeZh.has(target)) {
+    state.readmeShowZh = !state.readmeShowZh;
+    render();
+    return;
+  }
+  void ensureTranslation(target).then((ok) => {
+    if (!ok) return;
+    state.readmeShowZh = true;
+    render();
+  });
+}
+
 function renderReadmeSection(readme, subject) {
   const d = readme.digest;
+  const target = subject.fullName;
+  const hasZh = state.readmeZh.has(target);
+  const showZh = state.readmeShowZh && hasZh;
+
   const section = el('section', { class: 'section readme-section' },
     el('div', { class: 'section-head' },
       el('h2', { text: 'README' }),
-      el('span', { class: 'count', text: readme.path })));
+      el('span', { class: 'count', text: showZh ? `${readme.path} · 译文` : readme.path }),
+      el('span', { style: 'flex:1' }),
+      readme.lang === 'zh'
+        ? null
+        : el('button', {
+            class: 'ref',
+            style: 'cursor:pointer',
+            text: state.translateLoading ? '翻译中…' : (showZh ? '看原文' : '译成中文'),
+            onclick: () => toggleTranslation(target),
+          })));
 
   // 这里只做「章节导航 + 原文」，不再评价文档写得好不好——
   // 读者要的是项目信息，不是对文档的评分。
@@ -645,7 +652,9 @@ function renderReadmeSection(readme, subject) {
         img.alt ? el('figcaption', { text: img.alt }) : null))));
   }
 
-  readmeMdEl = el('div', { class: 'md' }, renderMarkdown(readme.text));
+  // 译文与原文共用同一套渲染：翻译 prompt 要求保留 markdown 结构
+  const bodyText = showZh ? state.readmeZh.get(target) : readme.text;
+  readmeMdEl = el('div', { class: 'md' }, renderMarkdown(bodyText));
   // 正文里的图也能点开
   for (const img of readmeMdEl.querySelectorAll?.('img') ?? []) {
     img.classList?.add('zoomable');
@@ -1717,7 +1726,7 @@ async function refreshRecent() {
 }
 
 /** 走 SSE 拿真实阶段进度；EventSource 不可用时退回一次性请求。 */
-function loadView(repo, force) {
+function loadView(repo, force, onPartial) {
   if (typeof EventSource === 'undefined') {
     const url = `/api/v1/view?target=${encodeURIComponent(repo)}${force ? '&force=1' : ''}`;
     return fetch(url).then(async (res) => {
@@ -1739,6 +1748,16 @@ function loadView(repo, force) {
       fn(arg);
     };
 
+    // 抓取完成即先交付一版：用户不必对着骨架屏等模型跑完
+    es.addEventListener('profile', (e) => {
+      if (settled) return;
+      try {
+        onPartial?.(JSON.parse(e.data));
+      } catch {
+        // 半成品解析失败不影响最终结果
+      }
+    });
+
     es.addEventListener('stage', (e) => {
       state.stage = JSON.parse(e.data).stage;
       const label = STAGE_LABEL[state.stage];
@@ -1757,6 +1776,7 @@ async function load(repo, opts = {}) {
   // 立刻腾空输入框：用户点了候选项就该能马上输入下一个关键词，
   // 不必等解析完成（占位符会在成功后被替换成新仓库名）。
   if (input) input.value = '';
+  state.readmeShowZh = false;
 
   // 切换到「另一个仓库」时必须先清屏走骨架屏：
   // 保留上一个仓库的内容会让人以为新仓库已经解析完了（同仓库刷新才保留）
@@ -1789,7 +1809,11 @@ async function load(repo, opts = {}) {
   render();
 
   try {
-    const view = await loadView(repo, Boolean(opts.force));
+    const view = await loadView(repo, Boolean(opts.force), (partial) => {
+      // 保持 state.loading = true：顶部进度条继续，提示模型结果还在路上
+      state.view = partial;
+      render();
+    });
     state.view = view;
     state.active = view.profile.subject.fullName;
     viewCache.set(repo, { view, at: Date.now() });

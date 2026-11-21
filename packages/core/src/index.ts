@@ -10,6 +10,8 @@ export { searchTopicRepos, searchRepos, normalizeTopic } from './github/search.t
 export type { TopicRepo } from './github/search.ts';
 export type { TrendItem, TrendPeriod } from './github/trending.ts';
 export { ensureTaglines } from './pipeline/tagline.ts';
+export { translateMarkdown, splitMarkdownChunks, TRANSLATE_PROMPT_VERSION } from './pipeline/translate.ts';
+export type { TranslateResult } from './pipeline/translate.ts';
 export { deriveHighlights, dayKey } from './rules/highlights.ts';
 export type { Highlight, HighlightKind, HighlightOptions } from './rules/highlights.ts';
 export type { NotificationRow } from './db/store.ts';

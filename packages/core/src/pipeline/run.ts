@@ -36,6 +36,12 @@ export interface RunOptions {
   now?: number;
   /** 阶段回调。任何阶段抛错都不应影响主流程。 */
   onStage?: (stage: RunStage) => void;
+  /**
+   * 半成品回调：抓取 + 客观指标就绪、模型还没跑时先交付一次。
+   * 前端据此先把「这是什么」和文件/发布画出来，模型结果随后补充，
+   * 而不是让用户对着骨架屏等十几秒。
+   */
+  onPartial?: (view: RepoView) => void;
 }
 
 export async function run(input: string, opts: RunOptions = {}): Promise<RepoView> {
@@ -120,7 +126,20 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
         digest: null,
       };
     }
-    const base = { profile, readme, notes, starred: store.isStarred(profile.subject.fullName), bookmarked: store.isBookmarked(profile.subject.fullName) };
+    const base = {
+      profile,
+      readme,
+      notes,
+      starred: store.isStarred(profile.subject.fullName),
+      bookmarked: store.isBookmarked(profile.subject.fullName),
+    };
+
+    // 先把「抓到的部分」交付出去。观察者出错不能影响后续解析。
+    try {
+      opts.onPartial?.({ ...base, brief: null, skipReason: null, partial: true });
+    } catch {
+      // 忽略
+    }
 
     const provider = opts.llmFactory ? opts.llmFactory(profile) : (opts.llm ?? null);
     if (!provider) {

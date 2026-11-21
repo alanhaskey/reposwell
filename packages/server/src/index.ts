@@ -8,7 +8,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos } from '@ga/core';
+import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -151,6 +151,57 @@ export function buildServer(opts: ServerOptions = {}) {
     } catch (err) {
       reply.status(502).send({ error: { code: 'search_failed', message: (err as Error).message } });
       return null;
+    }
+  });
+
+  // 按需把 README 原文翻成中文。结果按 blob sha 缓存，同一版本只翻一次。
+  app.post<{ Querystring: { target?: string } }>('/api/v1/translate', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    if (!target) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+      return null;
+    }
+    if (!llm) {
+      reply.status(503).send({ error: { code: 'no_llm', message: '未配置模型，无法翻译' } });
+      return null;
+    }
+
+    // llm: null 让 run 只做抓取（走缓存），不触发任何解析调用
+    const view = await run(target, { token, llm: null });
+    if (!view.readme) {
+      reply.status(404).send({ error: { code: 'no_readme', message: '该仓库没有 README' } });
+      return null;
+    }
+
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const repoId = store.repoIdByName(view.profile.subject.fullName);
+      const blobSha = view.profile.subject.readmeBlobSha;
+      if (repoId === null || !blobSha) {
+        reply.status(409).send({ error: { code: 'not_cached', message: '请先打开一次该仓库' } });
+        return null;
+      }
+
+      const cached = store.getTranslation(repoId, blobSha, TRANSLATE_PROMPT_VERSION);
+      if (cached) return { text: cached.text, cached: true, model: cached.model };
+
+      const result = await translateMarkdown(view.readme.text, llm);
+
+      // 只有全部块都成功才缓存。半成品缓存下来会让用户永远看到中英混排，
+      // 而且他以为「翻译好了」——不如不缓存，下次重试。
+      if (result.failedChunks === 0) {
+        store.saveTranslation(repoId, blobSha, TRANSLATE_PROMPT_VERSION, result.text, result.model);
+      }
+
+      return {
+        text: result.text,
+        cached: false,
+        model: result.model,
+        failedChunks: result.failedChunks,
+        translatedChunks: result.translatedChunks,
+      };
+    } finally {
+      store.close();
     }
   });
 
@@ -465,6 +516,7 @@ export function buildServer(opts: ServerOptions = {}) {
           noCache: req.query.force === '1' || req.query.refresh === '1',
           force: req.query.force === '1',
           onStage: (stage) => send('stage', { stage }),
+          onPartial: (partial) => send('profile', partial),
         });
         send('done', view);
       } catch (err) {
@@ -503,7 +555,12 @@ export function buildServer(opts: ServerOptions = {}) {
 
   async function load(
     target: string,
-    o: { noCache: boolean; force: boolean; onStage?: (stage: RunStage) => void },
+    o: {
+      noCache: boolean;
+      force: boolean;
+      onStage?: (stage: RunStage) => void;
+      onPartial?: (partial: RepoView) => void;
+    },
   ): Promise<RepoView> {
     const key = `${target}|${o.force}|${o.noCache}`;
     const existing = inFlight.get(key);
@@ -515,6 +572,7 @@ export function buildServer(opts: ServerOptions = {}) {
       noCache: o.noCache,
       force: o.force,
       ...(o.onStage ? { onStage: o.onStage } : {}),
+      ...(o.onPartial ? { onPartial: o.onPartial } : {}),
     }).finally(() => inFlight.delete(key));
 
     inFlight.set(key, task);

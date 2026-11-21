@@ -206,6 +206,18 @@ export class Store {
         note       TEXT
       );
 
+      -- README 译文缓存：按 blob sha 存，原文没变就不重复翻译
+      CREATE TABLE IF NOT EXISTS readme_translations (
+        id              INTEGER PRIMARY KEY,
+        repo_id         INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+        readme_blob_sha TEXT NOT NULL,
+        prompt_version  TEXT NOT NULL,
+        text            TEXT NOT NULL,
+        model           TEXT,
+        created_at      TEXT NOT NULL,
+        UNIQUE (repo_id, readme_blob_sha, prompt_version)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -693,6 +705,26 @@ export class Store {
         return { fullName: row.full_name, oneLiner: null, verdict: null, confidence: null, at: row.last_synced_at ?? '' };
       }
     });
+  }
+
+  getTranslation(repoId: number, blobSha: string, promptVersion: string): { text: string; model: string | null } | null {
+    const row = this.db
+      .prepare(
+        'SELECT text, model FROM readme_translations WHERE repo_id = ? AND readme_blob_sha = ? AND prompt_version = ? LIMIT 1',
+      )
+      .get(repoId, blobSha, promptVersion) as { text: string; model: string | null } | undefined;
+    return row ?? null;
+  }
+
+  saveTranslation(repoId: number, blobSha: string, promptVersion: string, text: string, model: string | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO readme_translations (repo_id, readme_blob_sha, prompt_version, text, model, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(repo_id, readme_blob_sha, prompt_version) DO UPDATE SET
+           text = excluded.text, model = excluded.model, created_at = excluded.created_at`,
+      )
+      .run(repoId, blobSha, promptVersion, text, model, new Date().toISOString());
   }
 
   findReadmeDigest(repoId: number, blobSha: string, promptVersion: string): unknown | null {
