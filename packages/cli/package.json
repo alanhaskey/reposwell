@@ -1,0 +1,6 @@
+{
+  "name": "@ga/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@ga/core": "workspace:*" }
+}

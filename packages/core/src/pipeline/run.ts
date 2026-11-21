@@ -1,0 +1,115 @@
+/**
+ * 编排入口。决策顺序刻意如此：
+ *
+ *   profile 先成 → 再判断要不要解析
+ *
+ * 这样即使 LLM 挂了、或用户选择跳过，也总能立刻给出一个可用视图。
+ * 反过来（先解析再兜底）会让"没有结论"变成空白页，违反降级矩阵。
+ */
+import { GhClient } from '../github/client.ts';
+import { resolveTarget } from '../github/resolve.ts';
+import { Store } from '../db/store.ts';
+import { buildProfile } from './profile.ts';
+import { analyze } from './analyze.ts';
+import { PROMPT_VERSION } from '../validate/contracts.ts';
+import { DEFAULT_DB_PATH } from '../config.ts';
+import type { LlmProvider } from '../llm/provider.ts';
+import type { Profile, RepoView } from '../types/domain.ts';
+
+export interface RunOptions {
+  dbPath?: string;
+  token?: string | undefined;
+  llm?: LlmProvider | null;
+  /** 需要 profile 才能构造的 provider（如离线 mock）。优先于 llm。 */
+  llmFactory?: (profile: Profile) => LlmProvider | null;
+  /** 忽略中文 README 跳过规则，强制解析。 */
+  force?: boolean;
+  /** 跳过缓存，强制重新解析。 */
+  noCache?: boolean;
+  now?: number;
+}
+
+export async function run(input: string, opts: RunOptions = {}): Promise<RepoView> {
+  const target = resolveTarget(input);
+  const client = new GhClient({ token: opts.token });
+  const store = new Store(opts.dbPath ?? DEFAULT_DB_PATH);
+
+  try {
+    const built = await buildProfile(client, target);
+    const notes = [...built.notes];
+    const profile = built.profile;
+
+    const repoId = store.touchRepo(profile);
+
+    // 星标增速依赖历史快照，必须在上一次快照被覆盖前算好
+    const prior = store.priorSnapshot(repoId, 30);
+    if (prior) {
+      const days = (Date.now() - Date.parse(prior.takenAt)) / 86_400_000;
+      const rate = Number(((profile.health.stars - prior.stars) / days).toFixed(2));
+      profile.health.starsPerDay30 = Number.isFinite(rate) ? rate : null;
+    }
+    store.recordSnapshot(repoId, profile.health.stars);
+
+    if (built.readme) {
+      store.saveReadme(
+        repoId,
+        built.readme.path,
+        profile.subject.readmeBlobSha ?? `${built.readme.path}:${built.readme.text.length}`,
+        built.readme.lang,
+        profile.quality.readmeBytes,
+      );
+    }
+
+    // 展示用 README 优先中文版：用户要的是"看得懂"，而分析用英文原文（信息更全）。
+    const displayReadme = built.zhReadme
+      ? { path: built.zhReadme.path, text: built.zhReadme.text, lang: 'zh' as const }
+      : built.readme;
+    const base = { profile, readme: displayReadme, notes };
+
+    // 自带中文 README → 默认不解析。用户要的是"看得懂"，不是"多一份摘要"。
+    if (profile.quality.readmeLang === 'zh' && !opts.force) {
+      return { ...base, brief: null, skipReason: 'zh_readme' };
+    }
+
+    const provider = opts.llmFactory ? opts.llmFactory(profile) : (opts.llm ?? null);
+    if (!provider) {
+      return { ...base, brief: null, skipReason: 'no_llm' };
+    }
+
+    if (!opts.noCache) {
+      const reused = store.findReusableBrief(
+        repoId,
+        profile.subject.headSha,
+        profile.subject.readmeBlobSha,
+        PROMPT_VERSION,
+      );
+      if (reused) {
+        const brief = structuredClone(reused.brief);
+        brief.provenance.cacheHit = true;
+        brief.provenance.cacheKey = reused.cacheKey;
+        return { ...base, brief, skipReason: null };
+      }
+    }
+
+    if (!built.readme) {
+      return { ...base, brief: null, skipReason: null };
+    }
+
+    const outcome = await analyze(profile, built.readme, {
+      provider,
+      client,
+      target,
+      manifestCandidates: built.manifestCandidates,
+    });
+
+    notes.push(...outcome.issues);
+
+    if (outcome.brief) {
+      store.saveBrief(repoId, profile.subject.headSha, outcome.brief, profile.subject.readmeBlobSha, PROMPT_VERSION);
+    }
+
+    return { ...base, brief: outcome.brief, skipReason: null };
+  } finally {
+    store.close();
+  }
+}
