@@ -1731,9 +1731,20 @@ kbd {
 .summary-text {
   margin: 0;
   font-size: 14px;
-  line-height: 1.85;
+  line-height: 1.9;
   color: var(--fg);
-  max-width: 74ch;
+}
+
+/* 长段落双栏：满宽卡片里单行会拉得太长，限宽又会留出半屏空白 */
+.summary-text.is-multi {
+  column-count: 2;
+  column-gap: 40px;
+  orphans: 2;
+  widows: 2;
+}
+
+@media (max-width: 900px) {
+  .summary-text.is-multi { column-count: 1; }
 }
 
 /* 同类可点 */
