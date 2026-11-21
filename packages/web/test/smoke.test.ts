@@ -875,3 +875,82 @@ test('前端：档案比提交更新时不显示过期提示（避免误报）',
 
   assert.doesNotMatch(node('#stage').collectText(), /档案生成于/, '刚解析过不该误报过期');
 });
+
+
+test('前端：点开集合立即出现加载态，而不是原样留在网格上', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=trending';
+
+  const COLLECTIONS = {
+    source: 'cache',
+    fetchedAt: new Date().toISOString(),
+    items: [
+      { slug: 'game-engines', name: 'Game Engines', description: '引擎合集', avatar: null },
+      { slug: 'learn-to-code', name: 'Learn to Code', description: '入门资源', avatar: null },
+    ],
+  };
+
+  // 集合详情故意挂起，模拟慢网络
+  const gate: { release?: () => void } = {};
+  const pending = new Promise<void>((r) => { gate.release = r; });
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/collections/game-engines')) {
+      await pending;
+      return { ok: true, status: 200, json: async () => ({ slug: 'game-engines', source: 'fresh', items: [
+        { fullName: 'godotengine/godot', description: '游戏引擎', language: 'C++', stars: 120504, tagline: '跨平台游戏引擎' },
+      ] }) };
+    }
+    if (u.includes('/collections')) return { ok: true, status: 200, json: async () => COLLECTIONS };
+    if (u.includes('/trending')) return { ok: true, status: 200, json: async () => ({ ...TRENDING, items: [] }) };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?coll=1`);
+  await flush();
+
+  // 切到「探索」
+  const seg = findButtonByText(node('#stage'), '探索');
+  assert.ok(seg, '应有「探索」模式按钮');
+  seg({});
+  await flush();
+  await flush();
+
+  const gridText = node('#stage').collectText();
+  assert.match(gridText, /Game Engines/, '应先显示集合网格');
+
+  // 点第一个集合
+  const item = findButtonByClass(node('#stage'), 'grid-item');
+  assert.ok(item, '应有集合卡片');
+  item({});
+  await flush();
+
+  const loadingText = node('#stage').collectText();
+  assert.match(loadingText, /加载 game-engines/, `点开后应立刻显示加载态，实际：${loadingText.slice(0, 120)}`);
+  assert.doesNotMatch(loadingText, /Learn to Code/, '加载中不应继续展示集合网格');
+
+  // 放行 → 展示仓库
+  gate.release?.();
+  await flush();
+  await flush();
+
+  const doneText = node('#stage').collectText();
+  assert.match(doneText, /godotengine\/godot/, '结果应替换加载态');
+  assert.match(doneText, /跨平台游戏引擎/);
+});
+
+function findButtonByText(root: unknown, text: string): ((e: unknown) => void) | null {
+  let hit: ((e: unknown) => void) | null = null;
+  walk(root, (n) => {
+    if (hit) return;
+    if (String(n?.className ?? '').includes('nav-item') || String(n?.className ?? '').includes('seg')) {
+      /* noop */
+    }
+    const inner = typeof n?.collectText === 'function' ? n.collectText() : '';
+    if (inner.trim() === text && n?.listeners?.['click']) hit = n.listeners['click'][0];
+  });
+  return hit;
+}

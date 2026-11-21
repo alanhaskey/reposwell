@@ -57,6 +57,8 @@ const state = {
   curatedTopics: null,
   collections: null,
   collectionDetail: null,
+  collectionLoading: false,
+  collectionError: null,
   selectedCollection: '',
   language: '',
   topic: '',
@@ -1491,6 +1493,7 @@ function renderTrendHead(view) {
         if (state.trendMode === key) return;
         state.trendMode = key;
         state.collectionDetail = null;
+        state.collectionError = null;
         state.topicView = null;
         render();
       },
@@ -1708,7 +1711,7 @@ function renderExploreMode(wrap) {
     const d = state.collectionDetail;
     wrap.append(el('div', { class: 'trend-summary' },
       el('span', { text: `${state.selectedCollection} · ${d.items.length} 个仓库` }),
-      el('button', { class: 'ref', style: 'cursor:pointer;margin-left:10px', text: '返回集合', onclick: () => { state.collectionDetail = null; render(); } })));
+      el('button', { class: 'ref', style: 'cursor:pointer;margin-left:10px', text: '返回集合', onclick: () => { state.collectionDetail = null; state.collectionError = null; render(); } })));
     for (const row of renderRowList(d.items.map((r, i) => ({
       rank: i + 1,
       fullName: r.fullName,
@@ -1723,7 +1726,25 @@ function renderExploreMode(wrap) {
     return;
   }
 
+  // 点了集合、内容还没回来时必须有反馈：原来会直接渲染回集合网格，看起来像点不动
+  if (state.collectionLoading) {
+    wrap.append(el('div', { class: 'trend-summary' },
+      el('span', { text: `加载 ${state.selectedCollection} …` })));
+    wrap.append(skeletonRows());
+    return;
+  }
+
+  if (state.collectionError) {
+    wrap.append(errorBox(state.collectionError, () => loadCollection(state.selectedCollection)));
+    return;
+  }
+
   if (!state.collections) { void loadCollections(); wrap.append(skeletonRows()); return; }
+
+  if (state.collections.error) {
+    wrap.append(errorBox(state.collections.error, () => { state.collections = null; render(); }));
+    return;
+  }
 
   wrap.append(el('div', { class: 'section-head' },
     el('h2', { text: 'GitHub 精选集合' }),
@@ -1769,6 +1790,8 @@ async function loadCollections() {
 async function loadCollection(slug) {
   state.selectedCollection = slug;
   state.collectionDetail = null;
+  state.collectionLoading = true;
+  state.collectionError = null;
   setStatus('加载集合', true);
   render();
   try {
@@ -1778,10 +1801,13 @@ async function loadCollection(slug) {
     state.collectionDetail = body;
     setStatus('');
   } catch (err) {
-    state.collections = { items: [], error: err?.message };
+    // 只记这一层错误：原来会把 collections 整个清空，等于把目录也弄没了
+    state.collectionError = err?.message ?? '集合加载失败';
     setStatus('');
+  } finally {
+    state.collectionLoading = false;
+    render();
   }
-  render();
 }
 
 async function loadTopic() {
@@ -1793,6 +1819,10 @@ async function loadTopic() {
   }
   state.topicLoading = true;
   state.topicError = null;
+  // 换话题时清掉旧结果，让骨架屏接上；同一个话题重复查则保留内容不闪
+  if (state.topicView && state.topicView.topic.toLowerCase() !== topic.toLowerCase()) {
+    state.topicView = null;
+  }
   setStatus('检索话题', true);
   render();
   try {
