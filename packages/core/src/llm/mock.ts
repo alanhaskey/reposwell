@@ -47,7 +47,8 @@ export function mockBriefContent(profile: Profile, evidence: readonly Evidence[]
 
   return {
     identity: {
-      oneLiner: `${firstTopic}方向的${kind === 'other' ? '开源项目' : kind}，面向需要该能力的开发者`,
+      oneLiner: `${firstTopic}方向的开源项目，面向需要该能力的开发者`,
+      about: profile.facts.description ?? null,
       kind,
       problemsSolved: [`提供 ${firstTopic} 相关能力`],
       notFor: ['需要开箱即用完整产品形态的场景'],

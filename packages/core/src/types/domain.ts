@@ -63,6 +63,8 @@ export interface LicenseInfo {
   spdx: string | null;
   risk: LicenseRisk;
   reason?: string;
+  /** 一句话中文许可说明，供界面悬浮提示。 */
+  summary?: string | null;
 }
 
 export interface Release {
@@ -104,6 +106,8 @@ export interface Capability {
 
 export interface Identity {
   oneLiner: string;
+  /** 卡片副标题：仓库自述描述的中文版。无描述时为 null。 */
+  about?: string | null;
   kind: 'framework' | 'library' | 'cli' | 'app' | 'template' | 'dataset' | 'spec' | 'plugin' | 'other';
   problemsSolved: string[];
   notFor: string[];

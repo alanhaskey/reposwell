@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BriefContent, BriefStatus } from '../types/domain.ts';
 import { CONTRACTS_DIR } from '../config.ts';
+import { lintChinese } from '../rules/chinese.ts';
 
 const SCHEMA_FILES = [
   'profile.v1.schema.json',
@@ -139,8 +140,9 @@ export interface GateResult {
  * prompt 或闸门逻辑有实质改动时**必须** bump，否则旧结论会被当作有效缓存复用。
  * v1.1.0：新增 quote 一致性、能力项证据种类限制；prompt 增加 3b/3c 规则。
  * v1.1.1：状态判定移到置信度钳制之后；重试只针对模型可修的问题。
+ * v1.2.0：新增 identity.about；全中文规则 + 中英混杂 lint；verdict 三档口径写入 prompt。
  */
-export const PROMPT_VERSION = 'brief-v1.1.1';
+export const PROMPT_VERSION = 'brief-v1.2.0';
 
 /** 每轮校验的问题汇总，供 repair 循环拼进下一轮提示。 */
 export function gate(content: BriefContent, ctx: GateContext): GateResult {

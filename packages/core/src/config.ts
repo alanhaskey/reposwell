@@ -38,3 +38,9 @@ export const DEFAULT_DB_PATH = process.env['GA_DB_PATH'] ?? './data/ga.db';
  * 更长则会让 star 数看起来明显过时。
  */
 export const DEFAULT_FETCH_TTL_MS = Number(process.env['GA_FETCH_TTL_MS'] ?? 30 * 60 * 1000);
+
+/**
+ * 抓取缓存的结构版本。payload 的字段形状一变就必须 +1，否则旧缓存会被当成新数据用，
+ * 表现为「新加的字段永远是空」这种极难排查的故障。
+ */
+export const FETCH_CACHE_VERSION = 2;

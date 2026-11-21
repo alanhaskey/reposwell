@@ -64,6 +64,7 @@ export function makeContent(overrides: Partial<BriefContent> = {}): BriefContent
   const base: BriefContent = {
     identity: {
       oneLiner: '面向前端的组件工具箱，一套 API 覆盖表单与布局',
+      about: '一个轻量组件库里的小型工具箱',
       kind: 'library',
       problemsSolved: ['避免重复实现表单控件'],
       notFor: ['需要服务端渲染完整框架的场景'],

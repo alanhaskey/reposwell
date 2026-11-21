@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Brief, BriefStatus, Profile } from '../types/domain.ts';
+import { FETCH_CACHE_VERSION } from '../config.ts';
 
 export interface TrendRow {
   rank: number;
@@ -250,7 +251,10 @@ export class Store {
     const ageMs = Date.now() - Date.parse(row.fetched_at);
     if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) return null;
     try {
-      return { payload: JSON.parse(row.payload_json), headSha: row.head_sha, ageMs };
+      const parsed = JSON.parse(row.payload_json) as { v?: number; payload?: unknown };
+      // 版本不符视为未命中：宁可多打一次接口，也不能把旧结构当新结构用
+      if (parsed.v !== FETCH_CACHE_VERSION) return null;
+      return { payload: parsed.payload, headSha: row.head_sha, ageMs };
     } catch {
       return null;
     }
@@ -266,7 +270,7 @@ export class Store {
            payload_json = excluded.payload_json,
            fetched_at = excluded.fetched_at`,
       )
-      .run(repoId, headSha, JSON.stringify(payload), new Date().toISOString());
+      .run(repoId, headSha, JSON.stringify({ v: FETCH_CACHE_VERSION, payload }), new Date().toISOString());
   }
 
   /** 最近一次 trending 批次的时间戳，用于判断是否需要重新抓。 */

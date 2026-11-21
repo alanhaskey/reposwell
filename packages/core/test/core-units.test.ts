@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectReadmeLang, normalizeReadme, splitSections, stripNoise } from '../src/normalize/readme.ts';
 import { commitPerWeek90, releaseCadenceDays, starsPerDay30 } from '../src/health/compute.ts';
-import { assessBusFactor, assessLicense } from '../src/rules/license.ts';
+import { assessBusFactor, assessLicense, licenseSummary } from '../src/rules/license.ts';
+import { lintChinese } from '../src/rules/chinese.ts';
 import { resolveTarget } from '../src/github/resolve.ts';
 
 const README = `# Widget
@@ -133,4 +134,26 @@ test('resolve：接受 owner/repo 与 URL 变体，拒绝模糊输入', () => {
   assert.deepEqual(resolveTarget('github.com/honojs/hono.git'), { owner: 'honojs', name: 'hono' });
   assert.throws(() => resolveTarget('react 状态管理'), /无法识别目标/);
   assert.throws(() => resolveTarget(''), /目标为空/);
+});
+
+test('中文纯度：通用名词混英文会被指出，专有名词与缩写放过', () => {
+  const bad = lintChinese('基于 Web Standards 的轻量 Web framework，可在任何 JS runtime 运行');
+  const terms = bad.map((h) => h.term.toLowerCase());
+  assert.ok(terms.includes('framework'), 'framework 应被指出');
+  assert.ok(terms.includes('runtime'), 'runtime 应被指出');
+
+  const good = lintChinese('基于网页标准的轻量框架，可运行在任意 JavaScript 运行时上');
+  assert.deepEqual(good, [], '全中文句子不应误报');
+
+  // API / CLI / LLM 这类缩写是中文技术写作的常用词，不报
+  assert.deepEqual(lintChinese('提供 API 与 CLI，支持 LLM 接入'), []);
+});
+
+test('许可说明：覆盖常见协议，未知协议不瞎编', () => {
+  assert.match(licenseSummary('MIT'), /保留版权声明/);
+  assert.match(licenseSummary('AGPL-3.0'), /网络服务/);
+  assert.match(licenseSummary('Apache-2.0'), /专利/);
+  assert.match(licenseSummary(null), /保留所有权利/);
+  assert.match(licenseSummary('NOASSERTION'), /保留所有权利/);
+  assert.match(licenseSummary('WTFPL-9.9'), /人工确认/);
 });

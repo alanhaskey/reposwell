@@ -3,6 +3,7 @@
  * 任何业务判断都不许出现在此——否则 CLI 与 agent 就拿不到同样的行为。
  */
 import Fastify from 'fastify';
+import { startScheduler } from './scheduler.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
 import { DeepSeekProvider, run, buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
@@ -225,8 +226,21 @@ const isMain = process.argv[1]?.endsWith('server/src/index.ts');
 if (isMain) {
   const port = Number(process.env['GA_PORT'] ?? 8787);
   const app = buildServer({ logger: true });
-  app.listen({ port, host: '127.0.0.1' }).catch((err) => {
-    app.log.error(err);
-    process.exit(1);
-  });
+
+  app.listen({ port, host: '127.0.0.1' })
+    .then(() => {
+      if (process.env['GA_SCHEDULER'] === 'off') {
+        app.log.info('调度器已禁用（GA_SCHEDULER=off）');
+        return;
+      }
+      startScheduler({
+        provider: providerFromEnv(),
+        token: process.env['GITHUB_TOKEN'],
+        log: (m) => app.log.info(m),
+      });
+    })
+    .catch((err) => {
+      app.log.error(err);
+      process.exit(1);
+    });
 }

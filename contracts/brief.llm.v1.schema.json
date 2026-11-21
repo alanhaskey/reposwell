@@ -20,32 +20,61 @@
     "identity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["oneLiner", "kind", "problemsSolved", "notFor"],
+      "required": [
+        "oneLiner",
+        "about",
+        "kind",
+        "problemsSolved",
+        "notFor"
+      ],
       "properties": {
         "oneLiner": {
           "type": "string",
           "minLength": 6,
-          "maxLength": 60,
-          "description": "列表行唯一展示字段。必须回答「是什么 + 给谁用」。禁用空话：强大的、优秀的、一个……项目、高效便捷、一站式。"
+          "maxLength": 40,
+          "description": "标题行：必须回答「是什么 + 给谁用」，≤ 30 个汉字。必须全中文：framework→框架、runtime→运行时、library→库、CLI→命令行工具、tool→工具。专有名词（GitHub、MIT、TypeScript）与通用缩写（AI、API）可保留。"
+        },
+        "about": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 90,
+          "description": "卡片副标题：把仓库自述描述翻成中文，一句话，≤ 40 汉字。仓库没有描述时为 null。"
         },
         "kind": {
-          "enum": ["framework", "library", "cli", "app", "template", "dataset", "spec", "plugin", "other"]
+          "enum": [
+            "framework",
+            "library",
+            "cli",
+            "app",
+            "template",
+            "dataset",
+            "spec",
+            "plugin",
+            "other"
+          ]
         },
         "problemsSolved": {
           "type": "array",
           "minItems": 1,
           "maxItems": 3,
-          "items": { "type": "string", "maxLength": 100 }
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          }
         },
         "notFor": {
           "type": "array",
           "maxItems": 3,
-          "items": { "type": "string", "maxLength": 100 },
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          },
           "description": "调研场景最缺的一问：什么情况下不该用它。"
         }
       }
     },
-
     "capabilities": {
       "type": "array",
       "minItems": 1,
@@ -53,46 +82,98 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "detail", "citations"],
+        "required": [
+          "name",
+          "detail",
+          "citations"
+        ],
         "properties": {
-          "name": { "type": "string", "maxLength": 20 },
-          "detail": { "type": "string", "maxLength": 120 },
+          "name": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 120
+          },
           "citations": {
             "type": "array",
             "minItems": 1,
-            "items": { "type": "integer", "minimum": 0 }
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         }
       }
     },
-
     "stack": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["languages"],
+      "required": [
+        "languages"
+      ],
       "properties": {
-        "languages": { "type": "array", "items": { "type": "string" } },
-        "frameworks": { "type": "array", "items": { "type": "string" } },
-        "runtime": { "type": "array", "items": { "type": "string" } },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runtime": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "fromManifest": {
           "type": "boolean",
           "description": "false 表示仅凭 README 推断，无 manifest 佐证。"
         }
       }
     },
-
     "adoption": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entryCost", "docsQuality", "breakingChangeRisk"],
+      "required": [
+        "entryCost",
+        "docsQuality",
+        "breakingChangeRisk"
+      ],
       "properties": {
-        "entryCost": { "enum": ["low", "medium", "high"] },
-        "entryWhy": { "type": "string", "maxLength": 120 },
-        "docsQuality": { "enum": ["thin", "ok", "rich"] },
-        "breakingChangeRisk": { "enum": ["low", "medium", "high"] }
+        "entryCost": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "entryWhy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "docsQuality": {
+          "enum": [
+            "thin",
+            "ok",
+            "rich"
+          ]
+        },
+        "breakingChangeRisk": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        }
       }
     },
-
     "alternatives": {
       "type": "array",
       "maxItems": 3,
@@ -100,9 +181,15 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "whenBetter"],
+        "required": [
+          "name",
+          "whenBetter"
+        ],
         "properties": {
-          "name": { "type": "string", "maxLength": 60 },
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
           "whenBetter": {
             "type": "string",
             "maxLength": 100,
@@ -111,42 +198,84 @@
         }
       }
     },
-
     "verdict": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "reason"],
+      "required": [
+        "label",
+        "reason"
+      ],
       "properties": {
-        "label": { "enum": ["worth", "watch", "skip", "insufficient"] },
-        "reason": { "type": "string", "maxLength": 100 },
-        "bestFor": { "type": "string", "maxLength": 100 }
-      }
+        "label": {
+          "enum": [
+            "worth",
+            "watch",
+            "skip",
+            "insufficient"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "bestFor": {
+          "type": "string",
+          "maxLength": 100
+        }
+      },
+      "description": "判断口径（三档互斥）：worth=能解决具体问题，且维护活跃、上手成本可接受、无停更或致命许可风险；watch=方向有价值但现在不适合投产（项目年轻、维护不稳、生态薄弱），或证据不足以下结论；skip=已停滞、已被更优方案覆盖，或明确不适用于常见使用场景。"
     },
-
     "warnings": {
       "type": "array",
-      "items": { "type": "string", "maxLength": 120 }
+      "items": {
+        "type": "string",
+        "maxLength": 120
+      }
     },
-
     "citations": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "kind", "ref", "quote"],
+        "required": [
+          "id",
+          "kind",
+          "ref",
+          "quote"
+        ],
         "properties": {
-          "id": { "type": "integer", "minimum": 0 },
-          "kind": { "enum": ["readme", "readme_zh", "topics", "manifest", "tree", "releases", "issues", "meta"] },
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "readme",
+              "readme_zh",
+              "topics",
+              "manifest",
+              "tree",
+              "releases",
+              "issues",
+              "meta"
+            ]
+          },
           "ref": {
             "type": "string",
             "maxLength": 200,
             "description": "必须逐字取自输入证据表的 ref 字段，不得自造。"
           },
-          "quote": { "type": "string", "maxLength": 300 }
+          "quote": {
+            "type": "string",
+            "maxLength": 300
+          }
         }
       }
     },
-
-    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
   }
 }

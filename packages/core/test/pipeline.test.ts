@@ -30,6 +30,7 @@ function confidentStub(ref: string): unknown {
   return {
     identity: {
       oneLiner: '面向前端的组件工具箱，覆盖表单与布局控件',
+      about: '轻量组件库',
       kind: 'library',
       problemsSolved: ['避免重复实现表单控件'],
       notFor: ['需要服务端渲染完整框架的场景'],

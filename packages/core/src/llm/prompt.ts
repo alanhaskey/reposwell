@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONTRACTS_DIR } from '../config.ts';
+import { termMapPrompt } from '../rules/chinese.ts';
 import type { Evidence, Profile } from '../types/domain.ts';
 
 const LLM_SCHEMA = readFileSync(join(CONTRACTS_DIR, 'brief.llm.v1.schema.json'), 'utf8');
@@ -24,13 +25,24 @@ const SYSTEM = `你是一名为中文开发者做技术调研的资深工程师�
 3. citations[].ref 必须逐字复制证据表里的 ref 字符串（例如 README.md#L12-L40）。不得自造路径、不得改写行号。
 3b. citations[].quote 必须是该 ref 下真实存在的原文摘录，可截断但不得改写、拼接或转述。系统会逐条比对，对不上即判为编造。
 3c. capabilities 只能引用 README 或 manifest 类证据。topics（主题标签）和仓库描述无法支撑能力断言，不要拿它们当依据。
-4. 不要在自由文本里写 star 数、fork 数、贡献者数、提交频率等数字。这些由系统单独展示，你写进 detail/reason 会与系统数字冲突，属于污染。
-5. identity.oneLiner 必须回答「是什么 + 给谁用」，一句话说完，不超 60 字。禁用：强大的、优秀的、一站式、致力于、旨在、高效便捷、全新的。
-6. identity.notFor 必须具体可判定。「需要开箱即用的全栈脚手架」可以；「不适合所有人」不行。
-7. alternatives 只列真实存在的知名同类项目，并写清「什么情况下选它而不是选本仓库」。不得编造项目名。
-8. 证据表信息不足以判断定位或价值时（README 极短、只有徽章、无实质描述），把 verdict.label 设为 "insufficient"，confidence 不高于 0.4，并在 warnings 里写明缺什么证据。宁可承认不知道，也不要产出一份看起来完整但会误导人的介绍。
-9. 全部用中文，技术术语保留英文原词（framework、RPC、runtime 等）。
-10. 只返回一个 JSON 对象，不要 markdown 代码块，不要任何解释性文字。`;
+
+4. 【全中文】所有面向用户的文本必须是中文，不得中英混杂。通用名词必须中文化：
+   ${termMapPrompt()}
+   专有名词与通用缩写保留原样（GitHub、MIT、TypeScript、AI、API、CLI、SDK、LLM、GPU 等）。
+   反例（会被打回）：「基于 Web Standards 的轻量 Web framework，可在任何 JS runtime 运行」
+   正例：「基于网页标准的轻量框架，可在任意 JavaScript 运行时上运行」
+
+5. identity.oneLiner = 标题行，回答「是什么 + 给谁用」，≤ 30 个汉字。
+6. identity.about = 卡片副标题：把仓库自述描述翻成中文，≤ 40 个汉字，一句话，不要与 oneLiner 重复。仓库没有描述时填 null。
+7. 不要在自由文本里写 star 数、fork 数、贡献者数、提交频率等数字。这些由系统单独展示，你写进去会与系统数字冲突。
+8. identity.notFor 必须具体可判定。「需要开箱即用的全栈脚手架」可以；「不适合所有人」不行。
+9. alternatives 只列真实存在的知名同类项目，并写清「什么情况下选它而不是选本仓库」。不得编造项目名。
+10. verdict 三档口径（互斥，只能选一个）：
+    worth = 能解决具体问题，且维护活跃、上手成本可接受、无停更或致命许可风险；
+    watch = 方向有价值但现在不适合投产（项目年轻、维护不稳、生态薄弱），或证据不足以下结论；
+    skip  = 已停滞、已被更优方案覆盖，或明确不适用于常见使用场景。
+11. 证据表信息不足以判断定位或价值时，verdict.label 用 "watch"，confidence 不高于 0.4，并在 warnings 写明缺什么证据。宁可承认不知道，也不要产出一份看起来完整但会误导人的介绍。
+12. 只返回一个 JSON 对象，不要 markdown 代码块，不要任何解释性文字。`;
 
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return '未知';

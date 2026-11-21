@@ -8,6 +8,8 @@
  *   3. 每个状态都有出口（错误可重试、空态有数据可点）
  */
 
+import { renderMarkdown } from './markdown.js';
+
 const $ = (sel) => document.querySelector(sel);
 const stage = $('#stage');
 const meta = $('#meta');
@@ -17,6 +19,10 @@ const statusEl = $('#status');
 const form = $('#search');
 const input = $('#q');
 const toastEl = $('#toast');
+
+/** 已看过的仓库在本地留住，二次点击立刻出结果，再后台静默刷新。 */
+const viewCache = new Map();
+const VIEW_CACHE_TTL = 5 * 60 * 1000;
 
 const state = {
   view: null,
@@ -43,6 +49,33 @@ const STAGE_LABEL = {
   cache: '读取缓存',
   analyze: '模型判断',
 };
+
+/** 三档口径与 backend prompt 里的定义保持一致，避免界面和结论两套说法。 */
+const VERDICT_HELP = {
+  worth: '能解决具体问题，维护活跃、上手成本可接受，且无停更或许可风险',
+  watch: '方向有价值，但现在不宜投产：项目年轻、维护不稳、生态薄弱，或证据不足',
+  skip: '已停滞、已被更优方案覆盖，或明确不适用于常见场景',
+  insufficient: '证据不足以判断定位与价值，系统拒绝下结论',
+};
+
+/** 把模型置信度翻译成用户能据此行动的说法。 */
+function evidenceStrength(confidence) {
+  if (confidence >= 0.75) return ['证据充分', '可以由它决定是否采用'];
+  if (confidence >= 0.5) return ['证据有限', '建议点开原文核对关键点'];
+  return ['证据不足', '只能当作线索，不要据此决策'];
+}
+
+function evidenceTip(profile, brief) {
+  const bytes = profile.quality.readmeBytes;
+  const cites = brief.content.citations.length;
+  const manifest = (profile.quality.manifestFiles ?? []).length > 0;
+  const [label, action] = evidenceStrength(brief.content.confidence);
+  return [
+    `${label}：${action}`,
+    `依据 README ${(bytes / 1024).toFixed(1)}KB、${cites} 条可跳转原文的引用${manifest ? '、依赖清单佐证' : ''}`,
+    `模型自评把握 ${brief.content.confidence.toFixed(2)}（证据越薄，系统会把它压低）`,
+  ].join('\n');
+}
 
 const VERDICT = {
   worth: ['值得看', 'b-worth', 'd-worth'],
@@ -167,14 +200,24 @@ function renderHead(profile, brief, skipReason) {
   if (brief) {
     const c = brief.content;
     const [label, badgeCls] = VERDICT[c.verdict.label] ?? ['—', ''];
+    head.append(el('h1', { class: 'oneliner', text: c.identity.oneLiner }));
+
+    // 「关于」独立成副标题：标题回答「是什么」，关于回答「项目自己怎么说」
+    if (c.identity.about) {
+      head.append(el('div', { class: 'about', text: c.identity.about }));
+    }
+
+    const [evLabel] = evidenceStrength(c.confidence);
     head.append(
-      el('h1', { class: 'oneliner', text: c.identity.oneLiner }),
       el('div', { class: 'verdict' },
-        el('span', { class: `badge ${badgeCls}`, text: label }),
-        el('span', { class: 'meter' },
-          el('i', { style: `width:${Math.round(c.confidence * 100)}%` }),
+        el('span', { class: `badge ${badgeCls} tip`, tabindex: '0' },
+          label,
+          el('span', { class: 'tip-pop', text: VERDICT_HELP[c.verdict.label] ?? '' }),
         ),
-        el('span', { class: 'conf-num', text: `置信 ${c.confidence.toFixed(2)}` }),
+        el('span', { class: 'evidence tip', tabindex: '0' },
+          evLabel,
+          el('span', { class: 'tip-pop', text: evidenceTip(profile, brief) }),
+        ),
         el('span', { class: 'reason', text: c.verdict.reason }),
       ),
     );
@@ -249,6 +292,11 @@ function renderDetail(view) {
   wrap.append(renderHead(profile, brief, skipReason));
 
   if (!brief) {
+    // 自带中文 README 时，直接把原文渲染出来——让用户跳转到 GitHub 才能读，
+    // 等于把「跳过解析」做成了「什么都不给」。
+    if (view.readme && view.readme.lang === 'zh') {
+      wrap.append(renderReadme(view.readme));
+    }
     wrap.append(renderHealth(profile));
     return wrap;
   }
@@ -294,6 +342,19 @@ function renderDetail(view) {
   return wrap;
 }
 
+function renderReadme(readme) {
+  return el('section', { class: 'section' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: 'README' }),
+      el('span', { class: 'count', text: readme.path }),
+    ),
+    el('details', { class: 'md-wrap', open: '' },
+      el('summary', { text: '展开 / 收起' }),
+      el('div', { class: 'md' }, renderMarkdown(readme.text)),
+    ),
+  );
+}
+
 function renderHealth(profile) {
   const h = profile.health;
   const nums = [
@@ -314,8 +375,10 @@ function renderHealth(profile) {
       el('div', {}, el('div', { class: 'num-val', text: v }), el('div', { class: 'num-key', text: k })),
     )),
     el('div', { class: 'lic' },
-      el('span', { class: riskCls, text: profile.license.spdx ?? '未声明' }),
-      el('span', { text: `风险 ${profile.license.risk}` }),
+      el('span', { class: `lic-chip ${riskCls} tip`, tabindex: '0' },
+        profile.license.spdx ?? '未声明许可',
+        el('span', { class: 'tip-pop', text: profile.license.summary ?? profile.license.reason ?? '' }),
+      ),
       profile.license.reason ? el('span', { text: profile.license.reason }) : null,
     ),
   );
@@ -736,6 +799,19 @@ function loadView(repo, force) {
 }
 
 async function load(repo, opts = {}) {
+  const hit = opts.force ? null : viewCache.get(repo);
+  if (hit && Date.now() - hit.at < VIEW_CACHE_TTL) {
+    state.view = hit.view;
+    state.active = hit.view.profile.subject.fullName;
+    state.error = null;
+    state.loading = false;
+    state.mode = 'repo';
+    setStatus('');
+    render();
+    revalidate(repo);
+    return;
+  }
+
   state.loading = true;
   state.error = null;
   state.raw = false;
@@ -748,6 +824,8 @@ async function load(repo, opts = {}) {
     const view = await loadView(repo, Boolean(opts.force));
     state.view = view;
     state.active = view.profile.subject.fullName;
+    viewCache.set(repo, { view, at: Date.now() });
+    viewCache.set(view.profile.subject.fullName, { view, at: Date.now() });
     if (opts.push !== false) pushRoute(view.profile.subject.fullName);
     setStatus('');
   } catch (err) {
@@ -759,6 +837,36 @@ async function load(repo, opts = {}) {
     state.stage = null;
     render();
     refreshRecent();
+  }
+}
+
+/** 后台静默刷新：命中本地缓存后仍去要一次，内容变了才替换，不打断阅读。 */
+async function revalidate(repo) {
+  try {
+    const fresh = await loadView(repo, false);
+    const before = JSON.stringify(state.view?.brief?.content ?? null);
+    const after = JSON.stringify(fresh?.brief?.content ?? null);
+    viewCache.set(repo, { view: fresh, at: Date.now() });
+    if (before === after) return;
+    if (state.active !== fresh.profile.subject.fullName) return;
+    state.view = fresh;
+    render();
+  } catch {
+    // 静默失败：旧内容仍然可用
+  }
+}
+
+let trendingPrefetched = false;
+async function prefetchTrending() {
+  if (trendingPrefetched || state.trending) return;
+  trendingPrefetched = true;
+  try {
+    const res = await fetch(`/api/v1/trending?period=${encodeURIComponent(state.period)}`);
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!state.trending) state.trending = body;
+  } catch {
+    trendingPrefetched = false;
   }
 }
 
@@ -867,6 +975,8 @@ async function boot() {
     input.value = first.fullName;
     load(first.fullName, { push: false });
   }
+  // 趋势预加载：切换视图时不必等网络
+  setTimeout(prefetchTrending, 400);
 }
 
 boot();

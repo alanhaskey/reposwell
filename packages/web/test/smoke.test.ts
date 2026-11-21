@@ -18,6 +18,7 @@ class FakeNode {
   href = '';
   hidden = false;
   value = '';
+  dataset: Record<string, string> = {};
 
   constructor(tag: string) {
     this.tagName = tag;
@@ -82,6 +83,7 @@ const fakeDocument = {
   querySelectorAll: () => [],
   createElement: (tag: string) => new FakeNode(tag),
   createTextNode: (text: string) => ({ text }),
+  createDocumentFragment: () => new FakeNode('#fragment'),
   body: new FakeNode('body'),
   activeElement: null,
 };
@@ -129,7 +131,13 @@ const VIEW = {
       latencyMs: 1234,
     },
     content: {
-      identity: { oneLiner: '面向边缘运行时的极简 Web 框架', kind: 'framework', problemsSolved: ['a'], notFor: ['需要全栈脚手架'] },
+      identity: {
+        oneLiner: '面向边缘运行时的极简网页框架',
+        about: '构建于网页标准之上的轻量框架',
+        kind: 'framework',
+        problemsSolved: ['a'],
+        notFor: ['需要全栈脚手架'],
+      },
       capabilities: [{ name: '多运行时', detail: '跑遍 Workers/Deno/Bun', citations: [0] }],
       stack: { languages: ['TypeScript'] },
       adoption: { entryCost: 'low', docsQuality: 'rich', breakingChangeRisk: 'medium' },
@@ -147,6 +155,9 @@ const VIEW = {
 
 const seen: string[] = [];
 
+/** 下一次 SSE 完成时返回哪份数据。不同用例要能换，否则会串数据。 */
+let nextView: unknown = VIEW;
+
 class FakeEventSource {
   static all: FakeEventSource[] = [];
   listeners: Record<string, ((e: { data: string }) => void)[]> = {};
@@ -160,7 +171,7 @@ class FakeEventSource {
     setTimeout(() => {
       this.emit('stage', { stage: 'fetch' });
       this.emit('stage', { stage: 'analyze' });
-      this.emit('done', VIEW);
+      this.emit('done', nextView);
     }, 0);
   }
 
@@ -201,6 +212,9 @@ test('前端：首屏自动打开最近一条，页面必须有内容', async ()
   assert.ok(stageText.length > 0, '首屏 stage 为空——用户看到的就是空白页');
   assert.ok(seen.some((u) => u.includes('/recent')), '首屏应当拉取最近解析记录');
   assert.match(stageText, /honojs\/hono|极简 Web 框架/, `首屏应展示真实内容，实际：${stageText.slice(0, 120)}`);
+  assert.match(stageText, /构建于网页标准之上的轻量框架/, '「关于」应作为副标题出现');
+  assert.match(stageText, /证据充分/, '置信度应翻译成可行动的「证据充分」');
+  assert.match(stageText, /MIT/, '协议徽标应渲染');
 
   assert.ok(FakeEventSource.all.length > 0, '应当用 SSE 获取真实阶段进度');
   assert.ok(
@@ -282,4 +296,42 @@ test('前端：趋势视图渲染名次、中文一句话与差分摘要', async
   assert.match(text, /漏洞挖掘技能包/, '中文一句话必须渲染');
   assert.match(text, /新进 1/, '差分摘要应统计新进数');
   assert.match(text, /掉出 1/, '掉出条目应被统计');
+});
+
+
+const VIEW_ZH = {
+  profile: {
+    ...VIEW.profile,
+    subject: { ...VIEW.profile.subject, fullName: 'tj/commander.js', htmlUrl: 'https://github.com/tj/commander.js' },
+    quality: { readmeBytes: 27832, readmePath: 'Readme_zh-CN.md', readmeLang: 'zh', hasZhReadme: true },
+    license: { spdx: 'MIT', risk: 'none', reason: 'MIT 宽松许可证。', summary: '最宽松：保留版权声明即可商用。' },
+  },
+  brief: null,
+  readme: {
+    path: 'Readme_zh-CN.md',
+    lang: 'zh',
+    text: '# Commander.js 中文文档\n\n一个命令行接口的完整解决方案。\n\n## 安装\n\n```bash\nnpm i commander\n```\n',
+  },
+  skipReason: 'zh_readme',
+  notes: ['主 README 为英文版，Readme_zh-CN.md 为中文译本，可能滞后于原文'],
+};
+
+test('前端：中文 README 要内联渲染原文，不能只留一条跳转链接', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=tj/commander.js';
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const body = String(url).includes('/recent') ? RECENT : VIEW_ZH;
+    return { ok: true, status: 200, json: async () => body };
+  };
+  nextView = VIEW_ZH;
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?zh=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /一个命令行接口的完整解决方案/, '中文 README 正文必须出现在页面上');
+  assert.match(text, /安装/, 'README 的标题应被 markdown 渲染成结构');
+  assert.match(text, /已跳过解析/, '跳过解析的原因要说明');
 });

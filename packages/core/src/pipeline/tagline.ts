@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import type { LlmProvider } from '../llm/provider.ts';
 import type { Store } from '../db/store.ts';
+import { chunk, mapLimit } from '../util/concurrency.ts';
 
 export interface TaglineItem {
   fullName: string;
@@ -18,6 +19,10 @@ export interface TaglineItem {
 }
 
 const MAX_TAGLINE_CHARS = 34;
+/** 单次调用处理的项目数。太小浪费请求，太大容易输出截断。 */
+const CHUNK_SIZE = 12;
+/** 同时进行的模型调用数上限。 */
+const MAX_CONCURRENCY = 3;
 
 export function taglineHash(item: Pick<TaglineItem, 'description' | 'primaryLanguage'>): string {
   return createHash('sha1')
@@ -69,27 +74,29 @@ export async function ensureTaglines(
 
   if (missing.length === 0 || !deps.provider) return result;
 
-  // 一次调用处理整批：16 个项目 ~800 token，比逐条便宜一个数量级
-  try {
-    const res = await deps.provider.complete({
-      system: SYSTEM,
-      user: buildUser(missing),
-    });
+  // 小批量一次调用最省；大批量切成若干块并行，靠并发换延迟
+  const groups = missing.length <= CHUNK_SIZE ? [missing] : chunk(missing, CHUNK_SIZE);
 
-    const parsed = res.json as { items?: { id?: unknown; tagline?: unknown }[] };
-    const wanted = new Set(missing.map((m) => m.fullName));
+  await mapLimit(groups, MAX_CONCURRENCY, async (group) => {
+    try {
+      const res = await deps.provider!.complete({ system: SYSTEM, user: buildUser(group) });
+      const parsed = res.json as { items?: { id?: unknown; tagline?: unknown }[] };
+      const wanted = new Map(group.map((g) => [g.fullName, g]));
 
-    for (const entry of parsed.items ?? []) {
-      const id = typeof entry.id === 'string' ? entry.id : null;
-      const text = typeof entry.tagline === 'string' ? entry.tagline.trim() : null;
-      if (!id || !text || !wanted.has(id)) continue;
-      if (text.length === 0 || text.length > MAX_TAGLINE_CHARS) continue;
-      result.set(id, text);
-      deps.store.putTagline(id, taglineHash(missing.find((m) => m.fullName === id)!), text, res.model ?? null);
+      for (const entry of parsed.items ?? []) {
+        const id = typeof entry.id === 'string' ? entry.id : null;
+        const text = typeof entry.tagline === 'string' ? entry.tagline.trim() : null;
+        if (!id || !text) continue;
+        const source = wanted.get(id);
+        if (!source) continue;
+        if (text.length > MAX_TAGLINE_CHARS) continue;
+        result.set(id, text);
+        deps.store.putTagline(id, taglineHash(source), text, res.model ?? null);
+      }
+    } catch {
+      // 单块失败不影响其他块；一句话定位是增强项，不该拖垮榜单
     }
-  } catch {
-    // 一句话定位是增强项，失败不影响榜单本身
-  }
+  });
 
   return result;
 }

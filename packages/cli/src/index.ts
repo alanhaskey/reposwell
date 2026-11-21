@@ -111,6 +111,7 @@ function render(view: RepoView): void {
   const out: string[] = [];
 
   out.push(`${subject.fullName}  ${brief?.content.identity.oneLiner ?? facts.description ?? ''}`.trimEnd());
+  if (brief?.content.identity.about) out.push(`关于  ${brief.content.identity.about}`);
   out.push('');
 
   if (brief) {
@@ -167,7 +168,7 @@ function render(view: RepoView): void {
   if (health.starsPerDay30 !== null) healthLine.push(`+${health.starsPerDay30}/天`);
   if (health.releaseCadenceDays !== null) healthLine.push(`${health.releaseCadenceDays} 天/版`);
   out.push(`健康  ${healthLine.join(' · ')}`);
-  out.push(`许可  ${license.spdx ?? '未声明'}（风险 ${license.risk}）${license.reason ? ` — ${license.reason}` : ''}`);
+  out.push(`许可  ${license.spdx ?? '未声明'}（风险 ${license.risk}）${license.summary ? ` — ${license.summary}` : ''}`);
   if (facts.topics?.length) out.push(`主题  ${facts.topics.slice(0, 8).join(', ')}`);
 
   if (readme) {
