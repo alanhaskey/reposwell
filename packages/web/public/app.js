@@ -47,6 +47,7 @@ const state = {
   tree: null,
   treeOpen: new Set(),
   settings: null,
+  storage: null,
   settingsSaving: false,
   usage: null,
   readmeZh: new Map(),
@@ -290,6 +291,33 @@ function renderVerdict(brief, profile) {
       c.identity.notFor.map((t) => el('span', { class: 'chip-no', text: t }))));
   }
   return wrap;
+}
+
+/**
+ * 档案过期提示：解析完之后仓库又有新提交，就该说一声。
+ * pushed_at 与 generatedAt 都已在库里，不需要额外请求。
+ */
+function staleNotice(view) {
+  const brief = view.brief;
+  const pushedAt = view.profile.subject.pushedAt;
+  if (!brief || !pushedAt) return null;
+
+  const analyzedAt = Date.parse(brief.provenance.generatedAt);
+  const pushed = Date.parse(pushedAt);
+  if (!Number.isFinite(analyzedAt) || !Number.isFinite(pushed)) return null;
+  // 留 1 小时余量：解析过程中仓库自己提交了不算过期
+  if (pushed <= analyzedAt + 3_600_000) return null;
+
+  const days = Math.max(1, Math.round((Date.now() - analyzedAt) / 86_400_000));
+  return el('div', { class: 'stale' },
+    el('span', { class: 'stale-text', text: `档案生成于 ${days} 天前，仓库此后有新提交` }),
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '重新解析',
+      onclick: () => load(view.profile.subject.fullName, { force: true }),
+    }),
+  );
 }
 
 /** 读者第一眼要的是「这项目是做什么的」，而不是判断结论。 */
@@ -755,6 +783,9 @@ function renderDetail(view) {
   // 这是什么（hero）→ 具体做什么（总结）→ 值不值得用（判断）→ 能力/同类 → 文件/发布 → README → 注意
   wrap.append(renderHero(view));
 
+  const stale = staleNotice(view);
+  if (stale) wrap.append(stale);
+
   if (brief) {
     const summary = renderSummary(brief);
     if (summary) wrap.append(summary);
@@ -825,7 +856,11 @@ function renderBookmarks() {
         onclick: () => { setMode('repo'); load(it.fullName); },
       },
         el('div', { class: 'tname', text: it.fullName }),
-        el('div', { class: 'ttag', text: it.tagline ?? relTime(it.createdAt) }),
+        el('div', { class: 'ttag', text: it.tagline ?? it.description ?? '（还没有信息，点巡检获取）' }),
+      ),
+      el('div', { class: 'tstats' },
+        it.releaseTag ? el('span', { class: 'tstars', text: it.releaseTag }) : null,
+        it.stars !== null && it.stars !== undefined ? el('span', { class: 'tlang', text: `★${fmtNum(it.stars)}` }) : null,
       ),
       el('button', {
         class: 'ref star-toggle',
@@ -1058,12 +1093,14 @@ function field(label, input, hint) {
 
 async function loadSettings() {
   try {
-    const [s, u] = await Promise.all([
+    const [s, u, st] = await Promise.all([
       fetch('/api/v1/settings').then((r) => r.json()),
       fetch('/api/v1/usage?days=30').then((r) => r.json()),
+      fetch('/api/v1/storage').then((r) => r.json()),
     ]);
     state.settings = s;
     state.usage = u;
+    state.storage = st;
   } catch (err) {
     state.settings = { error: err?.message ?? '读取失败' };
   }
@@ -1218,8 +1255,71 @@ function renderSettings() {
     renderUsage(state.usage),
   ));
 
+  // 存储与巡检
+  wrap.append(el('section', { class: 'section settings-block' },
+    el('div', { class: 'section-head' },
+      el('h2', { text: '存储与巡检' }),
+      el('span', { style: 'flex:1' }),
+      el('button', { class: 'ref', style: 'cursor:pointer', text: '立即巡检', onclick: () => refreshWatchNow() }),
+      el('button', { class: 'ref', style: 'cursor:pointer', text: '清理', onclick: () => pruneStorage() }),
+    ),
+    renderStorage(state.storage),
+  ));
+
   stage.replaceChildren(wrap);
   meta.replaceChildren(el('span', { text: state.settingsSaving ? '保存中…' : '设置即时生效，无需重启' }));
+}
+
+function renderStorage(storage) {
+  if (!storage) return el('div', { class: 'empty', text: '读取中…' });
+
+  // 防御：任何一个接口失败都不该把整页拖崩
+  const tables = Array.isArray(storage.tables) ? storage.tables : [];
+
+  const box = el('div', { class: 'usage' });
+  box.append(el('div', { class: 'usage-label', text: '数据表行数' }),
+    el('div', { class: 'storage-grid' }, tables
+      .filter((t) => t.rows > 0)
+      .map((t) => el('div', { class: 'usage-row' },
+        el('span', { class: 'usage-key mono', text: t.table }),
+        el('span', { class: 'usage-val', text: t.rows.toLocaleString('zh-CN') })))));
+
+  box.append(el('div', { class: 'field-hint', style: 'margin-top:10px' },
+    storage.lastMaintenanceAt
+      ? `上次清理 ${relTime(storage.lastMaintenanceAt)} · 榜单明细保 90 天、长期按天聚合，已读通知保 30 天，每仓留最近 3 份解析`
+      : '尚未执行过清理'));
+  return box;
+}
+
+async function refreshWatchNow() {
+  setStatus('巡检中', true);
+  try {
+    const res = await fetch('/api/v1/watch/refresh', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(`检查 ${body.checked} 个，新发布 ${body.newReleases.length}，归档 ${body.newlyArchived.length}`);
+    setStatus('');
+    refreshInbox();
+    await loadSettings();
+  } catch (err) {
+    setStatus('');
+    toast(err?.message ?? '巡检失败');
+  }
+}
+
+async function pruneStorage() {
+  setStatus('清理中', true);
+  try {
+    const res = await fetch('/api/v1/storage/prune', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(`清理完成：明细 -${body.trendDeleted}，缓存 -${body.fetchCacheDeleted}，通知 -${body.notificationsDeleted}，旧解析 -${body.briefsDeleted}`);
+    setStatus('');
+    await loadSettings();
+  } catch (err) {
+    setStatus('');
+    toast(err?.message ?? '清理失败');
+  }
 }
 
 // ── 骨架 / 空态 ─────────────────────────────────────────────
@@ -1647,7 +1747,7 @@ function updateNav() {
 
 // ── 收件箱 ──────────────────────────────────────────────────
 
-const KIND_TEXT = { new_entrant: '新进榜', surge: '涨幅异常' };
+const KIND_TEXT = { new_entrant: '新进榜', surge: '涨幅异常', release: '新发布', archived: '已归档' };
 
 function renderBell() {
   if (!bellCountEl || !bellEl) return;
@@ -1696,7 +1796,11 @@ function renderInbox() {
         el('span', { class: 'spacer', style: 'flex:1' }),
         el('span', { class: 'ntime', text: relTime(item.created_at) }),
       ),
-      item.tagline ? el('div', { class: 'nline', text: item.tagline }) : null,
+      item.tagline
+        ? el('div', { class: 'nline', text: item.tagline })
+        : item.detail
+          ? el('div', { class: 'nline', text: item.detail })
+          : null,
     ));
   }
 }

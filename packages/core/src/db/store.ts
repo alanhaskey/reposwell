@@ -23,6 +23,21 @@ function safeParseArray(raw: string | null): string[] {
   }
 }
 
+export interface WatchRepoRow {
+  full_name: string;
+  description: string | null;
+  language: string | null;
+  stars: number | null;
+  archived: number;
+  html_url: string | null;
+  pushed_at: string | null;
+  release_tag: string | null;
+  release_at: string | null;
+  etag: string | null;
+  baseline_at: string | null;
+  last_checked_at: string | null;
+}
+
 export interface NotificationRow {
   id: number;
   created_at: string;
@@ -34,6 +49,7 @@ export interface NotificationRow {
   tagline: string | null;
   score: number;
   read_at: string | null;
+  detail?: string | null;
 }
 
 export interface TrendRow {
@@ -66,6 +82,7 @@ export class Store {
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA foreign_keys = ON');
     this.migrate();
+    this.addMissingColumns();
   }
 
   private migrate(): void {
@@ -235,11 +252,50 @@ export class Store {
         tokens_out INTEGER NOT NULL DEFAULT 0
       );
 
+      -- 被监控仓库的基线。标星与收藏的并集都在这里，
+      -- 关键在于 baseline_at：首次纳入时不推送，只记录当前状态当基线。
+      CREATE TABLE IF NOT EXISTS watch_repos (
+        full_name       TEXT PRIMARY KEY,
+        description     TEXT,
+        language        TEXT,
+        stars           INTEGER,
+        archived        INTEGER NOT NULL DEFAULT 0,
+        html_url        TEXT,
+        pushed_at       TEXT,
+        release_tag     TEXT,
+        release_at      TEXT,
+        etag            TEXT,
+        baseline_at     TEXT,
+        last_checked_at TEXT
+      );
+
+      -- trend_snapshots 的长期降采样：明细只保 90 天，按天聚合永久保留
+      CREATE TABLE IF NOT EXISTS trend_daily_rollup (
+        day               TEXT NOT NULL,
+        period            TEXT NOT NULL,
+        language          TEXT NOT NULL,
+        full_name         TEXT NOT NULL,
+        best_rank         INTEGER NOT NULL,
+        appearances       INTEGER NOT NULL,
+        last_stars_period INTEGER,
+        PRIMARY KEY (day, period, language, full_name)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_readme  ON briefs(repo_id, readme_blob_sha, prompt_version);
     `);
+  }
+
+  /** 轻量迁移：给老库补新列，避免为用户已有数据写一次性脚本。 */
+  private addMissingColumns(): void {
+    const addIfMissing = (table: string, column: string, ddl: string) => {
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+      if (cols.some((c) => c.name === column)) return;
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    };
+    addIfMissing('notifications', 'detail', 'detail TEXT');
   }
 
   private upsertRepoRow(fullName: string, ghId: number | null, defaultBranch: string, htmlUrl: string): number {
@@ -485,7 +541,7 @@ export class Store {
   listNotifications(limit = 30): NotificationRow[] {
     return this.db
       .prepare(
-        `SELECT id, created_at, kind, period, full_name, rank, stars_period, tagline, score, read_at
+        `SELECT id, created_at, kind, period, full_name, rank, stars_period, tagline, score, read_at, detail
          FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?`,
       )
       .all(limit) as unknown as NotificationRow[];
@@ -618,6 +674,96 @@ export class Store {
     this.db.prepare('DELETE FROM stars WHERE full_name = ?').run(fullName);
   }
 
+  // ── 监控基线 ──────────────────────────────────────────────
+  watchedNames(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT full_name FROM stars
+         UNION
+         SELECT full_name FROM bookmarks
+         ORDER BY full_name`,
+      )
+      .all() as unknown as { full_name: string }[];
+    return rows.map((r) => r.full_name);
+  }
+
+  getWatchRepo(fullName: string): WatchRepoRow | null {
+    const row = this.db.prepare('SELECT * FROM watch_repos WHERE full_name = ?').get(fullName) as
+      | WatchRepoRow
+      | undefined;
+    return row ?? null;
+  }
+
+  listWatchRepos(): WatchRepoRow[] {
+    return this.db
+      .prepare('SELECT * FROM watch_repos ORDER BY last_checked_at DESC NULLS LAST')
+      .all() as unknown as WatchRepoRow[];
+  }
+
+  upsertWatchRepo(row: WatchRepoRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO watch_repos
+           (full_name, description, language, stars, archived, html_url, pushed_at,
+            release_tag, release_at, etag, baseline_at, last_checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(full_name) DO UPDATE SET
+           description = excluded.description,
+           language = excluded.language,
+           stars = excluded.stars,
+           archived = excluded.archived,
+           html_url = excluded.html_url,
+           pushed_at = excluded.pushed_at,
+           release_tag = excluded.release_tag,
+           release_at = excluded.release_at,
+           etag = excluded.etag,
+           baseline_at = COALESCE(watch_repos.baseline_at, excluded.baseline_at),
+           last_checked_at = excluded.last_checked_at`,
+      )
+      .run(
+        row.full_name,
+        row.description,
+        row.language,
+        row.stars,
+        row.archived,
+        row.html_url,
+        row.pushed_at,
+        row.release_tag,
+        row.release_at,
+        row.etag,
+        row.baseline_at,
+        row.last_checked_at,
+      );
+  }
+
+  /** 只更新检查时间与 ETag（304 命中时用，避免覆盖已有元数据）。 */
+  touchWatchRepo(fullName: string, etag: string | null, checkedAt: string): void {
+    this.db
+      .prepare('UPDATE watch_repos SET etag = ?, last_checked_at = ? WHERE full_name = ?')
+      .run(etag, checkedAt, fullName);
+  }
+
+  /**
+   * 通知。dedupe_key 保证同一事件只提醒一次：
+   *   release 用「仓库+tag」，archived 用「仓库」，榜单用「周期+仓库+类型+日期」。
+   */
+  addWatchNotification(item: {
+    kind: string;
+    fullName: string;
+    dedupeKey: string;
+    detail: string | null;
+    score: number;
+  }): boolean {
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO notifications
+           (created_at, kind, period, full_name, dedupe_key, rank, stars_period, tagline, score, detail)
+         VALUES (?, ?, 'watch', ?, ?, NULL, NULL, NULL, ?, ?)`,
+      )
+      .run(new Date().toISOString(), item.kind, item.fullName, item.dedupeKey, item.score, item.detail);
+    return Number(res.changes ?? 0) > 0;
+  }
+
   addBookmark(fullName: string, note?: string): void {
     this.db
       .prepare(
@@ -640,6 +786,74 @@ export class Store {
       .prepare('SELECT full_name, created_at, note FROM bookmarks ORDER BY created_at DESC')
       .all() as unknown as { full_name: string; created_at: string; note: string | null }[];
     return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
+  }
+
+  // ── 保留策略：降采样 + 清理 ─────────────────────────────────
+  /**
+   * 榜单明细保 N 天，超出部分先按天聚合再删除。
+   * 降采样而不是直接删：长期趋势（某仓 30 天轨迹）仍然查得到，只是丢了精确到批次的粒度。
+   */
+  rollupAndPruneTrend(keepDays: number): { rolledUp: number; deleted: number } {
+    const cutoff = new Date(Date.now() - keepDays * 86_400_000).toISOString();
+
+    const inserted = this.db
+      .prepare(
+        `INSERT INTO trend_daily_rollup (day, period, language, full_name, best_rank, appearances, last_stars_period)
+         SELECT substr(taken_at,1,10), period, language, full_name, MIN(rank), COUNT(*), MAX(stars_period)
+         FROM trend_snapshots WHERE taken_at < ?
+         GROUP BY substr(taken_at,1,10), period, language, full_name
+         ON CONFLICT(day, period, language, full_name) DO UPDATE SET
+           best_rank = MIN(trend_daily_rollup.best_rank, excluded.best_rank),
+           appearances = trend_daily_rollup.appearances + excluded.appearances,
+           last_stars_period = COALESCE(excluded.last_stars_period, trend_daily_rollup.last_stars_period)`,
+      )
+      .run(cutoff);
+
+    const deleted = this.db.prepare('DELETE FROM trend_snapshots WHERE taken_at < ?').run(cutoff);
+    return { rolledUp: Number(inserted.changes ?? 0), deleted: Number(deleted.changes ?? 0) };
+  }
+
+  pruneExpiredFetchCache(ttlMs: number): number {
+    const cutoff = new Date(Date.now() - ttlMs).toISOString();
+    return Number(this.db.prepare('DELETE FROM fetch_cache WHERE fetched_at < ?').run(cutoff).changes ?? 0);
+  }
+
+  pruneOldNotifications(days: number): number {
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+    return Number(
+      this.db.prepare('DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < ?').run(cutoff)
+        .changes ?? 0,
+    );
+  }
+
+  /** 每仓只保留最近 N 个 prompt 版本的解析结果。 */
+  pruneOldBriefs(keepPerRepo: number): number {
+    const sql = `
+      DELETE FROM briefs
+      WHERE id NOT IN (
+        SELECT id FROM (
+          SELECT id, ROW_NUMBER() OVER (PARTITION BY repo_id ORDER BY id DESC) AS rn
+          FROM briefs
+        ) WHERE rn <= ?
+      )`;
+    return Number(this.db.prepare(sql).run(keepPerRepo).changes ?? 0);
+  }
+
+  /** 设置页「存储」区块用：各表行数。 */
+  storageStats(): { table: string; rows: number }[] {
+    const tables = [
+      'repos', 'briefs', 'readmes', 'readme_digests', 'readme_translations',
+      'trend_snapshots', 'trend_daily_rollup', 'notifications', 'stars', 'bookmarks',
+      'watch_repos', 'taglines', 'usage', 'snapshots', 'fetch_cache', 'star_actions',
+    ];
+    return tables.map((table) => {
+      try {
+        const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };
+        return { table, rows: row.n };
+      } catch {
+        return { table, rows: 0 };
+      }
+    });
   }
 
   getSetting(key: string): string | null {

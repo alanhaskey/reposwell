@@ -9,7 +9,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION } from '@ga/core';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -186,6 +186,61 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
+  // ── 巡检与存储 ────────────────────────────────────────────
+  app.post('/api/v1/watch/refresh', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const client = new GhClient({ token: getToken() });
+      // force = true：手动触发时忽略 6 小时节流
+      return await refreshWatch(client, store, { minAgeMs: 0 });
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get('/api/v1/watch', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const rows = store.listWatchRepos().map((r) => ({
+        fullName: r.full_name,
+        description: r.description,
+        language: r.language,
+        stars: r.stars,
+        archived: r.archived === 1,
+        releaseTag: r.release_tag,
+        releaseAt: r.release_at,
+        lastCheckedAt: r.last_checked_at,
+        baselineAt: r.baseline_at,
+      }));
+      return { total: rows.length, items: rows };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get('/api/v1/storage', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return {
+        tables: store.storageStats(),
+        lastMaintenanceAt: store.getSetting('maintenance_at'),
+      };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.post('/api/v1/storage/prune', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const res = runMaintenance(store);
+      store.setSetting('maintenance_at', new Date().toISOString());
+      return res;
+    } finally {
+      store.close();
+    }
+  });
+
   // ── 搜索补全：输入模糊词时给候选，而不是直接判定为非法目标 ──
   app.get<{ Querystring: { q?: string } }>('/api/v1/search', async (req, reply) => {
     const q = (req.query.q ?? '').trim();
@@ -257,13 +312,30 @@ export function buildServer(opts: ServerOptions = {}) {
     const store = new Store(DEFAULT_DB_PATH);
     try {
       const items = store.listBookmarks();
+      // 描述来自巡检表：之前这里传 null 去算缓存键，结果 tagline 永远是空的
       const taglines = await ensureTaglines(
-        items.map((it) => ({ fullName: it.fullName, description: null, primaryLanguage: null })),
+        items.map((it) => {
+          const w = store.getWatchRepo(it.fullName);
+          return { fullName: it.fullName, description: w?.description ?? null, primaryLanguage: w?.language ?? null };
+        }),
         { store, provider: null },
       );
-      // 描述从 repo 元信息里补，便于列表扫读
+
       return {
-        items: items.map((it) => ({ ...it, tagline: taglines.get(it.fullName) ?? null })),
+        items: items.map((it) => {
+          const w = store.getWatchRepo(it.fullName);
+          return {
+            ...it,
+            description: w?.description ?? null,
+            language: w?.language ?? null,
+            stars: w?.stars ?? null,
+            releaseTag: w?.release_tag ?? null,
+            releaseAt: w?.release_at ?? null,
+            archived: w?.archived === 1,
+            lastCheckedAt: w?.last_checked_at ?? null,
+            tagline: taglines.get(it.fullName) ?? null,
+          };
+        }),
         total: store.countBookmarks(),
       };
     } finally {

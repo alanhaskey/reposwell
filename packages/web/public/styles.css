@@ -1920,3 +1920,25 @@ kbd {
 }
 
 .spark-bar:hover { background: var(--accent); }
+
+/* 档案过期提示 */
+.stale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border: 1px solid #ecd4a8;
+  background: #fdf9f1;
+  border-radius: var(--radius);
+}
+
+.stale-text { font-size: 12.5px; color: #8a5200; }
+
+/* 存储表行数 */
+.storage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0 18px;
+}

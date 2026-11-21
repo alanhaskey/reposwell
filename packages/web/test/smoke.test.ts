@@ -774,10 +774,19 @@ test('前端：设置页渲染模型、GitHub、用量三块，密钥不回显�
     byDay: [{ day: '2026-11-20', tokens: 1000 }, { day: '2026-11-21', tokens: 2000 }],
   };
 
+  const STORAGE = {
+    tables: [
+      { table: 'briefs', rows: 31 },
+      { table: 'trend_snapshots', rows: 264 },
+    ],
+    lastMaintenanceAt: new Date().toISOString(),
+  };
+
   (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
     const u = String(url);
     if (u.includes('/settings')) return { ok: true, status: 200, json: async () => SETTINGS };
     if (u.includes('/usage')) return { ok: true, status: 200, json: async () => USAGE };
+    if (u.includes('/storage')) return { ok: true, status: 200, json: async () => STORAGE };
     if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
     if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
     return { ok: true, status: 200, json: async () => VIEW };
@@ -797,5 +806,72 @@ test('前端：设置页渲染模型、GitHub、用量三块，密钥不回显�
   assert.ok(values.includes('deepseek-flash'), '应回填快模型');
   assert.match(text, /12,000/, '应显示累计 token');
   assert.match(text, /解析/, '应按任务归类');
+  assert.match(text, /trend_snapshots/, '应显示数据表行数');
   assert.doesNotMatch(text, /sk-[a-zA-Z0-9]{20,}/, '绝不能把完整密钥渲染出来');
+});
+
+
+test('前端：档案生成后仓库有新提交时给出过期提示', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+
+  const old = new Date(Date.now() - 10 * 86400000).toISOString();
+  const fresh = {
+    ...VIEW,
+    profile: {
+      ...VIEW.profile,
+      subject: { ...VIEW.profile.subject, pushedAt: new Date().toISOString() },
+    },
+    brief: {
+      ...VIEW.brief,
+      provenance: { ...VIEW.brief.provenance, generatedAt: old },
+    },
+  };
+  nextView = fresh;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => fresh };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?stale=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /档案生成于 10 天前/, `应提示档案过期，实际：${text.slice(0, 160)}`);
+  assert.match(text, /重新解析/, '应给出重新解析入口');
+});
+
+test('前端：档案比提交更新时不显示过期提示（避免误报）', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+
+  const current = {
+    ...VIEW,
+    profile: {
+      ...VIEW.profile,
+      subject: { ...VIEW.profile.subject, pushedAt: new Date(Date.now() - 5 * 86400000).toISOString() },
+    },
+    brief: {
+      ...VIEW.brief,
+      provenance: { ...VIEW.brief.provenance, generatedAt: new Date().toISOString() },
+    },
+  };
+  nextView = current;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => current };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?stale=0`);
+  await flush();
+  await flush();
+
+  assert.doesNotMatch(node('#stage').collectText(), /档案生成于/, '刚解析过不该误报过期');
 });

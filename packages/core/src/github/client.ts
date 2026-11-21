@@ -307,6 +307,46 @@ export class GhClient {
     return { ok: false, error: `HTTP ${res.status}：${text}` };
   }
 
+  /**
+   * 条件请求：带 If-None-Match，304 直接返回 notModified。
+   * GitHub 明确规定 304 不计入配额，这是把「定期巡检几百个仓库」做成近乎零成本的关键。
+   */
+  async getRepoConditional(
+    owner: string,
+    name: string,
+    etag: string | null,
+  ): Promise<{ notModified: true; etag: string | null } | { repo: GhRepoResponse; etag: string | null } | null> {
+    try {
+      const res = await this.request(`/repos/${owner}/${name}`, {
+        ...(etag ? { headers: { 'if-none-match': etag } } : {}),
+      });
+      const nextEtag = res.headers.get('etag');
+      if (res.status === 304) return { notModified: true, etag: nextEtag ?? etag };
+      if (!res.ok) return null;
+      return { repo: (await res.json()) as GhRepoResponse, etag: nextEtag };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 最新正式发布；没有 release 时退回最新的 tag。 */
+  async getLatestRelease(
+    owner: string,
+    name: string,
+  ): Promise<{ tag: string; at: string | null } | null> {
+    const latest = await this.optional(`/repos/${owner}/${name}/releases/latest`, async (res) => {
+      const json = (await res.json()) as { tag_name?: string; published_at?: string | null };
+      return json.tag_name ? { tag: json.tag_name, at: json.published_at ?? null } : null;
+    });
+    if (latest) return latest;
+
+    return this.optional(`/repos/${owner}/${name}/tags?per_page=1`, async (res) => {
+      const json = (await res.json()) as { name?: string }[];
+      const first = Array.isArray(json) ? json[0] : undefined;
+      return first?.name ? { tag: first.name, at: null } : null;
+    });
+  }
+
   /** 用 Link 头取总页数，比全量拉取省配额。 */
   async getContributorCount(owner: string, name: string): Promise<number | null> {
     return this.optional(`/repos/${owner}/${name}/contributors?per_page=1&anon=1`, async (res) => {

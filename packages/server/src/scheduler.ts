@@ -7,7 +7,7 @@
  * 幂等口径：不是"跑过一次就别跑"，而是「当前批次是否足够新」。
  * 这样进程重启、手动刷新、定时触发三种来源不会互相打架。
  */
-import { buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
+import { buildTrendingView, refreshWatch, runMaintenance, GhClient, Store, DEFAULT_DB_PATH } from '@ga/core';
 import type { LlmProvider, TrendPeriod, TrendingView } from '@ga/core';
 import { postWebhook } from './webhook.ts';
 
@@ -25,6 +25,10 @@ export interface SchedulerOptions {
   weeklyEveryMs?: number;
   /** 轮询间隔，默认 5 分钟。 */
   tickMs?: number;
+  /** 单仓库巡检最短间隔，默认 6 小时。 */
+  watchEveryMs?: number;
+  /** 维护任务间隔，默认 24 小时。 */
+  maintenanceEveryMs?: number;
   log?: (message: string) => void;
 }
 
@@ -34,6 +38,8 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
   const dailyEvery = opts.dailyEveryMs ?? 2 * 60 * MINUTE;
   const weeklyEvery = opts.weeklyEveryMs ?? 6 * 60 * MINUTE;
   const tick = opts.tickMs ?? 5 * MINUTE;
+  const watchEvery = opts.watchEveryMs ?? 6 * 60 * MINUTE;
+  const maintenanceEvery = opts.maintenanceEveryMs ?? 24 * 60 * MINUTE;
   const log = opts.log ?? ((m: string) => console.log(`[scheduler] ${m}`));
 
   let inFlight = false;
@@ -60,10 +66,31 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
         store.close();
       }
 
-      if (!daily && !weekly) return;
+      // 巡检自身按仓库节流（minAge），所以每轮都调用是安全的
+      const tasks: Promise<void>[] = [];
+
+      tasks.push(
+        (async () => {
+          const s = new Store(DEFAULT_DB_PATH);
+          try {
+            const client = new GhClient({ token: opts.getToken?.() });
+            const res = await refreshWatch(client, s, { minAgeMs: watchEvery });
+            if (res.newReleases.length > 0 || res.newlyArchived.length > 0) {
+              log(
+                `巡检：${res.newReleases.length} 个新发布` +
+                  (res.newReleases.length ? `（${res.newReleases.slice(0, 3).map((r) => `${r.fullName}@${r.tag}`).join(', ')}）` : '') +
+                  `，${res.newlyArchived.length} 个归档；检查 ${res.checked} / 未变 ${res.notModified} / 跳过 ${res.skipped}`,
+              );
+            }
+          } catch (err) {
+            log(`巡检失败：${(err as Error).message}`);
+          } finally {
+            s.close();
+          }
+        })(),
+      );
 
       // 日榜与周榜互不依赖，并行抓
-      const tasks: Promise<void>[] = [];
       for (const [period, need] of [['daily', daily], ['weekly', weekly]] as [TrendPeriod, boolean][]) {
         if (!need) continue;
         tasks.push(
@@ -93,6 +120,27 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
       }
 
       await Promise.allSettled(tasks);
+
+      // 维护：按 settings 里记录的上次时间判断是否到期，重启不会重置
+      try {
+        const s = new Store(DEFAULT_DB_PATH);
+        try {
+          const last = s.getSetting('maintenance_at');
+          const age = last ? Date.now() - Date.parse(last) : Number.POSITIVE_INFINITY;
+          if (!Number.isFinite(age) || age > maintenanceEvery) {
+            const res = runMaintenance(s);
+            s.setSetting('maintenance_at', new Date().toISOString());
+            log(
+              `维护完成：榜单明细降采样 ${res.trendRolledUp}、删除 ${res.trendDeleted}；` +
+                `过期缓存 ${res.fetchCacheDeleted}；旧通知 ${res.notificationsDeleted}；旧解析 ${res.briefsDeleted}`,
+            );
+          }
+        } finally {
+          s.close();
+        }
+      } catch (err) {
+        log(`维护失败：${(err as Error).message}`);
+      }
     } finally {
       inFlight = false;
     }
