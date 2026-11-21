@@ -1942,3 +1942,63 @@ kbd {
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 0 18px;
 }
+
+/* ── 精选话题 / 集合网格 ─────────────────────────────── */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.grid-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color .12s, background .12s;
+}
+
+.grid-item:hover { border-color: var(--line-strong); background: var(--surface-2); }
+
+.grid-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  flex: 0 0 auto;
+  object-fit: cover;
+}
+
+.grid-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  flex: 0 0 auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.grid-body { min-width: 0; }
+
+.grid-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  margin-bottom: 2px;
+}
+
+.grid-desc {
+  font-size: 12px;
+  color: var(--faint);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

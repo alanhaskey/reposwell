@@ -281,6 +281,14 @@ export class Store {
         PRIMARY KEY (day, period, language, full_name)
       );
 
+      -- GitHub 精选话题/集合的本地缓存（一天一刷）
+      CREATE TABLE IF NOT EXISTS curated (
+        kind        TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        fetched_at  TEXT NOT NULL,
+        PRIMARY KEY (kind)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -854,6 +862,46 @@ export class Store {
         return { table, rows: 0 };
       }
     });
+  }
+
+  getCurated<T>(kind: string, maxAgeMs: number): { items: T[]; fetchedAt: string } | null {
+    const row = this.db.prepare('SELECT payload_json, fetched_at FROM curated WHERE kind = ?').get(kind) as
+      | { payload_json: string; fetched_at: string }
+      | undefined;
+    if (!row) return null;
+    const age = Date.now() - Date.parse(row.fetched_at);
+    if (!Number.isFinite(age) || age > maxAgeMs) return null;
+    try {
+      return { items: JSON.parse(row.payload_json) as T[], fetchedAt: row.fetched_at };
+    } catch {
+      return null;
+    }
+  }
+
+  setCurated(kind: string, items: unknown): void {
+    this.db
+      .prepare(
+        `INSERT INTO curated (kind, payload_json, fetched_at) VALUES (?, ?, ?)
+         ON CONFLICT(kind) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at`,
+      )
+      .run(kind, JSON.stringify(items), new Date().toISOString());
+  }
+
+  /** 你标星仓库里出现最多的话题——比 GitHub 的通用推荐更贴你。 */
+  topicFrequency(limit = 12): { topic: string; count: number }[] {
+    const rows = this.db.prepare('SELECT topics_json FROM stars WHERE topics_json IS NOT NULL').all() as unknown as {
+      topics_json: string;
+    }[];
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      for (const t of safeParseArray(row.topics_json)) {
+        counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .map(([topic, count]) => ({ topic, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, limit);
   }
 
   getSetting(key: string): string | null {

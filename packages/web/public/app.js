@@ -54,6 +54,10 @@ const state = {
   readmeShowZh: false,
   translateLoading: false,
   trendMode: 'trending',
+  curatedTopics: null,
+  collections: null,
+  collectionDetail: null,
+  selectedCollection: '',
   language: '',
   topic: '',
   topicView: null,
@@ -1479,13 +1483,15 @@ function renderTrendHead(view) {
   const head = el('div', { class: 'trend-head' });
 
   const modeSeg = el('div', { class: 'seg' });
-  for (const [key, label] of [['trending', '趋势'], ['topic', '话题']]) {
+  for (const [key, label] of [['trending', '趋势'], ['topic', '话题'], ['explore', '探索']]) {
     modeSeg.append(el('button', {
       class: state.trendMode === key ? 'active' : '',
       text: label,
       onclick: () => {
         if (state.trendMode === key) return;
         state.trendMode = key;
+        state.collectionDetail = null;
+        state.topicView = null;
         render();
       },
     }));
@@ -1526,7 +1532,7 @@ function renderTrendHead(view) {
       text: '刷新',
       onclick: () => loadTrending(true),
     }));
-  } else {
+  } else if (state.trendMode === 'topic') {
     head.append(el('input', {
       class: 'filter topic-input',
       placeholder: '话题，如 rust',
@@ -1619,42 +1625,163 @@ function errorBox(message, retry) {
 }
 
 function renderTrending() {
-  const isTopic = state.trendMode === 'topic';
-  const view = isTopic ? state.topicView : state.trending;
-  const err = isTopic ? state.topicError : state.trendError;
-  const loading = isTopic ? state.topicLoading : state.trendLoading;
-
+  const mode = state.trendMode;
   const wrap = el('div', { class: 'detail' });
-  wrap.append(renderTrendHead(view));
 
-  if (err && !loading) {
-    wrap.append(errorBox(err, () => (isTopic ? loadTopic() : loadTrending(true))));
-  } else if (isTopic) {
-    if (loading) wrap.append(skeletonRows());
-    else if (!view) wrap.append(el('div', { class: 'empty', text: '输入话题后查看' }));
-    else {
-      if (view.notes?.length > 0) wrap.append(el('div', { class: 'hint', text: view.notes.join('；') }));
-      wrap.append(el('div', { class: 'trend-summary' },
-        `话题 ${view.topic} · ${view.items.length} 条`));
-      for (const row of renderRowList(view.items)) wrap.append(row);
-    }
-  } else if (!view) {
-    wrap.append(skeletonRows());
+  if (mode === 'topic') {
+    wrap.append(renderTrendHead(state.topicView));
+    renderTopicMode(wrap);
+  } else if (mode === 'explore') {
+    wrap.append(renderTrendHead(null));
+    renderExploreMode(wrap);
   } else {
-    wrap.append(renderTrendRows(view));
+    const view = state.trending;
+    wrap.append(renderTrendHead(view));
+    if (state.trendError && !state.trendLoading) {
+      wrap.append(errorBox(state.trendError, () => loadTrending(true)));
+    } else if (!view) {
+      wrap.append(skeletonRows());
+    } else {
+      wrap.append(renderTrendRows(view));
+    }
   }
 
   stage.replaceChildren(wrap);
+  meta.replaceChildren();
+}
 
-  meta.replaceChildren(
-    el('span', {
-      text: isTopic
-        ? (view ? `话题 · ${view.items.length} 条` : '话题')
-        : (view ? `${view.period}${state.language ? ' · ' + state.language : ''} · ${view.items.length} 条` : ''),
-    }),
-    el('span', { class: 'spacer' }),
-    el('span', { text: !isTopic && view?.batchAt ? relTime(view.batchAt) : '' }),
-  );
+/** 话题模式：没选话题时给推荐话题，选了就展示仓库列表。 */
+function renderTopicMode(wrap) {
+  const view = state.topicView;
+
+  if (state.topicError && !state.topicLoading) {
+    wrap.append(errorBox(state.topicError, () => loadTopic()));
+    return;
+  }
+
+  if (view) {
+    wrap.append(el('div', { class: 'trend-summary' },
+      el('span', { text: `话题 ${view.topic} · ${view.items.length} 条` }),
+      el('button', { class: 'ref', style: 'cursor:pointer;margin-left:10px', text: '返回推荐', onclick: () => { state.topicView = null; render(); } })));
+    if (view.notes?.length > 0) wrap.append(el('div', { class: 'hint', text: view.notes.join('；') }));
+    for (const row of renderRowList(view.items)) wrap.append(row);
+    return;
+  }
+
+  if (state.topicLoading) { wrap.append(skeletonRows()); return; }
+  if (!state.curatedTopics) { void loadCuratedTopics(); wrap.append(skeletonRows()); return; }
+
+  const curated = state.curatedTopics;
+
+  if (curated.mine?.length > 0) {
+    wrap.append(el('div', { class: 'section-head' },
+      el('h2', { text: '你常关注的话题' }),
+      el('span', { class: 'count', text: '来自你的标星仓库' })));
+    wrap.append(el('div', { class: 'chips' }, curated.mine.map((m) =>
+      el('button', {
+        class: 'chip-no',
+        style: 'cursor:pointer',
+        text: `${m.topic} ${m.count}`,
+        onclick: () => { state.topic = m.topic; loadTopic(); },
+      }))));
+  }
+
+  wrap.append(el('div', { class: 'section-head', style: 'margin-top:22px' },
+    el('h2', { text: 'GitHub 精选话题' }),
+    el('span', { class: 'count', text: `${curated.items.length} 个` })));
+  wrap.append(el('div', { class: 'grid' }, curated.items.map((t) =>
+    el('button', {
+      class: 'grid-item',
+      onclick: () => { state.topic = t.slug; loadTopic(); },
+    },
+      t.avatar ? el('img', { class: 'grid-avatar', src: t.avatar, alt: '', loading: 'lazy' }) : el('span', { class: 'grid-dot' }),
+      el('div', { class: 'grid-body' },
+        el('div', { class: 'grid-name', text: t.name }),
+        t.description ? el('div', { class: 'grid-desc', text: t.description }) : null,
+      ),
+    ))));
+}
+
+/** 探索模式：GitHub 编辑精选的集合。 */
+function renderExploreMode(wrap) {
+  if (state.collectionDetail) {
+    const d = state.collectionDetail;
+    wrap.append(el('div', { class: 'trend-summary' },
+      el('span', { text: `${state.selectedCollection} · ${d.items.length} 个仓库` }),
+      el('button', { class: 'ref', style: 'cursor:pointer;margin-left:10px', text: '返回集合', onclick: () => { state.collectionDetail = null; render(); } })));
+    for (const row of renderRowList(d.items.map((r, i) => ({
+      rank: i + 1,
+      fullName: r.fullName,
+      description: r.description,
+      tagline: r.tagline,
+      primaryLanguage: r.language,
+      stars: r.stars,
+      starsPeriod: null,
+      change: 'same',
+      prevRank: null,
+    })))) wrap.append(row);
+    return;
+  }
+
+  if (!state.collections) { void loadCollections(); wrap.append(skeletonRows()); return; }
+
+  wrap.append(el('div', { class: 'section-head' },
+    el('h2', { text: 'GitHub 精选集合' }),
+    el('span', { class: 'count', text: `${state.collections.items.length} 个` })));
+
+  wrap.append(el('div', { class: 'grid' }, state.collections.items.map((c) =>
+    el('button', {
+      class: 'grid-item',
+      onclick: () => loadCollection(c.slug),
+    },
+      c.avatar ? el('img', { class: 'grid-avatar', src: c.avatar, alt: '', loading: 'lazy' }) : el('span', { class: 'grid-dot' }),
+      el('div', { class: 'grid-body' },
+        el('div', { class: 'grid-name', text: c.name }),
+        c.description ? el('div', { class: 'grid-desc', text: c.description }) : null,
+      ),
+    ))));
+}
+
+async function loadCuratedTopics() {
+  try {
+    const res = await fetch('/api/v1/topics/curated');
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.curatedTopics = body;
+  } catch (err) {
+    state.topicError = err?.message ?? '推荐话题加载失败';
+  }
+  render();
+}
+
+async function loadCollections() {
+  try {
+    const res = await fetch('/api/v1/collections');
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.collections = body;
+  } catch (err) {
+    state.collections = { items: [], error: err?.message };
+  }
+  render();
+}
+
+async function loadCollection(slug) {
+  state.selectedCollection = slug;
+  state.collectionDetail = null;
+  setStatus('加载集合', true);
+  render();
+  try {
+    const res = await fetch(`/api/v1/collections/${encodeURIComponent(slug)}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.collectionDetail = body;
+    setStatus('');
+  } catch (err) {
+    state.collections = { items: [], error: err?.message };
+    setStatus('');
+  }
+  render();
 }
 
 async function loadTopic() {

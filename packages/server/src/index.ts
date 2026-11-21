@@ -9,7 +9,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance } from '@ga/core';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -164,6 +164,43 @@ export function buildServer(opts: ServerOptions = {}) {
       }
     },
   );
+
+  // GitHub 精选话题 + 你自己的高频话题（本地统计，零成本）
+  app.get('/api/v1/topics/curated', async (_req, reply) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return await getCuratedTopics(store);
+    } catch (err) {
+      reply.status(502).send({ error: { code: 'curated_failed', message: (err as Error).message } });
+      return null;
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get('/api/v1/collections', async (_req, reply) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return await getCollections(store);
+    } catch (err) {
+      reply.status(502).send({ error: { code: 'collections_failed', message: (err as Error).message } });
+      return null;
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Params: { slug: string } }>('/api/v1/collections/:slug', async (req, reply) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return await getCollection(store, req.params.slug, { taglineProvider: getLlm('tagline') });
+    } catch (err) {
+      reply.status(502).send({ error: { code: 'collection_failed', message: (err as Error).message } });
+      return null;
+    } finally {
+      store.close();
+    }
+  });
 
   app.get<{ Querystring: { name?: string; limit?: string } }>('/api/v1/topic', async (req, reply) => {
     const name = (req.query.name ?? '').trim();
