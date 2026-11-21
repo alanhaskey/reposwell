@@ -65,6 +65,19 @@ const state = {
   writeEnabled: false,
 };
 
+const SEARCH_PLACEHOLDER = '搜索项目，或输入 owner/repo';
+
+/**
+ * 当前仓库放进占位符，而不是写进输入框。
+ * 写进输入框的后果是：想搜别的必须先全选删除，多一步操作，还会让人误以为输入框是「地址栏」。
+ */
+function setCurrentTarget(repo) {
+  if (!input) return;
+  input.value = '';
+  const name = typeof repo === 'string' && repo ? repo : null;
+  input.placeholder = name ?? SEARCH_PLACEHOLDER;
+}
+
 const LANGUAGES = [
   ['', '全部语言'], ['typescript', 'TypeScript'], ['javascript', 'JavaScript'],
   ['python', 'Python'], ['rust', 'Rust'], ['go', 'Go'], ['java', 'Java'],
@@ -658,7 +671,7 @@ function renderBookmarks() {
     wrap.append(el('div', { class: 'srow' },
       el('button', {
         class: 'srow-main',
-        onclick: () => { setMode('repo'); input.value = it.fullName; load(it.fullName); },
+        onclick: () => { setMode('repo'); load(it.fullName); },
       },
         el('div', { class: 'tname', text: it.fullName }),
         el('div', { class: 'ttag', text: it.tagline ?? relTime(it.createdAt) }),
@@ -744,7 +757,7 @@ function renderStars() {
     wrap.append(el('div', { class: 'srow' },
       el('button', {
         class: 'srow-main',
-        onclick: () => { setMode('repo'); input.value = it.fullName; load(it.fullName); },
+        onclick: () => { setMode('repo'); load(it.fullName); },
       },
         el('div', { class: 'tname', text: it.fullName }),
         el('div', { class: 'ttag', text: it.tagline ?? it.description ?? '' }),
@@ -1068,7 +1081,6 @@ function renderRowList(items) {
     title: item.description ?? '',
     onclick: () => {
       setMode('repo');
-      input.value = item.fullName;
       load(item.fullName);
     },
   },
@@ -1304,7 +1316,6 @@ function renderInbox() {
         state.inboxOpen = false;
         renderInbox();
         setMode('repo');
-        input.value = item.full_name;
         load(item.full_name);
       },
     },
@@ -1521,7 +1532,6 @@ async function updateSuggest(raw) {
 function pickSuggest(index) {
   const item = state.suggest[index];
   if (!item) return;
-  input.value = item.fullName;
   closeSuggest();
   setMode('repo');
   load(item.fullName);
@@ -1583,6 +1593,10 @@ function loadView(repo, force) {
 }
 
 async function load(repo, opts = {}) {
+  // 立刻腾空输入框：用户点了候选项就该能马上输入下一个关键词，
+  // 不必等解析完成（占位符会在成功后被替换成新仓库名）。
+  if (input) input.value = '';
+
   // 切换到「另一个仓库」时必须先清屏走骨架屏：
   // 保留上一个仓库的内容会让人以为新仓库已经解析完了（同仓库刷新才保留）
   const currentName = state.view?.profile?.subject?.fullName;
@@ -1598,6 +1612,7 @@ async function load(repo, opts = {}) {
     state.error = null;
     state.loading = false;
     state.mode = 'repo';
+    setCurrentTarget(hit.view.profile.subject.fullName);
     setStatus('');
     render();
     revalidate(repo);
@@ -1619,6 +1634,7 @@ async function load(repo, opts = {}) {
     viewCache.set(repo, { view, at: Date.now() });
     viewCache.set(view.profile.subject.fullName, { view, at: Date.now() });
     if (opts.push !== false) pushRoute(view.profile.subject.fullName);
+    setCurrentTarget(view.profile.subject.fullName);
     setStatus('');
   } catch (err) {
     state.error = err?.message ?? '请求失败';
@@ -1682,7 +1698,6 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('popstate', () => {
     const repo = new URL(location.href).searchParams.get('repo');
     if (repo) {
-      input.value = repo;
       load(repo, { push: false });
     } else {
       state.view = null;
@@ -1828,7 +1843,7 @@ async function boot() {
   }
 
   if (initial) {
-    input.value = initial;
+    setCurrentTarget(initial);
     load(initial, { push: false });
     return;
   }
@@ -1837,7 +1852,7 @@ async function boot() {
   // 首屏不留白：自动打开最近一条，读的是本地缓存，不额外调用模型
   const first = (state.recent ?? [])[0];
   if (first) {
-    input.value = first.fullName;
+    setCurrentTarget(first.fullName);
     load(first.fullName, { push: false });
   }
 }

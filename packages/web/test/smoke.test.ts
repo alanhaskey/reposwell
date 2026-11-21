@@ -458,3 +458,29 @@ test('前端：聚焦空输入显示最近查看，输入后转为搜索结果',
   for (const fn of input.listeners['input'] ?? []) fn({});
   assert.match(node('#suggest').collectText(), /最近查看/, '清空后应回到最近查看');
 });
+
+
+test('前端：当前仓库放进占位符，输入框保持为空', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?placeholder=1`);
+  await flush();
+  await flush();
+
+  const input = node('#q');
+  assert.equal(input.value, '', '打开仓库后输入框应为空，否则想搜别的得先删除');
+  assert.match(
+    String((input as unknown as { placeholder?: string }).placeholder ?? ''),
+    /honojs\/hono/,
+    '当前仓库应显示为占位符',
+  );
+});
