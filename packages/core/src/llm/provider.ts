@@ -25,7 +25,7 @@ export interface LlmProvider {
    * 用 JSON 包一层会把换行/引号转义再转义，既费 token 又容易破坏 markdown。
    * 未实现时调用方应回退到 complete()。
    */
-  completeText?(req: LlmRequest): Promise<{ text: string; model: string }>;
+  completeText?(req: LlmRequest): Promise<{ text: string; model: string; tokensIn?: number; tokensOut?: number }>;
 }
 
 export class LlmError extends Error {

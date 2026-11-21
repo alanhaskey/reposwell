@@ -4,11 +4,12 @@
  */
 import Fastify from 'fastify';
 import { startScheduler } from './scheduler.ts';
+import { readConfig, makeProvider, maskSecret } from './config.ts';
 import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION } from '@ga/core';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -31,28 +32,6 @@ const inFlight = new Map<string, Promise<RepoView>>();
 /** 文件树很短命，放内存即可；不落库是为了避免大仓库的 tree 撑爆 SQLite。 */
 const treeCache = new Map<string, { at: number; value: unknown }>();
 const TREE_TTL_MS = 10 * 60 * 1000;
-
-function providerFromEnv(): LlmProvider | null {
-  return makeProvider(process.env['DEEPSEEK_MODEL']);
-}
-
-/**
- * 轻任务专用模型（中文一句话、话题摘要）。未配置时回落到主模型。
- * 判断类任务（值不值得用、能力、导读）永远用主模型——那部分质量不能拿便宜模型换。
- */
-function fastProviderFromEnv(): LlmProvider | null {
-  return makeProvider(process.env['DEEPSEEK_MODEL_FAST'] ?? process.env['DEEPSEEK_MODEL']);
-}
-
-function makeProvider(model: string | undefined): LlmProvider | null {
-  const apiKey = process.env['DEEPSEEK_API_KEY'];
-  if (!apiKey) return null;
-  return new DeepSeekProvider({
-    apiKey,
-    ...(process.env['DEEPSEEK_BASE_URL'] ? { baseUrl: process.env['DEEPSEEK_BASE_URL'] } : {}),
-    ...(model ? { model } : {}),
-  });
-}
 
 /**
  * 把 core 抛出的领域错误映射成可判定的 HTTP 语义。
@@ -81,8 +60,13 @@ export function buildServer(opts: ServerOptions = {}) {
     trustProxy: '127.0.0.1',
   });
 
-  const llm = opts.llm !== undefined ? opts.llm : providerFromEnv();
-  const token = opts.token ?? process.env['GITHUB_TOKEN'];
+  // 每次请求都重新读配置：设置页改完即时生效，不需要重启进程。
+  // opts.llm / opts.token 是测试注入，优先级最高。
+  const getToken = () => opts.token ?? readConfig().githubToken;
+  const getLlm = (task: string): LlmProvider | null => {
+    if (opts.llm !== undefined) return opts.llm;
+    return makeProvider(readConfig(), task);
+  };
 
   app.setErrorHandler((err: HttpError, _req, reply) => {
     const { status, code } = classify(err);
@@ -94,12 +78,74 @@ export function buildServer(opts: ServerOptions = {}) {
     index: ['index.html'],
   });
 
-  app.get('/api/v1/health', async () => ({
-    ok: true,
-    llm: llm ? llm.id : null,
-    githubAuthenticated: Boolean(token),
-    starWriteEnabled: process.env['GA_ALLOW_WRITE'] === '1',
-  }));
+  // ── 设置与用量 ────────────────────────────────────────────
+  app.get('/api/v1/settings', async () => {
+    const cfg = readConfig();
+    return {
+      llm: {
+        model: cfg.model,
+        modelFast: cfg.modelFast,
+        baseUrl: cfg.baseUrl,
+        keyConfigured: Boolean(cfg.apiKey),
+        keyMasked: maskSecret(cfg.apiKey),
+        origins: { apiKey: cfg.origins.apiKey, model: cfg.origins.model, baseUrl: cfg.origins.baseUrl },
+      },
+      github: {
+        tokenConfigured: Boolean(cfg.githubToken),
+        tokenMasked: maskSecret(cfg.githubToken),
+        origin: cfg.origins.githubToken,
+      },
+      allowWrite: cfg.allowWrite,
+    };
+  });
+
+  app.put<{ Body: Record<string, unknown> }>('/api/v1/settings', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const setText = (key: string, field: string) => {
+        if (!(field in body)) return;
+        const v = body[field];
+        if (typeof v !== 'string') return;
+        store.setSetting(key, v.trim());
+      };
+
+      setText('deepseek_api_key', 'deepseekApiKey');
+      setText('deepseek_model', 'deepseekModel');
+      setText('deepseek_model_fast', 'deepseekModelFast');
+      setText('deepseek_base_url', 'deepseekBaseUrl');
+      setText('github_token', 'githubToken');
+
+      if (typeof body['allowWrite'] === 'boolean') {
+        store.setSetting('allow_write', body['allowWrite'] ? '1' : '');
+      }
+
+      return { ok: true };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Querystring: { days?: string } }>('/api/v1/usage', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const days = Math.min(Math.max(Number(req.query.days ?? 30) || 30, 1), 365);
+      return store.usageSummary(days);
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get('/api/v1/health', async () => {
+    const cfg = readConfig();
+    return {
+      ok: true,
+      llm: cfg.model,
+      llmConfigured: Boolean(cfg.apiKey),
+      githubAuthenticated: Boolean(getToken()),
+      starWriteEnabled: cfg.allowWrite,
+    };
+  });
 
   app.get<{ Querystring: { period?: string; language?: string; refresh?: string } }>(
     '/api/v1/trending',
@@ -110,8 +156,8 @@ export function buildServer(opts: ServerOptions = {}) {
           period: toPeriod(req.query.period),
           language: req.query.language ?? '',
           refresh: req.query.refresh === '1',
-          token,
-          taglineProvider: llm,
+          token: getToken(),
+          taglineProvider: getLlm('tagline'),
         });
       } finally {
         store.close();
@@ -128,8 +174,8 @@ export function buildServer(opts: ServerOptions = {}) {
     const store = new Store(DEFAULT_DB_PATH);
     try {
       return await buildTopicView(store, name, {
-        token,
-        taglineProvider: llm,
+        token: getToken(),
+        taglineProvider: getLlm('tagline'),
         limit: Number(req.query.limit ?? 20) || 20,
       });
     } catch (err) {
@@ -146,7 +192,7 @@ export function buildServer(opts: ServerOptions = {}) {
     // 长度门槛由前端决定（中文单字有意义，英文单字母是噪音），服务端只挡空查询
     if (q === '') return { items: [] };
     try {
-      const items = await searchRepos(q, { token, limit: 8 });
+      const items = await searchRepos(q, { token: getToken(), limit: 8 });
       return { items };
     } catch (err) {
       reply.status(502).send({ error: { code: 'search_failed', message: (err as Error).message } });
@@ -161,13 +207,14 @@ export function buildServer(opts: ServerOptions = {}) {
       reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
       return null;
     }
-    if (!llm) {
+    const translator = getLlm('translate');
+    if (!translator) {
       reply.status(503).send({ error: { code: 'no_llm', message: '未配置模型，无法翻译' } });
       return null;
     }
 
     // llm: null 让 run 只做抓取（走缓存），不触发任何解析调用
-    const view = await run(target, { token, llm: null });
+    const view = await run(target, { token: getToken(), llm: null });
     if (!view.readme) {
       reply.status(404).send({ error: { code: 'no_readme', message: '该仓库没有 README' } });
       return null;
@@ -185,7 +232,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const cached = store.getTranslation(repoId, blobSha, TRANSLATE_PROMPT_VERSION);
       if (cached) return { text: cached.text, cached: true, model: cached.model };
 
-      const result = await translateMarkdown(view.readme.text, llm);
+      const result = await translateMarkdown(view.readme.text, translator);
 
       // 只有全部块都成功才缓存。半成品缓存下来会让用户永远看到中英混排，
       // 而且他以为「翻译好了」——不如不缓存，下次重试。
@@ -281,7 +328,7 @@ export function buildServer(opts: ServerOptions = {}) {
   app.post<{ Querystring: { taglines?: string } }>('/api/v1/stars/sync', async (req) => {
     const store = new Store(DEFAULT_DB_PATH);
     try {
-      const client = new GhClient({ token });
+      const client = new GhClient({ token: getToken() });
       const result = await syncStars(client, store);
 
       // 可选：顺手给前 N 个缺中文一句话的仓库补标签（用快模型，批量并行）
@@ -290,7 +337,7 @@ export function buildServer(opts: ServerOptions = {}) {
         const needles = store
           .listStars(wantTaglines)
           .map((it) => ({ fullName: it.fullName, description: it.description, primaryLanguage: it.language }));
-        await ensureTaglines(needles, { store, provider: llm });
+        await ensureTaglines(needles, { store, provider: getLlm('tagline') });
       }
 
       return result;
@@ -307,7 +354,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const items = store.listStars(limit);
       await ensureTaglines(
         items.map((it) => ({ fullName: it.fullName, description: it.description, primaryLanguage: it.language })),
-        { store, provider: llm },
+        { store, provider: getLlm('tagline') },
       );
       return { updated: items.length };
     } finally {
@@ -336,7 +383,7 @@ export function buildServer(opts: ServerOptions = {}) {
       handler: async (req, reply) => {
         const store = new Store(DEFAULT_DB_PATH);
         try {
-          const client = new GhClient({ token });
+          const client = new GhClient({ token: getToken() });
           const result = await setStar(
             client,
             store,
@@ -368,7 +415,7 @@ export function buildServer(opts: ServerOptions = {}) {
     }
 
     const { owner, name } = resolveTarget(target);
-    const client = new GhClient({ token });
+    const client = new GhClient({ token: getToken() });
     const repo = await client.getRepo(owner, name);
     const branch = repo.default_branch || 'main';
     const tree = await client.getTree(owner, name, branch);
@@ -402,7 +449,7 @@ export function buildServer(opts: ServerOptions = {}) {
     }
 
     const { owner, name } = resolveTarget(target);
-    const client = new GhClient({ token });
+    const client = new GhClient({ token: getToken() });
     const file = await client.getFileContent(owner, name, path, req.query.ref || 'HEAD');
 
     if (!file) {
@@ -567,8 +614,8 @@ export function buildServer(opts: ServerOptions = {}) {
     if (existing) return existing;
 
     const task = run(target, {
-      token,
-      llm,
+      token: getToken(),
+      llm: getLlm('analysis'),
       noCache: o.noCache,
       force: o.force,
       ...(o.onStage ? { onStage: o.onStage } : {}),
@@ -593,9 +640,10 @@ if (isMain) {
         app.log.info('调度器已禁用（GA_SCHEDULER=off）');
         return;
       }
+      // 调度器跑在请求之外，这里自己读配置（每次调用都重读，设置改了即时生效）
       startScheduler({
-        provider: fastProviderFromEnv(),
-        token: process.env['GITHUB_TOKEN'],
+        getProvider: () => makeProvider(readConfig(), 'tagline'),
+        getToken: () => readConfig().githubToken,
         log: (m) => app.log.info(m),
       });
     })

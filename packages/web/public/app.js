@@ -21,6 +21,7 @@ const bellEl = $('#bell');
 const bellCountEl = $('#bell-count');
 const inboxEl = $('#inbox');
 const suggestEl = $('#suggest');
+const settingsBtn = $('#settings-btn');
 
 /** 已看过的仓库在本地留住，二次点击立刻出结果，再后台静默刷新。 */
 const viewCache = new Map();
@@ -45,6 +46,9 @@ const state = {
   inboxOpen: false,
   tree: null,
   treeOpen: new Set(),
+  settings: null,
+  settingsSaving: false,
+  usage: null,
   readmeZh: new Map(),
   readmeShowZh: false,
   translateLoading: false,
@@ -1043,6 +1047,181 @@ async function toggleStar(fullName, starred) {
   }
 }
 
+// ── 设置 ────────────────────────────────────────────────────
+
+function field(label, input, hint) {
+  return el('label', { class: 'field' },
+    el('span', { class: 'field-label', text: label }),
+    el('span', { class: 'field-body' }, input, hint ? el('span', { class: 'field-hint', text: hint }) : null),
+  );
+}
+
+async function loadSettings() {
+  try {
+    const [s, u] = await Promise.all([
+      fetch('/api/v1/settings').then((r) => r.json()),
+      fetch('/api/v1/usage?days=30').then((r) => r.json()),
+    ]);
+    state.settings = s;
+    state.usage = u;
+  } catch (err) {
+    state.settings = { error: err?.message ?? '读取失败' };
+  }
+  render();
+}
+
+async function saveSettings(patch) {
+  state.settingsSaving = true;
+  render();
+  try {
+    const res = await fetch('/api/v1/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    }
+    toast('已保存');
+    await loadSettings();
+  } catch (err) {
+    toast(err?.message ?? '保存失败');
+    state.settingsSaving = false;
+    render();
+  }
+}
+
+function secretRow(current, placeholder, onSave, onClear) {
+  const input = el('input', {
+    class: 'field-input',
+    type: 'password',
+    placeholder: current ? `已配置 ${placeholder}` : '未配置',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  return el('div', { class: 'secret-row' },
+    input,
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '保存',
+      onclick: () => {
+        if (!input.value.trim()) {
+          toast('先填写再保存');
+          return;
+        }
+        onSave(input.value.trim());
+        input.value = '';
+      },
+    }),
+    current
+      ? el('button', { class: 'ref', style: 'cursor:pointer', text: '清除', onclick: onClear })
+      : null,
+  );
+}
+
+function renderUsage(usage) {
+  const box = el('div', { class: 'usage' });
+  if (!usage) return box;
+
+  const n = (v) => v.toLocaleString('zh-CN');
+  box.append(el('div', { class: 'usage-head' },
+    el('div', {},
+      el('div', { class: 'usage-num', text: n(usage.total.tokens) }),
+      el('div', { class: 'num-key', text: `近 30 天 tokens · ${usage.total.calls} 次调用` })),
+    el('div', {},
+      el('div', { class: 'usage-num', text: n(usage.today.tokens) }),
+      el('div', { class: 'num-key', text: '今日 tokens' })),
+  ));
+
+  if (usage.byTask.length > 0) {
+    box.append(el('div', { class: 'usage-block' },
+      el('div', { class: 'usage-label', text: '按任务' }),
+      ...usage.byTask.map((t) => el('div', { class: 'usage-row' },
+        el('span', { class: 'usage-key', text: TASK_LABEL[t.task] ?? t.task }),
+        el('span', { class: 'usage-val', text: `${n(t.tokens)} tokens · ${t.calls} 次` })))));
+  }
+
+  if (usage.byModel.length > 0) {
+    box.append(el('div', { class: 'usage-block' },
+      el('div', { class: 'usage-label', text: '按模型' }),
+      ...usage.byModel.map((m) => el('div', { class: 'usage-row' },
+        el('span', { class: 'usage-key mono', text: m.model }),
+        el('span', { class: 'usage-val', text: `${n(m.tokens)} tokens · ${m.calls} 次` })))));
+  }
+
+  if (usage.byDay.length > 1) {
+    const max = Math.max(...usage.byDay.map((d) => d.tokens), 1);
+    box.append(el('div', { class: 'usage-block' },
+      el('div', { class: 'usage-label', text: '按天' }),
+      el('div', { class: 'spark' }, usage.byDay.map((d) =>
+        el('span', {
+          class: 'spark-bar',
+          style: `height:${Math.max(2, Math.round((d.tokens / max) * 34))}px`,
+          title: `${d.day} · ${n(d.tokens)} tokens`,
+        })))));
+  }
+  return box;
+}
+
+const TASK_LABEL = { analysis: '解析', tagline: '中文一句话', translate: 'README 翻译' };
+
+function renderSettings() {
+  const cfg = state.settings;
+  const wrap = el('div', { class: 'detail' });
+
+  wrap.append(el('div', { class: 'section-head' }, el('h2', { text: '设置' })));
+
+  if (!cfg) {
+    wrap.append(skeletonRows());
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+  if (cfg.error) {
+    wrap.append(el('div', { class: 'notice', text: cfg.error }));
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+
+  // 模型
+  const llm = cfg.llm;
+  wrap.append(el('section', { class: 'section settings-block' },
+    el('div', { class: 'section-head' }, el('h2', { text: '模型' })),
+    field('API Key', secretRow(llm.keyConfigured, llm.keyMasked, (v) => saveSettings({ deepseekApiKey: v }), () => saveSettings({ deepseekApiKey: '' })),
+      llm.origins.apiKey === 'env' ? '当前来自 .env，保存后以界面为准' : '仅存本机数据库'),
+    field('接口地址', el('input', { class: 'field-input', value: llm.baseUrl, onchange: (e) => saveSettings({ deepseekBaseUrl: e.target.value }) }), '兼容 OpenAI 协议的地址'),
+    field('主模型', el('input', { class: 'field-input', value: llm.model, onchange: (e) => saveSettings({ deepseekModel: e.target.value }) }), '判断、能力、导读用它'),
+    field('快模型', el('input', { class: 'field-input', value: llm.modelFast, onchange: (e) => saveSettings({ deepseekModelFast: e.target.value }) }), '趋势/话题的中文一句话用它'),
+  ));
+
+  // GitHub
+  wrap.append(el('section', { class: 'section settings-block' },
+    el('div', { class: 'section-head' }, el('h2', { text: 'GitHub' })),
+    field('Token', secretRow(cfg.github.tokenConfigured, cfg.github.tokenMasked, (v) => saveSettings({ githubToken: v }), () => saveSettings({ githubToken: '' })),
+      cfg.github.origin === 'env' ? '当前来自 .env，保存后以界面为准' : '只读公开数据即可；标星需要 public_repo 或 repo'),
+    field('允许标星',
+      el('input', {
+        type: 'checkbox',
+        class: 'field-check',
+        ...(cfg.allowWrite ? { checked: 'checked' } : {}),
+        onchange: (e) => saveSettings({ allowWrite: Boolean(e.target.checked) }),
+      }),
+      '开启后本工具可以修改你账号的标星状态'),
+  ));
+
+  // 用量
+  wrap.append(el('section', { class: 'section settings-block' },
+    el('div', { class: 'section-head' }, el('h2', { text: '用量' })),
+    renderUsage(state.usage),
+  ));
+
+  stage.replaceChildren(wrap);
+  meta.replaceChildren(el('span', { text: state.settingsSaving ? '保存中…' : '设置即时生效，无需重启' }));
+}
+
 // ── 骨架 / 空态 ─────────────────────────────────────────────
 
 function renderSkeleton() {
@@ -1087,6 +1266,10 @@ function render() {
   }
   if (state.mode === 'bookmarks') {
     renderBookmarks();
+    return;
+  }
+  if (state.mode === 'settings') {
+    renderSettings();
     return;
   }
 
@@ -1144,12 +1327,41 @@ function renderMeta() {
   meta.append(el('button', { text: '重新解析', onclick: () => load(subject.fullName, { force: true }) }));
   meta.append(el('span', { class: 'spacer' }));
 
-  const p = view.brief?.provenance;
-  if (p) {
-    meta.append(el('span', { text: `${p.model ?? '?'} · ${p.cacheHit ? '缓存' : `${p.latencyMs ?? 0}ms`} · ${p.promptVersion}` }));
+  // 不再显示「模型 · 缓存 · prompt 版本」这类内部信息，改为用户真正关心的消耗
+  const cost = tokensForView(view);
+  if (cost.total > 0) {
+    meta.append(el('span', {
+      text: `${cost.total.toLocaleString('zh-CN')} tokens${cost.cached ? ' · 缓存' : ''}`,
+      title: cost.detail,
+    }));
+  } else if (cost.cached) {
+    meta.append(el('span', { text: '缓存命中' }));
   }
+
   meta.append(el('span', { text: relTime(view.profile.fetchedAt) }));
   if (subject.headSha) meta.append(el('span', { text: subject.headSha.slice(0, 7) }));
+}
+
+/** 本页这次解析消耗的 token：brief 与 README 导读各记一份，相加即为总量。 */
+function tokensForView(view) {
+  const parts = [];
+  const b = view.brief?.provenance;
+  const d = view.readme?.digest?.provenance;
+  if (b) parts.push({ label: '解析', p: b });
+  if (d) parts.push({ label: '导读', p: d });
+
+  let total = 0;
+  let cached = parts.length > 0;
+  const lines = [];
+
+  for (const { label, p } of parts) {
+    const t = (p.tokensIn ?? 0) + (p.tokensOut ?? 0);
+    total += t;
+    if (!p.cacheHit) cached = false;
+    lines.push(`${label} ${t.toLocaleString('zh-CN')} tokens（输入 ${p.tokensIn ?? 0} / 输出 ${p.tokensOut ?? 0}）`);
+  }
+
+  return { total, cached, detail: lines.join('\n') };
 }
 
 function setStatus(text, busy = false) {
@@ -1401,7 +1613,7 @@ async function loadTrending(refresh = false) {
   }
 }
 
-const MODES = new Set(['repo', 'trending', 'stars', 'bookmarks']);
+const MODES = new Set(['repo', 'trending', 'stars', 'bookmarks', 'settings']);
 
 function setMode(mode) {
   if (!MODES.has(mode)) return;
@@ -1410,11 +1622,11 @@ function setMode(mode) {
   updateNav();
   try {
     const u = new URL(location.href);
-    if (mode === 'trending') {
-      u.searchParams.delete('repo');
-      u.searchParams.set('view', 'trending');
-    } else {
+    if (mode === 'repo') {
       u.searchParams.delete('view');
+    } else {
+      u.searchParams.delete('repo');
+      u.searchParams.set('view', mode);
     }
     history.pushState({ mode }, '', u);
   } catch {
@@ -1424,6 +1636,7 @@ function setMode(mode) {
   if (mode === 'trending' && !state.trending) loadTrending();
   if (mode === 'stars' && !state.stars) loadStars();
   if (mode === 'bookmarks' && !state.bookmarks) loadBookmarks();
+  if (mode === 'settings') loadSettings();
 }
 
 function updateNav() {
@@ -1997,6 +2210,11 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   });
 }
 
+settingsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setMode(state.mode === 'settings' ? 'repo' : 'settings');
+});
+
 bellEl?.addEventListener('click', (e) => {
   e.stopPropagation();
   toggleInbox();
@@ -2056,6 +2274,13 @@ async function boot() {
   setTimeout(prefetchTrending, 400);
 
   await refreshRecent();
+
+  if (view === 'settings') {
+    state.mode = 'settings';
+    updateNav();
+    loadSettings();
+    return;
+  }
 
   if (view === 'trending') {
     state.mode = 'trending';

@@ -26,7 +26,7 @@ export class DeepSeekProvider implements LlmProvider {
   }
 
   /** 纯文本模式：同样走 chat/completions，但不加 response_format。 */
-  async completeText(req: LlmRequest): Promise<{ text: string; model: string }> {
+  async completeText(req: LlmRequest): Promise<{ text: string; model: string; tokensIn?: number; tokensOut?: number }> {
     const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${this.opts.apiKey}` },
@@ -42,10 +42,20 @@ export class DeepSeekProvider implements LlmProvider {
     });
 
     if (!res.ok) throw new LlmError(`翻译请求失败 HTTP ${res.status}`, res.status >= 500);
-    const body = (await res.json()) as { choices?: { message?: { content?: string } }[]; model?: string };
+    const body = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+      model?: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
     const text = body.choices?.[0]?.message?.content;
     if (!text) throw new LlmError('翻译返回空内容', true);
-    return { text, model: body.model ?? this.model };
+    const usage = (body as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage;
+    return {
+      text,
+      model: body.model ?? this.model,
+      ...(usage?.prompt_tokens !== undefined ? { tokensIn: usage.prompt_tokens } : {}),
+      ...(usage?.completion_tokens !== undefined ? { tokensOut: usage.completion_tokens } : {}),
+    };
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {

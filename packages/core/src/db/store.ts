@@ -218,6 +218,23 @@ export class Store {
         UNIQUE (repo_id, readme_blob_sha, prompt_version)
       );
 
+      -- 运行时配置。优先级：DB > .env。界面改的东西落这里，不必重启进程
+      CREATE TABLE IF NOT EXISTS settings (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- 每次模型调用的用量流水，用于统计
+      CREATE TABLE IF NOT EXISTS usage (
+        id         INTEGER PRIMARY KEY,
+        at         TEXT NOT NULL,
+        task       TEXT NOT NULL,
+        model      TEXT,
+        tokens_in  INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -623,6 +640,99 @@ export class Store {
       .prepare('SELECT full_name, created_at, note FROM bookmarks ORDER BY created_at DESC')
       .all() as unknown as { full_name: string; created_at: string; note: string | null }[];
     return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string | null): void {
+    if (value === null || value === '') {
+      this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(key, value, new Date().toISOString());
+  }
+
+  allSettings(): Record<string, string> {
+    const rows = this.db.prepare('SELECT key, value FROM settings').all() as unknown as { key: string; value: string }[];
+    return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  }
+
+  recordUsage(task: string, model: string | null, tokensIn: number, tokensOut: number): void {
+    if (!tokensIn && !tokensOut) return;
+    this.db
+      .prepare('INSERT INTO usage (at, task, model, tokens_in, tokens_out) VALUES (?, ?, ?, ?, ?)')
+      .run(new Date().toISOString(), task, model, tokensIn, tokensOut);
+  }
+
+  /** 用量汇总：总量、今日、按任务、按模型。 */
+  usageSummary(days = 30):
+    | {
+        total: { calls: number; tokensIn: number; tokensOut: number; tokens: number };
+        today: { calls: number; tokens: number };
+        byTask: { task: string; calls: number; tokens: number }[];
+        byModel: { model: string; calls: number; tokens: number }[];
+        byDay: { day: string; tokens: number }[];
+      }
+    | null {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    const agg = (where: string, param?: string) => {
+      const row = this.db
+        .prepare(
+          `SELECT COUNT(*) AS calls, COALESCE(SUM(tokens_in),0) AS tin, COALESCE(SUM(tokens_out),0) AS tout
+           FROM usage WHERE ${where}`,
+        )
+        .get(...(param ? [param] : [])) as { calls: number; tin: number; tout: number };
+      return { calls: row.calls, tokensIn: row.tin, tokensOut: row.tout, tokens: row.tin + row.tout };
+    };
+
+    const total = agg('at >= ?', since);
+    const today = agg('at >= ?', todayStart.toISOString());
+
+    const byTask = (
+      this.db
+        .prepare(
+          `SELECT task, COUNT(*) AS calls, COALESCE(SUM(tokens_in+tokens_out),0) AS tokens
+           FROM usage WHERE at >= ? GROUP BY task ORDER BY tokens DESC`,
+        )
+        .all(since) as unknown as { task: string; calls: number; tokens: number }[]
+    );
+
+    const byModel = (
+      this.db
+        .prepare(
+          `SELECT COALESCE(model,'(未知)') AS model, COUNT(*) AS calls, COALESCE(SUM(tokens_in+tokens_out),0) AS tokens
+           FROM usage WHERE at >= ? GROUP BY model ORDER BY tokens DESC`,
+        )
+        .all(since) as unknown as { model: string; calls: number; tokens: number }[]
+    );
+
+    const byDay = (
+      this.db
+        .prepare(
+          `SELECT substr(at,1,10) AS day, COALESCE(SUM(tokens_in+tokens_out),0) AS tokens
+           FROM usage WHERE at >= ? GROUP BY day ORDER BY day ASC`,
+        )
+        .all(since) as unknown as { day: string; tokens: number }[]
+    );
+
+    return {
+      total,
+      today: { calls: today.calls, tokens: today.tokens },
+      byTask,
+      byModel,
+      byDay,
+    };
   }
 
   countBookmarks(): number {

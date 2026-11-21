@@ -1801,3 +1801,122 @@ kbd {
 
 /* 折叠标题默认是 list-item，改成 flex 后需要显式撑开整行 */
 .md-wrap summary { width: 100%; }
+
+/* ── 设置页 ───────────────────────────────────────────── */
+.settings-block {
+  max-width: 760px;
+  margin-top: 24px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.field:last-child { border-bottom: 0; }
+
+.field-label {
+  font-size: 12.5px;
+  color: var(--dim);
+  padding-top: 5px;
+}
+
+.field-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.field-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg);
+  outline: none;
+}
+
+.field-input:focus { border-color: #b9c8e8; }
+
+.field-hint { font-size: 11.5px; color: var(--faint); }
+
+.field-check { width: 15px; height: 15px; margin-top: 4px; }
+
+.secret-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.secret-row .field-input { flex: 1; }
+
+/* ── 用量 ─────────────────────────────────────────────── */
+.usage {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 14px 16px;
+}
+
+.usage-head {
+  display: flex;
+  gap: 40px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.usage-num {
+  font-family: var(--mono);
+  font-size: 20px;
+  letter-spacing: -.02em;
+}
+
+.usage-block { margin-top: 12px; }
+
+.usage-label {
+  font-size: 10.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 5px;
+}
+
+.usage-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12.5px;
+  padding: 2px 0;
+  color: var(--dim);
+}
+
+.usage-key { color: var(--fg); }
+.usage-key.mono { font-family: var(--mono); font-size: 12px; }
+.usage-val { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+
+.spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 36px;
+  padding-top: 4px;
+}
+
+.spark-bar {
+  flex: 1;
+  min-width: 3px;
+  background: var(--line-strong);
+  border-radius: 2px 2px 0 0;
+  transition: background .12s;
+}
+
+.spark-bar:hover { background: var(--accent); }

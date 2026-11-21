@@ -144,6 +144,8 @@ const VIEW = {
       generatedAt: new Date().toISOString(),
       cacheHit: false,
       latencyMs: 1234,
+      tokensIn: 3000,
+      tokensOut: 1200,
     },
     content: {
       identity: {
@@ -173,7 +175,7 @@ const VIEW = {
     text: '# hono\n\n## Quick Start\n\n```bash\nnpm create hono\n```\n',
     digest: {
       schemaVersion: 'readme/1',
-      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString() },
+      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString(), tokensIn: 800, tokensOut: 200, cacheHit: false },
       sections: [
         { heading: 'Quick Start', ref: 'README.md#L40-L47', digest: '仅给出一条脚手架命令。', important: true },
         { heading: 'Features', ref: 'README.md#L1-L33', digest: '列出路由、轻量、多运行时等特性。', important: false },
@@ -336,7 +338,7 @@ const VIEW_ZH = {
     text: '# Commander.js 中文文档\n\n一个命令行接口的完整解决方案。\n',
     digest: {
       schemaVersion: 'readme/1',
-      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString() },
+      provenance: { status: 'ok', promptVersion: 'r2', generatedAt: new Date().toISOString(), tokensIn: 800, tokensOut: 200, cacheHit: false },
       sections: [{ heading: '安装', ref: null, digest: '一行 npm 安装命令。', important: true }],
     },
   },
@@ -698,6 +700,15 @@ function walk(node: unknown, visit: (n: any) => void): void {
   for (const child of n.children ?? []) walk(child, visit);
 }
 
+function collectInputValues(root: unknown): string[] {
+  const out: string[] = [];
+  walk(root, (n) => {
+    const v = n?.attrs?.value;
+    if (typeof v === 'string' && v !== '') out.push(v);
+  });
+  return out;
+}
+
 function collectHeadings(root: unknown): string[] {
   const out: string[] = [];
   walk(root, (n) => {
@@ -715,3 +726,76 @@ function findButtonByClass(root: unknown, cls: string): ((e: unknown) => void) |
   });
   return hit;
 }
+
+
+test('前端：底栏显示本次消耗的 token，且不再显示模型/prompt 版本', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?tokens=1`);
+  await flush();
+  await flush();
+
+  const metaText = node('#meta').collectText();
+  assert.match(metaText, /5,200 tokens/, `底栏应显示 3000+1200+800+200=5200 tokens，实际：${metaText}`);
+  assert.doesNotMatch(metaText, /brief-v/, '不应再显示 prompt 版本');
+  assert.doesNotMatch(metaText, /deepseek/, '不应再显示模型名');
+});
+
+test('前端：设置页渲染模型、GitHub、用量三块，密钥不回显明文', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=settings';
+
+  const SETTINGS = {
+    llm: {
+      model: 'deepseek-chat',
+      modelFast: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com',
+      keyConfigured: true,
+      keyMasked: 'sk-1…abcd',
+      origins: { apiKey: 'env', model: 'env', baseUrl: 'env' },
+    },
+    github: { tokenConfigured: true, tokenMasked: 'ghp_…wxyz', origin: 'env' },
+    allowWrite: true,
+  };
+  const USAGE = {
+    total: { calls: 12, tokensIn: 9000, tokensOut: 3000, tokens: 12000 },
+    today: { calls: 3, tokens: 2000 },
+    byTask: [{ task: 'analysis', calls: 2, tokens: 8000 }],
+    byModel: [{ model: 'deepseek-chat', calls: 12, tokens: 12000 }],
+    byDay: [{ day: '2026-11-20', tokens: 1000 }, { day: '2026-11-21', tokens: 2000 }],
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/settings')) return { ok: true, status: 200, json: async () => SETTINGS };
+    if (u.includes('/usage')) return { ok: true, status: 200, json: async () => USAGE };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?settings=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /模型/, `应有模型配置块，实际：${text.slice(0, 300)}`);
+  assert.match(text, /GitHub/, '应有 GitHub 配置块');
+  assert.match(text, /用量/, '应有用量块');
+  // 模型名在 <input value> 里，不在文本节点中，所以要读属性而不是 collectText
+  const values = collectInputValues(node('#stage'));
+  assert.ok(values.includes('deepseek-chat'), `应回填主模型，实际：${JSON.stringify(values)}`);
+  assert.ok(values.includes('deepseek-flash'), '应回填快模型');
+  assert.match(text, /12,000/, '应显示累计 token');
+  assert.match(text, /解析/, '应按任务归类');
+  assert.doesNotMatch(text, /sk-[a-zA-Z0-9]{20,}/, '绝不能把完整密钥渲染出来');
+});

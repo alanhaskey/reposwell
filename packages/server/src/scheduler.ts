@@ -12,9 +12,13 @@ import type { LlmProvider, TrendPeriod, TrendingView } from '@ga/core';
 import { postWebhook } from './webhook.ts';
 
 export interface SchedulerOptions {
-  /** 轻任务模型（一句话定位）。判断类不走这里。 */
-  provider?: LlmProvider | null;
-  token?: string | undefined;
+  /**
+   * 轻任务模型（一句话定位）的**取用函数**而不是实例。
+   * 用函数是为了让设置页改完 API key 后，下一轮调度就用新配置——
+   * 启动时把 provider 固定住会让改配置的人以为没生效。
+   */
+  getProvider?: () => LlmProvider | null;
+  getToken?: () => string;
   /** 日榜最短刷新间隔，默认 2 小时。 */
   dailyEveryMs?: number;
   /** 周榜最短刷新间隔，默认 6 小时。 */
@@ -69,8 +73,8 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
               const view = await buildTrendingView(s, {
                 period,
                 refresh: true,
-                token: opts.token,
-                taglineProvider: opts.provider ?? null,
+                token: opts.getToken?.(),
+                taglineProvider: opts.getProvider?.() ?? null,
               });
               const fresh = view.items.filter((i) => i.change === 'new').length;
               log(`${period} 已更新：${view.items.length} 条，新进 ${fresh}，掉出 ${view.dropped.length}`);
