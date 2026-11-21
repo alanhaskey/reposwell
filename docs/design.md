@@ -630,6 +630,18 @@ hono 被指出「Quick Start 只有一行命令」「正文多外链，仓库内
 - 未设置 `GA_ALLOW_WRITE=1` 时，点 Star 会明确提示原因，接口返回 403，而不是静默失败
 - 开启后每次写都落 `star_actions` 审计表
 
+**开启前先确认 token 范围**：经典 PAT 需要 `public_repo` 或 `repo`；只读的 token 即使开了开关
+也会 403。可以用 `GET /user` 的 `x-oauth-scopes` 响应头核对，不必猜。
+
+实测链路（净零验证：标星 → 核对 GitHub 侧 → 取消 → 核对已还原）：
+
+```
+PUT    /api/v1/stars/honojs/hono   → {"ok":true,"starred":true}
+GET    GitHub /user/starred/...    → 已标星 ✓
+DELETE /api/v1/stars/honojs/hono   → {"ok":true,"starred":false}
+GET    GitHub /user/starred/...    → 已取消（回到测试前状态）✓
+```
+
 ---
 
 ## 17. Phase 0 明确不做
