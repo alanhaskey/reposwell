@@ -9,6 +9,7 @@ import { fetchTrending, type TrendItem, type TrendPeriod } from '../github/trend
 import type { Store } from '../db/store.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import { ensureTaglines } from './tagline.ts';
+import { deriveHighlights, type Highlight, type HighlightOptions } from '../rules/highlights.ts';
 
 export type TrendChange = 'new' | 'up' | 'down' | 'same';
 
@@ -34,6 +35,8 @@ export interface TrendingView {
   /** 从上一批次掉出榜单的仓库——「掉出」往往比「新进」更值得看一眼。 */
   dropped: { fullName: string; prevRank: number }[];
   notes: string[];
+  /** 本次抓取新产生的提醒（只有真抓取时才可能有值）。 */
+  highlights: Highlight[];
 }
 
 export interface TrendingOptions {
@@ -43,6 +46,8 @@ export interface TrendingOptions {
   ttlMs?: number;
   token?: string | undefined;
   provider?: LlmProvider | null;
+  /** 通知筛选口径（阈值、条数）。 */
+  highlight?: HighlightOptions;
 }
 
 const DEFAULT_TREND_TTL_MS = 20 * 60 * 1000;
@@ -57,10 +62,13 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
   const ttl = opts.ttlMs ?? DEFAULT_TREND_TTL_MS;
   const stale = !latest || !Number.isFinite(ageMs) || ageMs > ttl;
 
+  let fetched = false;
+
   if (opts.refresh || stale) {
     try {
       const items = await fetchTrending({ period, language, token: opts.token });
       store.saveTrendBatch(period, language, items.map(toBatchItem));
+      fetched = true;
     } catch (err) {
       // 抓取失败不清空已有快照——用上一次的结果继续服务，并如实说明
       notes.push(`${(err as Error).message}${latest ? '；展示上一次成功抓取的快照' : ''}`);
@@ -70,7 +78,7 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
 
   const batch = store.latestTrendBatch(period, language);
   if (!batch) {
-    return { period, language, batchAt: null, previousAt: null, items: [], dropped: [], notes };
+    return { period, language, batchAt: null, previousAt: null, items: [], dropped: [], notes, highlights: [] };
   }
 
   const current = store.trendBatchRows(batch.batchId);
@@ -110,6 +118,34 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
   );
   for (const item of items) item.tagline = taglines.get(item.fullName) ?? null;
 
+  // 只在真正抓了新批次时生成提醒：读缓存不该反复打扰用户
+  let highlights: Highlight[] = [];
+  if (fetched) {
+    highlights = deriveHighlights(
+      items.map((i) => ({
+        fullName: i.fullName,
+        rank: i.rank,
+        starsPeriod: i.starsPeriod,
+        change: i.change,
+        tagline: i.tagline,
+      })),
+      period,
+      opts.highlight ?? {},
+    );
+    store.addNotifications(
+      highlights.map((h) => ({
+        kind: h.kind,
+        period: h.period,
+        fullName: h.fullName,
+        dedupeKey: h.dedupeKey,
+        rank: h.rank,
+        starsPeriod: h.starsPeriod,
+        tagline: h.tagline,
+        score: h.score,
+      })),
+    );
+  }
+
   return {
     period,
     language,
@@ -118,6 +154,7 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
     items,
     dropped,
     notes,
+    highlights,
   };
 }
 

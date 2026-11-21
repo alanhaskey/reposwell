@@ -4,6 +4,8 @@
  */
 import Fastify from 'fastify';
 import { startScheduler } from './scheduler.ts';
+import { buildRss } from './rss.ts';
+import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
 import { DeepSeekProvider, run, buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
@@ -99,6 +101,45 @@ export function buildServer(opts: ServerOptions = {}) {
       }
     },
   );
+
+  // ── 收件箱与订阅 ───────────────────────────────────────────
+  app.get<{ Querystring: { limit?: string } }>('/api/v1/inbox', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const limit = Math.min(Math.max(Number(req.query.limit ?? 30) || 30, 1), 100);
+      return { unread: store.unreadCount(), items: store.listNotifications(limit) };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.post('/api/v1/inbox/read', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return { marked: store.markAllRead() };
+    } finally {
+      store.close();
+    }
+  });
+
+  // RSS：零配置的推送通道，任何阅读器都能订阅
+  app.get('/api/v1/feed.xml', async (req, reply) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listNotifications(60);
+      const base = process.env['GA_PUBLIC_URL'] ?? `http://127.0.0.1:${process.env['GA_PORT'] ?? 8787}`;
+      const xml = buildRss(items, {
+        title: 'ga · GitHub 热门动态',
+        link: base,
+        selfUrl: `${base}/api/v1/feed.xml`,
+        description: 'GitHub Trending 新进榜与涨幅异常，中文一句话定位',
+      });
+      reply.header('content-type', 'application/rss+xml; charset=utf-8');
+      return xml;
+    } finally {
+      store.close();
+    }
+  });
 
   // 空态数据源：没有它，首屏就是一张白纸——这是设计稿里写明了却没实现的空态。
   app.get('/api/v1/recent', async () => {

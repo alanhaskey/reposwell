@@ -13,6 +13,19 @@ import { dirname } from 'node:path';
 import type { Brief, BriefStatus, Profile } from '../types/domain.ts';
 import { FETCH_CACHE_VERSION } from '../config.ts';
 
+export interface NotificationRow {
+  id: number;
+  created_at: string;
+  kind: string;
+  period: string;
+  full_name: string;
+  rank: number | null;
+  stars_period: number | null;
+  tagline: string | null;
+  score: number;
+  read_at: string | null;
+}
+
 export interface TrendRow {
   rank: number;
   full_name: string;
@@ -124,7 +137,23 @@ export class Store {
         created_at TEXT NOT NULL
       );
 
+      -- 通知收件箱。dedupe_key 保证同一仓库同一类型一天只提醒一次
+      CREATE TABLE IF NOT EXISTS notifications (
+        id           INTEGER PRIMARY KEY,
+        created_at   TEXT NOT NULL,
+        kind         TEXT NOT NULL,
+        period       TEXT NOT NULL,
+        full_name    TEXT NOT NULL,
+        dedupe_key   TEXT NOT NULL UNIQUE,
+        rank         INTEGER,
+        stars_period INTEGER,
+        tagline      TEXT,
+        score        REAL NOT NULL,
+        read_at      TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_trend_batch ON trend_snapshots(period, language, taken_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_readme  ON briefs(repo_id, readme_blob_sha, prompt_version);
@@ -339,6 +368,55 @@ export class Store {
       )
       .get(period, language, before) as { batch_id: string; taken_at: string } | undefined;
     return row ? { batchId: row.batch_id, takenAt: row.taken_at } : null;
+  }
+
+  /**
+   * 写入通知，按 dedupe_key 去重。返回真正新增的条数——
+   * 重复触发（手动刷新、调度器、重启后补跑）不该制造重复提醒。
+   */
+  addNotifications(
+    items: readonly {
+      kind: string;
+      period: string;
+      fullName: string;
+      dedupeKey: string;
+      rank: number | null;
+      starsPeriod: number | null;
+      tagline: string | null;
+      score: number;
+    }[],
+  ): number {
+    const stmt = this.db.prepare(
+      `INSERT OR IGNORE INTO notifications
+         (created_at, kind, period, full_name, dedupe_key, rank, stars_period, tagline, score)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const now = new Date().toISOString();
+    let added = 0;
+    for (const item of items) {
+      const res = stmt.run(now, item.kind, item.period, item.fullName, item.dedupeKey, item.rank, item.starsPeriod, item.tagline, item.score);
+      added += Number(res.changes ?? 0);
+    }
+    return added;
+  }
+
+  listNotifications(limit = 30): NotificationRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, created_at, kind, period, full_name, rank, stars_period, tagline, score, read_at
+         FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as NotificationRow[];
+  }
+
+  unreadCount(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE read_at IS NULL').get() as { n: number };
+    return row.n;
+  }
+
+  markAllRead(): number {
+    const res = this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL').run(new Date().toISOString());
+    return Number(res.changes ?? 0);
   }
 
   getTagline(fullName: string, srcHash: string): string | null {

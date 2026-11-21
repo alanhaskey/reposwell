@@ -8,7 +8,8 @@
  * 这样进程重启、手动刷新、定时触发三种来源不会互相打架。
  */
 import { buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
-import type { LlmProvider, TrendPeriod } from '@ga/core';
+import type { LlmProvider, TrendPeriod, TrendingView } from '@ga/core';
+import { postWebhook } from './webhook.ts';
 
 export interface SchedulerOptions {
   provider?: LlmProvider | null;
@@ -72,6 +73,11 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
               });
               const fresh = view.items.filter((i) => i.change === 'new').length;
               log(`${period} 已更新：${view.items.length} 条，新进 ${fresh}，掉出 ${view.dropped.length}`);
+
+              if (view.highlights.length > 0) {
+                log(`产生 ${view.highlights.length} 条提醒：${view.highlights.map((h) => h.fullName).join(', ')}`);
+                await deliver(period, view);
+              }
             } catch (err) {
               log(`${period} 抓取失败：${(err as Error).message}`);
             } finally {
@@ -85,6 +91,26 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
     } finally {
       inFlight = false;
     }
+  };
+
+  /** Webhook 是外部通道，失败只记录，不重试也不影响站内收件箱。 */
+  const deliver = async (period: TrendPeriod, view: TrendingView) => {
+    const url = process.env['GA_WEBHOOK_URL'];
+    if (!url) return;
+    const res = await postWebhook(url, {
+      event: 'trending_highlights',
+      period,
+      at: view.batchAt ?? new Date().toISOString(),
+      items: view.highlights.map((h) => ({
+        kind: h.kind,
+        repo: h.fullName,
+        rank: h.rank,
+        starsPeriod: h.starsPeriod,
+        tagline: h.tagline,
+        url: `https://github.com/${h.fullName}`,
+      })),
+    });
+    log(res.ok ? 'Webhook 已投递' : `Webhook 投递失败：${res.error}`);
   };
 
   const timer = setInterval(() => {

@@ -6,6 +6,9 @@ export type { TrendingView, TrendingRow, TrendChange, TrendingOptions } from './
 export { fetchTrending, parseTrending } from './github/trending.ts';
 export type { TrendItem, TrendPeriod } from './github/trending.ts';
 export { ensureTaglines } from './pipeline/tagline.ts';
+export { deriveHighlights, dayKey } from './rules/highlights.ts';
+export type { Highlight, HighlightKind, HighlightOptions } from './rules/highlights.ts';
+export type { NotificationRow } from './db/store.ts';
 export type { ProfileBuildResult } from './pipeline/profile.ts';
 export { analyze } from './pipeline/analyze.ts';
 export { Store } from './db/store.ts';

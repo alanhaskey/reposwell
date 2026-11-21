@@ -945,3 +945,147 @@ kbd {
 
 /* bug：details 折叠时 summary 与内容间距过大 */
 .md-wrap[open] summary { margin-bottom: 10px; }
+
+/* ── 提醒铃与收件箱 ───────────────────────────────────── */
+.bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  transition: color .12s, background .12s, border-color .12s;
+}
+
+.bell:hover { color: var(--fg); background: var(--surface-2); }
+.bell.has-unread { color: var(--fg); }
+
+.bell-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--skip);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.inbox {
+  position: fixed;
+  top: 54px;
+  right: 18px;
+  z-index: 50;
+  width: min(420px, calc(100vw - 36px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(20, 20, 25, .14);
+  padding: 6px;
+  animation: rise .16s ease-out;
+}
+
+.inbox-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.inbox-head h3 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: .08em;
+  color: var(--faint);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.inbox-head .spacer { flex: 1; }
+
+.inbox-head a, .inbox-head button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.inbox-head a:hover, .inbox-head button:hover { color: var(--fg); }
+
+.nitem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 9px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: background .1s;
+}
+
+.nitem:hover { background: var(--surface-2); }
+
+.nitem-top {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.nkind { font-weight: 600; }
+.nkind.new_entrant { color: var(--worth); }
+.nkind.surge { color: var(--watch); }
+
+.nname {
+  font-size: 12.5px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nstars { color: var(--dim); }
+
+.nline {
+  font-size: 12.5px;
+  color: var(--dim);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ntime {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.inbox-empty {
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 12.5px;
+}

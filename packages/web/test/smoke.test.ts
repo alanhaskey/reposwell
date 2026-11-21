@@ -335,3 +335,53 @@ test('前端：中文 README 要内联渲染原文，不能只留一条跳转链
   assert.match(text, /安装/, 'README 的标题应被 markdown 渲染成结构');
   assert.match(text, /已跳过解析/, '跳过解析的原因要说明');
 });
+
+
+const INBOX = {
+  unread: 3,
+  items: [
+    {
+      id: 1,
+      created_at: new Date().toISOString(),
+      kind: 'new_entrant',
+      period: 'daily',
+      full_name: 'elementalsouls/Claude-BugHunter',
+      rank: 2,
+      stars_period: 500,
+      tagline: '漏洞挖掘技能包，供安全测试者',
+      score: 700,
+      read_at: null,
+    },
+  ],
+};
+
+test('前端：有未读提醒时铃铛显示角标，展开后能看到条目', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox/read')) return { ok: true, status: 200, json: async () => ({ marked: 3 }) };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => INBOX };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?inbox=1`);
+  await flush();
+  await flush();
+
+  const count = node('#bell-count');
+  assert.equal(count.hidden, false, '有未读时角标必须可见');
+  assert.equal(count.textContent, '3', `角标应显示未读数，实际「${count.textContent}」`);
+
+  const bell = node('#bell');
+  for (const fn of bell.listeners['click'] ?? []) fn({ stopPropagation: () => {} });
+  await flush();
+
+  const inboxText = node('#inbox').collectText();
+  assert.match(inboxText, /Claude-BugHunter/, '展开后应列出提醒条目');
+  assert.match(inboxText, /新进榜/, '提醒类型应中文化');
+  assert.match(inboxText, /漏洞挖掘技能包/, '应带中文一句话');
+});

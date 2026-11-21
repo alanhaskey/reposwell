@@ -19,6 +19,9 @@ const statusEl = $('#status');
 const form = $('#search');
 const input = $('#q');
 const toastEl = $('#toast');
+const bellEl = $('#bell');
+const bellCountEl = $('#bell-count');
+const inboxEl = $('#inbox');
 
 /** 已看过的仓库在本地留住，二次点击立刻出结果，再后台静默刷新。 */
 const viewCache = new Map();
@@ -40,6 +43,8 @@ const state = {
   trendError: null,
   period: 'daily',
   trendRefresh: false,
+  inbox: null,
+  inboxOpen: false,
 };
 
 const STAGE_LABEL = {
@@ -636,6 +641,8 @@ async function loadTrending(refresh = false) {
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     state.trending = body;
     setStatus('');
+    // 抓取可能产生新提醒，顺手刷新角标
+    refreshInbox();
   } catch (err) {
     state.trendError = err?.message ?? '抓取失败';
     setStatus('');
@@ -672,6 +679,92 @@ function updateNav() {
   }
 }
 
+// ── 收件箱 ──────────────────────────────────────────────────
+
+const KIND_TEXT = { new_entrant: '新进榜', surge: '涨幅异常' };
+
+function renderBell() {
+  if (!bellCountEl || !bellEl) return;
+  const unread = state.inbox?.unread ?? 0;
+  bellCountEl.textContent = unread > 99 ? '99+' : String(unread);
+  bellCountEl.hidden = unread === 0;
+  bellEl.classList?.toggle('has-unread', unread > 0);
+}
+
+function renderInbox() {
+  if (!inboxEl) return;
+  inboxEl.hidden = !state.inboxOpen;
+  if (!state.inboxOpen) return;
+
+  inboxEl.replaceChildren();
+
+  const head = el('div', { class: 'inbox-head' },
+    el('h3', { text: '提醒' }),
+    el('span', { class: 'spacer' }),
+    el('a', { href: '/api/v1/feed.xml', target: '_blank', rel: 'noreferrer', text: 'RSS' }),
+    el('button', { text: '全部已读', onclick: markInboxRead }),
+  );
+  inboxEl.append(head);
+
+  const items = state.inbox?.items ?? [];
+  if (items.length === 0) {
+    inboxEl.append(el('div', { class: 'inbox-empty', text: '还没有提醒' }));
+    return;
+  }
+
+  for (const item of items) {
+    const kindText = KIND_TEXT[item.kind] ?? item.kind;
+    inboxEl.append(el('button', {
+      class: 'nitem',
+      onclick: () => {
+        state.inboxOpen = false;
+        renderInbox();
+        setMode('repo');
+        input.value = item.full_name;
+        load(item.full_name);
+      },
+    },
+      el('div', { class: 'nitem-top' },
+        el('span', { class: `nkind ${item.kind}`, text: kindText }),
+        el('span', { class: 'nnname' , text: item.full_name }),
+        item.stars_period !== null ? el('span', { class: 'nstars', text: `+${item.stars_period}` }) : null,
+        el('span', { class: 'spacer', style: 'flex:1' }),
+        el('span', { class: 'ntime', text: relTime(item.created_at) }),
+      ),
+      item.tagline ? el('div', { class: 'nline', text: item.tagline }) : null,
+    ));
+  }
+}
+
+async function refreshInbox() {
+  try {
+    const res = await fetch('/api/v1/inbox');
+    if (!res.ok) return;
+    state.inbox = await res.json();
+  } catch {
+    return;
+  }
+  renderBell();
+  if (state.inboxOpen) renderInbox();
+}
+
+async function markInboxRead() {
+  try {
+    await fetch('/api/v1/inbox/read', { method: 'POST' });
+  } catch {
+    // 标记失败不阻塞界面
+  }
+  if (state.inbox) state.inbox.unread = 0;
+  renderBell();
+}
+
+function toggleInbox() {
+  state.inboxOpen = !state.inboxOpen;
+  renderInbox();
+  // 打开即视为已读：否则角标会一直挂着，用户以为没看过
+  if (state.inboxOpen && (state.inbox?.unread ?? 0) > 0) markInboxRead();
+}
+
 // ── Toast ───────────────────────────────────────────────────
 
 let toastTimer;
@@ -683,6 +776,7 @@ function toast(message) {
   toastTimer = setTimeout(() => {
     toastEl.hidden = true;
   }, 1900);
+  toastTimer?.unref?.();
 }
 
 // ── 复制为 Markdown ─────────────────────────────────────────
@@ -915,6 +1009,21 @@ form?.addEventListener('submit', (e) => {
   load(target);
 });
 
+bellEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleInbox();
+});
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('click', (e) => {
+    if (!state.inboxOpen) return;
+    const target = e.target;
+    if (inboxEl?.contains?.(target) || bellEl?.contains?.(target)) return;
+    state.inboxOpen = false;
+    renderInbox();
+  });
+}
+
 filterEl?.addEventListener('input', () => {
   state.filter = filterEl.value;
   renderSidebar();
@@ -953,21 +1062,31 @@ async function boot() {
     btn.addEventListener?.('click', () => setMode(btn.dataset?.mode === 'trending' ? 'trending' : 'repo'));
   }
 
+  // 与落在哪个视图无关的全局初始化——
+  // 早期版本把这段放在 boot 末尾，结果从 ?repo= 链接进入时提醒轮询和趋势预热都不启动。
+  refreshInbox();
+  // unref：浏览器里 setInterval 返回数字（可选调用即跳过），Node 里返回 Timeout，
+  // 不 unref 会让测试进程永远不退出。
+  const inboxTimer = setInterval(refreshInbox, 60_000);
+  inboxTimer?.unref?.();
+  setTimeout(prefetchTrending, 400);
+
+  await refreshRecent();
+
   if (view === 'trending') {
     state.mode = 'trending';
     if (period === 'weekly' || period === 'monthly') state.period = period;
     updateNav();
-    await refreshRecent();
     loadTrending();
     return;
   }
 
-  await refreshRecent();
   if (initial) {
     input.value = initial;
     load(initial, { push: false });
     return;
   }
+
   render();
   // 首屏不留白：自动打开最近一条，读的是本地缓存，不额外调用模型
   const first = (state.recent ?? [])[0];
@@ -975,8 +1094,7 @@ async function boot() {
     input.value = first.fullName;
     load(first.fullName, { push: false });
   }
-  // 趋势预加载：切换视图时不必等网络
-  setTimeout(prefetchTrending, 400);
 }
+
 
 boot();
