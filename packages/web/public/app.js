@@ -1901,13 +1901,9 @@ async function boot() {
     return;
   }
 
+  // 不自动打开任何仓库：首屏给空态 + 搜索入口即可。
+  // 「最近查看」在聚焦搜索框时出现，看哪个由用户决定，不替用户做主。
   render();
-  // 首屏不留白：自动打开最近一条，读的是本地缓存，不额外调用模型
-  const first = (state.recent ?? [])[0];
-  if (first) {
-    setCurrentTarget(first.fullName);
-    load(first.fullName, { push: false });
-  }
 }
 
 

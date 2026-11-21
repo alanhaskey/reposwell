@@ -219,29 +219,20 @@ class FakeEventSource {
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
-test('前端：首屏自动打开最近一条，页面必须有内容', async () => {
+test('前端：首屏为空态，不擅自打开任何仓库', async () => {
   await import(new URL('../public/app.js', import.meta.url).href);
   await flush();
   await flush();
 
   const stageText = node('#stage').collectText();
-  assert.ok(stageText.length > 0, '首屏 stage 为空——用户看到的就是空白页');
-  assert.ok(seen.some((u) => u.includes('/recent')), '首屏应当拉取最近解析记录');
-  assert.match(stageText, /honojs\/hono|极简 Web 框架/, `首屏应展示真实内容，实际：${stageText.slice(0, 120)}`);
-  assert.match(stageText, /构建于网页标准之上的轻量框架/, '「关于」应作为副标题出现');
-  assert.match(stageText, /33\.0k/, '首屏应展示 star 数');
-  assert.match(stageText, /typescript/, '主题标签应展示');
-  assert.match(stageText, /证据充分/, '置信度应翻译成可行动的「证据充分」');
-  assert.match(stageText, /MIT/, '协议徽标应渲染');
-  assert.match(stageText, /信息密度偏低/, 'README 导读总结必须渲染');
-  assert.match(stageText, /Quick Start 只有一行命令/, 'README 质量缺陷必须渲染');
-  assert.match(stageText, /路由示意/, 'README 图片应进入图集');
-
-  assert.ok(FakeEventSource.all.length > 0, '应当用 SSE 获取真实阶段进度');
-  assert.ok(
-    FakeEventSource.all.every((es) => es.closed),
-    '连接在拿到结果后必须关闭，否则会泄漏',
+  assert.ok(stageText.length > 0, '首屏为空态，但必须有提示文字而不是白纸');
+  assert.match(stageText, /owner\/repo/, '空态应提示可输入 owner/repo');
+  assert.equal(
+    FakeEventSource.all.length,
+    0,
+    '没有指定仓库时不应自动解析任何仓库（用户没选，就不替他选）',
   );
+  assert.ok(seen.some((u) => u.includes('/recent')), '仍应预取最近查看，供搜索框聚焦时使用');
 });
 
 test('前端：输入非法目标时不发请求，直接给出可读提示', async () => {
