@@ -1728,23 +1728,13 @@ kbd {
   border-radius: var(--radius);
 }
 
+/* 单栏满宽。字号略放大、行高略放宽，弥补行长带来的阅读压力 */
 .summary-text {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.9;
+  font-size: 14.5px;
+  line-height: 2;
   color: var(--fg);
-}
-
-/* 长段落双栏：满宽卡片里单行会拉得太长，限宽又会留出半屏空白 */
-.summary-text.is-multi {
-  column-count: 2;
-  column-gap: 40px;
-  orphans: 2;
-  widows: 2;
-}
-
-@media (max-width: 900px) {
-  .summary-text.is-multi { column-count: 1; }
+  letter-spacing: .002em;
 }
 
 /* 同类可点 */

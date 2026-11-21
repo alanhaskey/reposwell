@@ -292,12 +292,10 @@ function renderVerdict(brief, profile) {
 function renderSummary(brief) {
   const text = brief.content.identity.summary;
   if (!text) return null;
-  // 长段落用双栏：既填满卡片宽度，每行又保持在可读长度内。
-  // 早期给段落加 max-width 限宽，结果满宽卡片右半边是空的，看起来像渲染坏了。
-  const wide = text.length > 120;
+  // 单栏满宽：限宽会在满宽卡片里留出半屏空白，双栏又像报纸，都不如直接铺满
   return el('section', { class: 'summary-block' },
     el('div', { class: 'section-head' }, el('h2', { text: '项目介绍' })),
-    el('p', { class: `summary-text${wide ? ' is-multi' : ''}`, text }),
+    el('p', { class: 'summary-text', text }),
   );
 }
 
