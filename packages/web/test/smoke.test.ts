@@ -650,3 +650,68 @@ test('前端：发布产物的体积会进位到 MB/GB，而不是一律显示 K
   assert.match(text, /1 KB/, '1KB 应显示为 1 KB');
   assert.doesNotMatch(text, /3096KB/, '不应再出现未进位的 KB 原值');
 });
+
+
+test('前端：译文模式下标题仍保留原文锚点，目录照样能跳', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  // 译文把 Quick Start 翻成了「快速开始」，但锚点必须还原成原文标题
+  const TRANSLATED = '# hono\n\n## 快速开始\n\n```bash\nnpm create hono\n```\n';
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes('/translate')) return { ok: true, status: 200, json: async () => ({ text: TRANSLATED, cached: false }) };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?alias=1`);
+  await flush();
+  await flush();
+
+  const headings = collectHeadings(node('#stage'));
+  assert.ok(headings.includes('Quick Start'), `原文标题应作为锚点保留，实际：${JSON.stringify(headings)}`);
+
+  // 点击「译成中文」
+  const translateBtn = findButtonByClass(node('#stage'), 'translate-btn');
+  assert.ok(translateBtn, '应存在翻译按钮');
+  translateBtn({ preventDefault() {}, stopPropagation() {} });
+  await flush();
+  await flush();
+
+  const after = node('#stage').collectText();
+  assert.match(after, /快速开始/, '应显示译文标题');
+
+  const headingsAfter = collectHeadings(node('#stage'));
+  assert.ok(
+    headingsAfter.includes('Quick Start'),
+    `译文模式下锚点仍应是原文标题，否则目录跳不动。实际：${JSON.stringify(headingsAfter)}`,
+  );
+});
+
+function walk(node: unknown, visit: (n: any) => void): void {
+  const n = node as { children?: unknown[] };
+  visit(n);
+  for (const child of n.children ?? []) walk(child, visit);
+}
+
+function collectHeadings(root: unknown): string[] {
+  const out: string[] = [];
+  walk(root, (n) => {
+    const h = n?.dataset?.heading;
+    if (typeof h === 'string') out.push(h);
+  });
+  return out;
+}
+
+function findButtonByClass(root: unknown, cls: string): ((e: unknown) => void) | null {
+  let hit: ((e: unknown) => void) | null = null;
+  walk(root, (n) => {
+    if (hit) return;
+    if (String(n?.className ?? '').includes(cls)) hit = n.listeners?.['click']?.[0] ?? null;
+  });
+  return hit;
+}

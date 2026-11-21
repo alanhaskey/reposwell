@@ -622,16 +622,21 @@ function renderReadmeSection(readme, subject) {
   const section = el('section', { class: 'section readme-section' },
     el('div', { class: 'section-head' },
       el('h2', { text: 'README' }),
-      el('span', { class: 'count', text: showZh ? `${readme.path} · 译文` : readme.path }),
-      el('span', { style: 'flex:1' }),
-      readme.lang === 'zh'
-        ? null
-        : el('button', {
-            class: 'ref',
-            style: 'cursor:pointer',
-            text: state.translateLoading ? '翻译中…' : (showZh ? '看原文' : '译成中文'),
-            onclick: () => toggleTranslation(target),
-          })));
+      el('span', { class: 'count', text: showZh ? `${readme.path} · 译文` : readme.path })));
+
+  // 翻译开关贴在「原文」旁边：它改变的就是下面这块内容，
+  // 放到版块标题右侧会让人以为它影响整个页面。
+  const translateBtn = readme.lang === 'zh'
+    ? null
+    : el('button', {
+        class: 'ref translate-btn',
+        text: state.translateLoading ? '翻译中…' : (showZh ? '看原文' : '译成中文'),
+        onclick: (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleTranslation(target);
+        },
+      });
 
   // 这里只做「章节导航 + 原文」，不再评价文档写得好不好——
   // 读者要的是项目信息，不是对文档的评分。
@@ -661,9 +666,12 @@ function renderReadmeSection(readme, subject) {
         img.alt ? el('figcaption', { text: img.alt }) : null))));
   }
 
-  // 译文与原文共用同一套渲染：翻译 prompt 要求保留 markdown 结构
+  // 译文与原文共用同一套渲染：翻译 prompt 要求保留 markdown 结构。
+  // 标题会被翻译，所以按顺序建立「译文标题 → 原文标题」的映射，
+  // 否则目录里存的英文标题在译文里找不到对应节点，点击就跳不动了。
   const bodyText = showZh ? state.readmeZh.get(target) : readme.text;
-  readmeMdEl = el('div', { class: 'md' }, renderMarkdown(bodyText));
+  const alias = showZh ? buildHeadingAlias(readme.text, bodyText) : null;
+  readmeMdEl = el('div', { class: 'md' }, renderMarkdown(bodyText, alias ? { headingAlias: alias } : {}));
   // 正文里的图也能点开
   for (const img of readmeMdEl.querySelectorAll?.('img') ?? []) {
     img.classList?.add('zoomable');
@@ -671,7 +679,7 @@ function renderReadmeSection(readme, subject) {
   }
 
   readmeDetailsEl = el('details', { class: 'md-wrap' },
-    el('summary', { text: '原文' }),
+    el('summary', {}, translateBtn, el('span', { class: 'summary-label', text: showZh ? '中文译文' : '原文' })),
     readmeMdEl);
   section.append(readmeDetailsEl);
 
@@ -679,6 +687,27 @@ function renderReadmeSection(readme, subject) {
 }
 
 /** 导读章节 → 原文对应标题。找不到就展开原文并把用户带到 README 区，不做静默失败。 */
+/** 提取 markdown 的一到六级标题文本，保持文档顺序。 */
+function extractHeadings(markdown) {
+  return String(markdown ?? '')
+    .split('\n')
+    .map((line) => /^#{1,6}\s+(.+?)\s*$/.exec(line)?.[1])
+    .filter(Boolean);
+}
+
+/**
+ * 译文标题 → 原文标题。按顺序对齐：翻译要求保留 markdown 结构，
+ * 两边标题数一致才能映射；不一致时返回 null，回退到按显示文本匹配。
+ */
+function buildHeadingAlias(original, translated) {
+  const a = extractHeadings(original);
+  const b = extractHeadings(translated);
+  if (a.length === 0 || a.length !== b.length) return null;
+  const map = new Map();
+  for (let i = 0; i < a.length; i++) map.set(b[i], a[i]);
+  return map;
+}
+
 function scrollToHeading(heading) {
   if (!readmeMdEl) return;
   if (readmeDetailsEl) readmeDetailsEl.open = true;

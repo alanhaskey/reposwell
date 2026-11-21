@@ -84,7 +84,15 @@ const OL_ITEM = /^\s{0,3}\d+[.)]\s+(.*)$/;
 const HR = /^\s{0,3}([-*_])\s*(?:\1\s*){2,}$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 
-export function renderMarkdown(md, doc = document) {
+/**
+ * @param {string} md markdown 原文
+ * @param {{ headingAlias?: Map<string,string>, doc?: Document }} [opts]
+ *   headingAlias：显示文本 → 锚点文本。译文里的标题被翻译过，
+ *   而目录里存的是原文标题，靠这张表把两者对上，否则点击目录会跳不动。
+ */
+export function renderMarkdown(md, opts = {}) {
+  const doc = opts.doc ?? document;
+  const headingAlias = opts.headingAlias ?? null;
   const frag = doc.createDocumentFragment();
   const lines = String(md ?? '').replace(/\r\n?/g, '\n').split('\n');
   let i = 0;
@@ -115,8 +123,10 @@ export function renderMarkdown(md, doc = document) {
     if (heading) {
       const el = doc.createElement(`h${Math.min(heading[1].length + 1, 6)}`);
       inline(doc, el, heading[2]);
-      // 记住原始标题，供「导读章节 → 原文位置」跳转时按标题文本定位
-      el.dataset.heading = heading[2].trim();
+      // 记住原始标题，供「导读章节 → 原文位置」跳转时按标题文本定位。
+      // 译文模式下用 headingAlias 还原成原文标题，保证目录锚点仍然有效。
+      const shown = heading[2].trim();
+      el.dataset.heading = headingAlias?.get(shown) ?? shown;
       frag.append(el);
       i++;
       continue;
