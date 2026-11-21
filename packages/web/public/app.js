@@ -53,6 +53,7 @@ const state = {
   topicLoading: false,
   topicError: null,
   suggest: [],
+  suggestMode: 'recent',
   suggestActive: -1,
   suggestLoading: false,
   bookmarks: null,
@@ -1449,17 +1450,49 @@ function renderSuggest() {
     return;
   }
   suggestEl.hidden = false;
-  suggestEl.replaceChildren(...state.suggest.map((item, i) =>
+
+  const head = el('div', { class: 'sug-head' },
+    state.suggestMode === 'recent' ? '最近查看' : '搜索结果');
+
+  const rows = state.suggest.map((item, i) =>
     el('button', {
       class: `sug${i === state.suggestActive ? ' active' : ''}`,
       onclick: () => pickSuggest(i),
     },
-      el('div', {},
+      el('div', { class: 'sug-row' },
+        item.verdict
+          ? el('span', { class: `sug-dot ${VERDICT[item.verdict]?.[2] ?? ''}` })
+          : null,
         el('span', { class: 'sug-name', text: item.fullName }),
-        el('span', { class: 'sug-meta', text: [item.language, item.stars !== null ? `★${fmtNum(item.stars)}` : null].filter(Boolean).join(' · ') }),
+        el('span', {
+          class: 'sug-meta',
+          text: [item.language, item.stars !== null && item.stars !== undefined ? `★${fmtNum(item.stars)}` : null]
+            .filter(Boolean).join(' · '),
+        }),
       ),
       el('div', { class: 'sug-desc', text: item.description ?? '' }),
-    )));
+    ));
+
+  suggestEl.replaceChildren(head, ...rows);
+}
+
+/** 聚焦空输入时展示最近查看——搜索框本身就是「上次看到哪」的入口。 */
+function showRecentInSuggest() {
+  const items = (state.recent ?? []).map((r) => ({
+    fullName: r.fullName,
+    description: r.oneLiner ?? '',
+    language: null,
+    stars: null,
+    verdict: r.verdict ?? null,
+  }));
+  if (items.length === 0) {
+    closeSuggest();
+    return;
+  }
+  state.suggest = items;
+  state.suggestMode = 'recent';
+  state.suggestActive = 0;
+  renderSuggest();
 }
 
 async function updateSuggest(raw) {
@@ -1476,6 +1509,7 @@ async function updateSuggest(raw) {
     const body = await res.json();
     if (seq !== searchSeq) return; // 丢弃过期响应，避免旧结果盖掉新结果
     state.suggest = res.ok ? (body.items ?? []) : [];
+    state.suggestMode = 'search';
     state.suggestActive = state.suggest.length > 0 ? 0 : -1;
   } catch {
     if (seq !== searchSeq) return;
@@ -1660,9 +1694,21 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 
 // ── 事件绑定 ────────────────────────────────────────────────
 
+input?.addEventListener('focus', () => {
+  const value = input.value.trim();
+  if (value === '') showRecentInSuggest();
+  else void updateSuggest(value);
+});
+
 input?.addEventListener('input', () => {
   clearTimeout(searchTimer);
   const value = input.value;
+
+  // 清空输入后回到「最近查看」，而不是留一片空白
+  if (value.trim() === '') {
+    showRecentInSuggest();
+    return;
+  }
   searchTimer = setTimeout(() => void updateSuggest(value), 260);
   searchTimer?.unref?.();
 });
@@ -1679,6 +1725,7 @@ input?.addEventListener('keydown', (e) => {
     renderSuggest();
   } else if (e.key === 'Escape') {
     closeSuggest();
+    input?.blur?.();
   }
 });
 
@@ -1697,6 +1744,7 @@ form?.addEventListener('submit', (e) => {
     pickSuggest(Math.max(0, state.suggestActive));
     return;
   }
+  if (raw === '') return;
   state.view = null;
   state.error = '需要 owner/repo，或输入关键词后从候选中选择';
   render();

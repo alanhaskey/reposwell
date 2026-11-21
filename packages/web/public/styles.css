@@ -1659,3 +1659,27 @@ kbd {
 
 .mark-btn:hover { color: var(--fg); border-color: #c9c8c1; }
 .mark-btn.on { color: var(--accent); border-color: #c3d2ee; background: #f7f9fe; }
+
+/* 搜索下拉：最近查看 / 搜索结果 共用一个容器 */
+.sug-head {
+  padding: 5px 9px 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--faint);
+  text-transform: uppercase;
+}
+
+.sug-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sug-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  flex: 0 0 auto;
+}

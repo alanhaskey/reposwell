@@ -409,3 +409,52 @@ test('前端：有未读提醒时铃铛显示角标，展开后能看到条目',
   assert.match(inboxText, /新进榜/, '提醒类型应中文化');
   assert.match(inboxText, /漏洞挖掘技能包/, '应带中文一句话');
 });
+
+
+test('前端：聚焦空输入显示最近查看，输入后转为搜索结果', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  const SEARCH = {
+    items: [
+      { fullName: 'imgproxy/imgproxy', description: 'Fast image proxy', language: 'Go', stars: 9000, topics: [] },
+    ],
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/search')) return { ok: true, status: 200, json: async () => SEARCH };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?focus=1`);
+  await flush();
+  await flush();
+
+  const input = node('#q');
+  input.value = '';
+
+  // 聚焦空输入 → 最近查看
+  for (const fn of input.listeners['focus'] ?? []) fn({});
+  const suggest = node('#suggest');
+  assert.equal(suggest.hidden, false, '聚焦空输入时应弹出候选');
+  assert.match(suggest.collectText(), /最近查看/, '应标明这是最近查看');
+  assert.match(suggest.collectText(), /honojs\/hono/, '应列出最近解析过的仓库');
+
+  // 输入文字 → 转为搜索结果
+  input.value = 'imgproxy';
+  for (const fn of input.listeners['input'] ?? []) fn({});
+  await new Promise((r) => setTimeout(r, 400));
+
+  const after = node('#suggest').collectText();
+  assert.match(after, /搜索结果/, '输入后应切换为搜索结果');
+  assert.match(after, /imgproxy\/imgproxy/, '应展示搜索候选');
+
+  // 清空 → 回到最近查看
+  input.value = '';
+  for (const fn of input.listeners['input'] ?? []) fn({});
+  assert.match(node('#suggest').collectText(), /最近查看/, '清空后应回到最近查看');
+});
