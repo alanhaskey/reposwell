@@ -237,6 +237,46 @@ github_assistant/
 
 ---
 
-## 11. Phase 0 明确不做
+## 11. Phase 1 动态助手（已实现）
 
-Trending/Topics 抓取（Phase 1）· OAuth 与 stars 同步（Phase 2/3）· 推送与调度器（Phase 1 起）· MCP server（Phase 3，core 已预留）· 多用户/权限/配额
+### 11.1 为什么不是"抓个榜单"
+
+每小时一份 Trending，重复度极高；周榜几乎不变，日榜一半是昨天那批。只做"今天的榜"，用户三天就会关掉。
+所以数据骨架是**批次快照 + 差分**：
+
+```
+trend_snapshots(batch_id, taken_at, period, language, rank, full_name, ...)
+   ↓ 相邻两批对比
+新进(new) / 上升(up) / 下降(down) / 掉出(dropped)
+```
+
+GitHub **不保留 Trending 历史**（无官方 API，只能抓 HTML），所以这份时间序列只能自己攒——越早开始越值钱。
+
+### 11.2 三级成本分层
+
+| 层级 | 触发 | 成本 | 产出 |
+|---|---|---|---|
+| 快照级 | 每次抓榜 | ~800 token / 整批（一次批量调用） | 一句话中文定位 |
+| 完整解析 | 用户点进详情 | ~12k token / 仓库 | 能力/不适合/同类/判断 |
+| 抓取缓存 | 30 分钟内重复访问 | 0 次 GitHub 请求 | 复用整份 profile |
+
+一开始给 16 个趋势项目都跑完整解析，等于每天白烧 20 万 token；分层后只有用户真正关心的那几个才付费。
+
+### 11.3 抓取稳定性
+
+- **纯 fetch + 解析**，不上无头浏览器：页面是服务端渲染的，Playwright 只会更慢更不稳。
+- 解析规则**贴着特征而非 class 名**：星数锚定 `href=".../stargazers"`、语言锚定 `itemprop="programmingLanguage"`、涨幅锚定 `N stars today`。GitHub 调 className 不会整块失效。
+- **解析出 0 条即判定失败并抛错**，绝不静默写入空榜单——否则下游会以为"今天没有热门项目"。
+- 抓取失败不清空已有快照：展示上一次成功的结果并如实说明。
+
+### 11.4 已知限制
+
+- 无调度器：目前靠访问时 TTL 触发（20 分钟），还没有后台定时任务。
+- 只抓全语言榜；按语言筛选 UI 未做（后端已支持 `language` 参数）。
+- Topics / Explore 页面未抓（Phase 1 只做 Trending）。
+
+---
+
+## 12. Phase 0 明确不做
+
+OAuth 与 stars 同步（Phase 2/3）· 推送与调度器 · MCP server（Phase 3，core 已预留）· 多用户/权限/配额

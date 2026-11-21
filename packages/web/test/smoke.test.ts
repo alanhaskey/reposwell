@@ -79,6 +79,7 @@ function node(sel: string): FakeNode {
 const fakeDocument = {
   // 未声明的选择器也返回节点，避免 DOM 改版就把测试打挂
   querySelector: (sel: string) => node(sel),
+  querySelectorAll: () => [],
   createElement: (tag: string) => new FakeNode(tag),
   createTextNode: (text: string) => ({ text }),
   body: new FakeNode('body'),
@@ -224,4 +225,61 @@ test('前端：输入非法目标时不发请求，直接给出可读提示', as
 
   assert.equal(FakeEventSource.all.length, before, '输入不含 owner/repo 时不应发起解析');
   assert.match(node('#stage').collectText(), /owner\/repo/);
+});
+
+
+const TRENDING = {
+  period: 'daily',
+  language: '',
+  batchAt: new Date().toISOString(),
+  previousAt: new Date(Date.now() - 86400000).toISOString(),
+  items: [
+    {
+      rank: 1,
+      fullName: 'elementalsouls/Claude-BugHunter',
+      description: 'A skill bundle',
+      tagline: 'Claude Code 漏洞挖掘技能包，供安全测试者',
+      primaryLanguage: 'Python',
+      stars: 14505,
+      forks: 1710,
+      starsPeriod: 1622,
+      change: 'new',
+      prevRank: null,
+    },
+    {
+      rank: 2,
+      fullName: 'obra/superpowers',
+      description: 'agent skills',
+      tagline: '智能体技能框架与开发方法论',
+      primaryLanguage: 'TypeScript',
+      stars: 9000,
+      forks: 700,
+      starsPeriod: 890,
+      change: 'up',
+      prevRank: 5,
+    },
+  ],
+  dropped: [{ fullName: 'gone/repo', prevRank: 7 }],
+  notes: [],
+};
+
+test('前端：趋势视图渲染名次、中文一句话与差分摘要', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=trending';
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const body = String(url).includes('/trending') ? TRENDING : RECENT;
+    return { ok: true, status: 200, json: async () => body };
+  };
+
+  // 用不同的 specifier 重新执行模块（模块缓存按 URL 命中）
+  await import(`${new URL('../public/app.js', import.meta.url).href}?trending=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /Claude-BugHunter/, '趋势行必须渲染');
+  assert.match(text, /漏洞挖掘技能包/, '中文一句话必须渲染');
+  assert.match(text, /新进 1/, '差分摘要应统计新进数');
+  assert.match(text, /掉出 1/, '掉出条目应被统计');
 });

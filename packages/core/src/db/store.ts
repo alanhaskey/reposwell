@@ -12,6 +12,16 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Brief, BriefStatus, Profile } from '../types/domain.ts';
 
+export interface TrendRow {
+  rank: number;
+  full_name: string;
+  description: string | null;
+  primary_language: string | null;
+  stars: number | null;
+  forks: number | null;
+  stars_period: number | null;
+}
+
 export interface ReusedBrief {
   brief: Brief;
   cacheKey: string;
@@ -80,6 +90,40 @@ export class Store {
         created_at      TEXT NOT NULL
       );
 
+      -- 整份抓取结果缓存：命中时一次 GitHub 请求都不发
+      CREATE TABLE IF NOT EXISTS fetch_cache (
+        repo_id     INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+        head_sha    TEXT,
+        payload_json TEXT NOT NULL,
+        fetched_at  TEXT NOT NULL
+      );
+
+      -- Trending 快照：GitHub 不提供历史，只能自己存
+      CREATE TABLE IF NOT EXISTS trend_snapshots (
+        id             INTEGER PRIMARY KEY,
+        batch_id       TEXT NOT NULL,
+        taken_at       TEXT NOT NULL,
+        period         TEXT NOT NULL,
+        language       TEXT NOT NULL,
+        rank           INTEGER NOT NULL,
+        full_name      TEXT NOT NULL,
+        description    TEXT,
+        primary_language TEXT,
+        stars          INTEGER,
+        forks          INTEGER,
+        stars_period   INTEGER
+      );
+
+      -- 快照级中文定位（一句话）。按描述哈希缓存，描述不变就不重复花 token
+      CREATE TABLE IF NOT EXISTS taglines (
+        full_name  TEXT PRIMARY KEY,
+        src_hash   TEXT NOT NULL,
+        text       TEXT NOT NULL,
+        model      TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_trend_batch ON trend_snapshots(period, language, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_readme  ON briefs(repo_id, readme_blob_sha, prompt_version);
@@ -191,6 +235,125 @@ export class Store {
         p.latencyMs ?? null,
         p.generatedAt,
       );
+  }
+
+  repoIdByName(fullName: string): number | null {
+    const row = this.db.prepare('SELECT id FROM repos WHERE full_name = ?').get(fullName) as { id: number } | undefined;
+    return row?.id ?? null;
+  }
+
+  getFetchCache(repoId: number, maxAgeMs: number): { payload: unknown; headSha: string | null; ageMs: number } | null {
+    const row = this.db
+      .prepare('SELECT head_sha, payload_json, fetched_at FROM fetch_cache WHERE repo_id = ?')
+      .get(repoId) as { head_sha: string | null; payload_json: string; fetched_at: string } | undefined;
+    if (!row) return null;
+    const ageMs = Date.now() - Date.parse(row.fetched_at);
+    if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) return null;
+    try {
+      return { payload: JSON.parse(row.payload_json), headSha: row.head_sha, ageMs };
+    } catch {
+      return null;
+    }
+  }
+
+  putFetchCache(repoId: number, headSha: string | null, payload: unknown): void {
+    this.db
+      .prepare(
+        `INSERT INTO fetch_cache (repo_id, head_sha, payload_json, fetched_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(repo_id) DO UPDATE SET
+           head_sha = excluded.head_sha,
+           payload_json = excluded.payload_json,
+           fetched_at = excluded.fetched_at`,
+      )
+      .run(repoId, headSha, JSON.stringify(payload), new Date().toISOString());
+  }
+
+  /** 最近一次 trending 批次的时间戳，用于判断是否需要重新抓。 */
+  latestTrendBatch(period: string, language: string): { batchId: string; takenAt: string } | null {
+    const row = this.db
+      .prepare(
+        'SELECT batch_id, taken_at FROM trend_snapshots WHERE period = ? AND language = ? ORDER BY taken_at DESC LIMIT 1',
+      )
+      .get(period, language) as { batch_id: string; taken_at: string } | undefined;
+    return row ? { batchId: row.batch_id, takenAt: row.taken_at } : null;
+  }
+
+  saveTrendBatch(
+    period: string,
+    language: string,
+    items: readonly {
+      fullName: string;
+      description: string | null;
+      primaryLanguage: string | null;
+      stars: number | null;
+      forks: number | null;
+      starsPeriod: number | null;
+    }[],
+  ): string {
+    const takenAt = new Date().toISOString();
+    const batchId = `${period}:${language || 'all'}:${takenAt}`;
+    const stmt = this.db.prepare(
+      `INSERT INTO trend_snapshots
+         (batch_id, taken_at, period, language, rank, full_name, description, primary_language, stars, forks, stars_period)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    items.forEach((item, i) => {
+      stmt.run(
+        batchId,
+        takenAt,
+        period,
+        language,
+        i + 1,
+        item.fullName,
+        item.description,
+        item.primaryLanguage,
+        item.stars,
+        item.forks,
+        item.starsPeriod,
+      );
+    });
+    return batchId;
+  }
+
+  trendBatchRows(batchId: string): TrendRow[] {
+    return this.db
+      .prepare(
+        `SELECT rank, full_name, description, primary_language, stars, forks, stars_period
+         FROM trend_snapshots WHERE batch_id = ? ORDER BY rank ASC`,
+      )
+      .all(batchId) as unknown as TrendRow[];
+  }
+
+  /** 同一 (period, language) 的上一个批次，用于算差分。 */
+  previousTrendBatch(period: string, language: string, before: string): { batchId: string; takenAt: string } | null {
+    const row = this.db
+      .prepare(
+        `SELECT batch_id, taken_at FROM trend_snapshots
+         WHERE period = ? AND language = ? AND taken_at < ?
+         ORDER BY taken_at DESC LIMIT 1`,
+      )
+      .get(period, language, before) as { batch_id: string; taken_at: string } | undefined;
+    return row ? { batchId: row.batch_id, takenAt: row.taken_at } : null;
+  }
+
+  getTagline(fullName: string, srcHash: string): string | null {
+    const row = this.db
+      .prepare('SELECT text FROM taglines WHERE full_name = ? AND src_hash = ?')
+      .get(fullName, srcHash) as { text: string } | undefined;
+    return row?.text ?? null;
+  }
+
+  putTagline(fullName: string, srcHash: string, text: string, model: string | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO taglines (full_name, src_hash, text, model, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(full_name) DO UPDATE SET
+           src_hash = excluded.src_hash, text = excluded.text,
+           model = excluded.model, created_at = excluded.created_at`,
+      )
+      .run(fullName, srcHash, text, model, new Date().toISOString());
   }
 
   /**

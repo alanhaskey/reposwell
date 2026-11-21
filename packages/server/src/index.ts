@@ -5,8 +5,8 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
-import { DeepSeekProvider, run, Store, DEFAULT_DB_PATH } from '@ga/core';
-import type { LlmProvider, RepoView, RunStage } from '@ga/core';
+import { DeepSeekProvider, run, buildTrendingView, Store, DEFAULT_DB_PATH } from '@ga/core';
+import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
   statusCode?: number;
@@ -51,6 +51,10 @@ function classify(err: HttpError): { status: number; code: string } {
   return { status: 500, code: 'internal_error' };
 }
 
+function toPeriod(raw: string | undefined): TrendPeriod {
+  return raw === 'weekly' || raw === 'monthly' ? raw : 'daily';
+}
+
 export function buildServer(opts: ServerOptions = {}) {
   const app = Fastify({
     logger: opts.logger ?? false,
@@ -76,6 +80,24 @@ export function buildServer(opts: ServerOptions = {}) {
     llm: llm ? llm.id : null,
     githubAuthenticated: Boolean(token),
   }));
+
+  app.get<{ Querystring: { period?: string; language?: string; refresh?: string } }>(
+    '/api/v1/trending',
+    async (req) => {
+      const store = new Store(DEFAULT_DB_PATH);
+      try {
+        return await buildTrendingView(store, {
+          period: toPeriod(req.query.period),
+          language: req.query.language ?? '',
+          refresh: req.query.refresh === '1',
+          token,
+          provider: llm,
+        });
+      } finally {
+        store.close();
+      }
+    },
+  );
 
   // 空态数据源：没有它，首屏就是一张白纸——这是设计稿里写明了却没实现的空态。
   app.get('/api/v1/recent', async () => {

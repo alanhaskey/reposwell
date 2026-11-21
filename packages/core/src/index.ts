@@ -1,6 +1,11 @@
 export { run } from './pipeline/run.ts';
 export type { RunOptions, RunStage } from './pipeline/run.ts';
 export { buildProfile } from './pipeline/profile.ts';
+export { buildTrendingView } from './pipeline/trending.ts';
+export type { TrendingView, TrendingRow, TrendChange, TrendingOptions } from './pipeline/trending.ts';
+export { fetchTrending, parseTrending } from './github/trending.ts';
+export type { TrendItem, TrendPeriod } from './github/trending.ts';
+export { ensureTaglines } from './pipeline/tagline.ts';
 export type { ProfileBuildResult } from './pipeline/profile.ts';
 export { analyze } from './pipeline/analyze.ts';
 export { Store } from './db/store.ts';

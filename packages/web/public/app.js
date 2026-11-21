@@ -28,6 +28,12 @@ const state = {
   filter: '',
   active: null,
   error: null,
+  mode: 'repo',
+  trending: null,
+  trendLoading: false,
+  trendError: null,
+  period: 'daily',
+  trendRefresh: false,
 };
 
 const STAGE_LABEL = {
@@ -353,6 +359,10 @@ function renderError() {
 
 function render() {
   renderSidebar();
+  if (state.mode === 'trending') {
+    renderTrending();
+    return;
+  }
 
   if (state.error && !state.loading) {
     stage.replaceChildren(renderError());
@@ -420,6 +430,183 @@ function setStatus(text, busy = false) {
   if (!statusEl) return;
   statusEl.textContent = text;
   statusEl.className = `status${busy ? ' busy' : ''}`;
+}
+
+// ── 趋势视图 ────────────────────────────────────────────────
+
+const PERIOD_LABEL = { daily: '日', weekly: '周', monthly: '月' };
+const CHANGE_LABEL = { new: 'NEW', up: '↑', down: '↓', same: '' };
+
+function renderTrendHead(view) {
+  const head = el('div', { class: 'trend-head' });
+
+  const seg = el('div', { class: 'seg' });
+  for (const [key, label] of Object.entries(PERIOD_LABEL)) {
+    seg.append(el('button', {
+      class: key === state.period ? 'active' : '',
+      text: label,
+      onclick: () => {
+        if (state.period === key) return;
+        state.period = key;
+        loadTrending();
+      },
+    }));
+  }
+  head.append(seg);
+
+  head.append(el('span', {
+    class: 'trend-meta',
+    text: view?.batchAt ? `${relTime(view.batchAt)}抓取` : '',
+  }));
+  head.append(el('button', {
+    class: 'ref',
+    style: 'cursor:pointer',
+    text: '刷新',
+    onclick: () => loadTrending(true),
+  }));
+  return head;
+}
+
+function renderTrendRows(view) {
+  const wrap = el('div', {});
+
+  const newCount = view.items.filter((i) => i.change === 'new').length;
+  const upCount = view.items.filter((i) => i.change === 'up').length;
+  const outCount = view.dropped.length;
+  const prev = view.previousAt ? '较上次' : '首次抓取，无对比基准';
+
+  if (view.batchAt) {
+    wrap.append(el('div', { class: 'trend-summary' },
+      prev === '较上次'
+        ? ['较上次 ', el('b', { class: 'n-new', text: `新进 ${newCount}` }), ' · ',
+           el('b', { text: `${upCount} 上升` }), ' · ',
+           el('b', { class: 'n-out', text: `掉出 ${outCount}` })]
+        : prev,
+    ));
+  }
+
+  for (const item of view.items) {
+    wrap.append(el('button', {
+      class: 'trow',
+      title: item.description ?? '',
+      onclick: () => {
+        setMode('repo');
+        input.value = item.fullName;
+        load(item.fullName);
+      },
+    },
+      el('span', { class: 'trank', text: String(item.rank) }),
+      el('span', { class: `tchange ${item.change}`, text: CHANGE_LABEL[item.change] ?? '' }),
+      el('div', {},
+        el('div', { class: 'tname', text: item.fullName }),
+        el('div', { class: 'ttag', text: item.tagline ?? item.description ?? '' }),
+      ),
+      el('div', { class: 'tstats' },
+        item.starsPeriod !== null ? el('span', { class: 'tstars', text: `+${item.starsPeriod}` }) : null,
+        el('span', { class: 'tlang', text: item.primaryLanguage ?? '' }),
+      ),
+    ));
+  }
+
+  if (view.dropped.length > 0) {
+    wrap.append(el('details', { class: 'dropped' },
+      el('summary', { text: `掉出榜单 ${view.dropped.length}` }),
+      el('ul', {}, view.dropped.map((d) => el('li', { text: `${d.fullName}（上次 #${d.prevRank}）` }))),
+    ));
+  }
+
+  for (const note of view.notes ?? []) {
+    wrap.append(el('div', { class: 'notice', text: note }));
+  }
+  return wrap;
+}
+
+function renderTrending() {
+  if (state.trendError && !state.trendLoading) {
+    stage.replaceChildren(
+      el('div', {},
+        el('div', { class: 'notice', text: state.trendError }),
+        el('div', { style: 'margin-top:10px' },
+          el('button', { class: 'ref', style: 'cursor:pointer', text: '重试', onclick: () => loadTrending(true) }),
+        ),
+      ),
+    );
+    meta.replaceChildren();
+    return;
+  }
+
+  if (!state.trending) {
+    const wrap = el('div', { class: 'skeleton' });
+    wrap.append(el('div', { class: 'progress' }, el('i', {})));
+    wrap.append(el('div', { class: 'sk sk-line', style: 'width:120px;margin-bottom:18px' }));
+    for (let i = 0; i < 8; i++) {
+      wrap.append(el('div', { class: 'sk sk-line', style: `width:${92 - i * 4}%` }));
+    }
+    stage.replaceChildren(wrap);
+    meta.replaceChildren();
+    return;
+  }
+
+  const wrap = el('div', { class: 'detail' });
+  wrap.append(renderTrendHead(state.trending));
+  wrap.append(renderTrendRows(state.trending));
+  stage.replaceChildren(wrap);
+
+  meta.replaceChildren(
+    el('span', { text: `${state.trending.period} · ${state.trending.items.length} 条` }),
+    el('span', { class: 'spacer' }),
+    el('span', { text: state.trending.batchAt ? relTime(state.trending.batchAt) : '' }),
+  );
+}
+
+async function loadTrending(refresh = false) {
+  state.trendLoading = true;
+  state.trendError = null;
+  state.trendRefresh = refresh;
+  setStatus('抓取趋势', true);
+  render();
+
+  try {
+    const url = `/api/v1/trending?period=${encodeURIComponent(state.period)}${refresh ? '&refresh=1' : ''}`;
+    const res = await fetch(url);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.trending = body;
+    setStatus('');
+  } catch (err) {
+    state.trendError = err?.message ?? '抓取失败';
+    setStatus('');
+    toast(state.trendError);
+  } finally {
+    state.trendLoading = false;
+    render();
+  }
+}
+
+function setMode(mode) {
+  if (state.mode === mode) return;
+  state.mode = mode;
+  updateNav();
+  try {
+    const u = new URL(location.href);
+    if (mode === 'trending') {
+      u.searchParams.delete('repo');
+      u.searchParams.set('view', 'trending');
+    } else {
+      u.searchParams.delete('view');
+    }
+    history.pushState({ mode }, '', u);
+  } catch {
+    // 非浏览器环境
+  }
+  render();
+  if (mode === 'trending' && !state.trending) loadTrending();
+}
+
+function updateNav() {
+  for (const btn of document.querySelectorAll?.('.nav-item') ?? []) {
+    btn.classList?.toggle('active', btn.dataset?.mode === state.mode);
+  }
 }
 
 // ── Toast ───────────────────────────────────────────────────
@@ -649,7 +836,24 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 // ── 启动 ────────────────────────────────────────────────────
 
 async function boot() {
-  const initial = new URL(location.href).searchParams.get('repo');
+  const params = new URL(location.href).searchParams;
+  const initial = params.get('repo');
+  const view = params.get('view');
+  const period = params.get('period');
+
+  for (const btn of document.querySelectorAll?.('.nav-item') ?? []) {
+    btn.addEventListener?.('click', () => setMode(btn.dataset?.mode === 'trending' ? 'trending' : 'repo'));
+  }
+
+  if (view === 'trending') {
+    state.mode = 'trending';
+    if (period === 'weekly' || period === 'monthly') state.period = period;
+    updateNav();
+    await refreshRecent();
+    loadTrending();
+    return;
+  }
+
   await refreshRecent();
   if (initial) {
     input.value = initial;

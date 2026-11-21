@@ -13,6 +13,8 @@ pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 
 网页：`node packages/server/src/index.ts` → http://127.0.0.1:8787
 
+两个视图：**解析**（单仓库中文解析）与 **趋势**（GitHub Trending 日/周/月榜 + 差分 + 中文一句话）。
+
 配置写在项目根 `.env`（见 `.env.example`），CLI 与服务启动时自动加载，shell 里 export 的值优先。
 
 零构建：Node 25 直跑 `.ts`，前端是原生 HTML/CSS/JS。运行时依赖只有 ajv 与 fastify。
@@ -34,7 +36,7 @@ pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 
 ```bash
 pnpm typecheck   # tsc --noEmit
-pnpm test        # 26 个用例：契约、五道闸门、行号保真、指标、license、管线降级
+pnpm test        # 37 个用例：契约、五道闸门、行号保真、指标、license、管线降级
 node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照表
 ```
 
@@ -46,6 +48,7 @@ node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照�
 
 ## 状态
 
-Phase 0（中文解析）已落地并接入真实模型验证：8 仓库平均置信 0.78，单仓 17–32s，修复后无重试。
+- **Phase 0 中文解析**：已落地并接入真实模型验证（8 仓库平均置信 0.78，单仓 17–32s，无重试）
+- **Phase 1 动态助手**：Trending 日/周/月抓取 + 批次快照 + 新进/上升/下降/掉出差分 + 批量中文一句话
 
-Trending、OAuth、推送尚未实现。
+OAuth、推送、调度器尚未实现。

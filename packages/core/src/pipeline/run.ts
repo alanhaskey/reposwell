@@ -9,10 +9,10 @@
 import { GhClient } from '../github/client.ts';
 import { resolveTarget } from '../github/resolve.ts';
 import { Store } from '../db/store.ts';
-import { buildProfile } from './profile.ts';
+import { buildProfile, type ProfileBuildResult } from './profile.ts';
 import { analyze } from './analyze.ts';
 import { PROMPT_VERSION } from '../validate/contracts.ts';
-import { DEFAULT_DB_PATH } from '../config.ts';
+import { DEFAULT_DB_PATH, DEFAULT_FETCH_TTL_MS } from '../config.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import type { Profile, RepoView } from '../types/domain.ts';
 
@@ -29,6 +29,8 @@ export interface RunOptions {
   force?: boolean;
   /** 跳过缓存，强制重新解析。 */
   noCache?: boolean;
+  /** 抓取结果缓存有效期；0 表示不缓存。默认 30 分钟。 */
+  fetchTtlMs?: number;
   now?: number;
   /** 阶段回调。任何阶段抛错都不应影响主流程。 */
   onStage?: (stage: RunStage) => void;
@@ -48,14 +50,32 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
   const client = new GhClient({ token: opts.token });
   const store = new Store(opts.dbPath ?? DEFAULT_DB_PATH);
 
+  const ttlMs = opts.fetchTtlMs ?? DEFAULT_FETCH_TTL_MS;
+
   try {
-    emit('fetch');
-    const built = await buildProfile(client, target);
+    // 先查整份抓取缓存。命中时一次 GitHub 请求都不发——这是把重复浏览的成本清零的关键，
+    // 也是日后批量抓 Trending 时不被配额卡死的必要条件。
+    const wantedName = `${target.owner}/${target.name}`;
+    const knownId = store.repoIdByName(wantedName);
+    const cached = knownId !== null && !opts.noCache ? store.getFetchCache(knownId, ttlMs) : null;
+
+    let built: ProfileBuildResult;
+    let repoId: number;
+
+    if (cached) {
+      emit('cache');
+      built = cached.payload as ProfileBuildResult;
+      repoId = knownId as number;
+    } else {
+      emit('fetch');
+      built = await buildProfile(client, target);
+      repoId = store.touchRepo(built.profile);
+      if (!opts.noCache) store.putFetchCache(repoId, built.profile.subject.headSha, built);
+    }
+
     emit('profile');
     const notes = [...built.notes];
     const profile = built.profile;
-
-    const repoId = store.touchRepo(profile);
 
     // 星标增速依赖历史快照，必须在上一次快照被覆盖前算好
     const prior = store.priorSnapshot(repoId, 30);

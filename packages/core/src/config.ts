@@ -32,3 +32,9 @@ export const CONTRACTS_DIR =
   process.env['GA_CONTRACTS_DIR'] ?? join(REPO_ROOT, 'contracts');
 
 export const DEFAULT_DB_PATH = process.env['GA_DB_PATH'] ?? './data/ga.db';
+
+/**
+ * 抓取结果缓存有效期。默认 30 分钟：比这更短会让重复浏览不断打 GitHub，
+ * 更长则会让 star 数看起来明显过时。
+ */
+export const DEFAULT_FETCH_TTL_MS = Number(process.env['GA_FETCH_TTL_MS'] ?? 30 * 60 * 1000);

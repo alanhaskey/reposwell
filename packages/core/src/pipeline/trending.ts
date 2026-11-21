@@ -1,0 +1,133 @@
+/**
+ * 动态流：抓榜 → 存快照 → 算差分。
+ *
+ * 产品判断：列表 ≠ 动态。每小时一份榜单，重复度极高；真正的价值在「今天新进来的、
+ * 掉出去的、名次动了的」。所以数据骨架是 批次(快照) + 差分，而不是「今天的榜」。
+ * GitHub 不保留 Trending 历史，这份时间序列只能自己攒——越早开始越值钱。
+ */
+import { fetchTrending, type TrendItem, type TrendPeriod } from '../github/trending.ts';
+import type { Store } from '../db/store.ts';
+import type { LlmProvider } from '../llm/provider.ts';
+import { ensureTaglines } from './tagline.ts';
+
+export type TrendChange = 'new' | 'up' | 'down' | 'same';
+
+export interface TrendingRow {
+  rank: number;
+  fullName: string;
+  description: string | null;
+  tagline: string | null;
+  primaryLanguage: string | null;
+  stars: number | null;
+  forks: number | null;
+  starsPeriod: number | null;
+  change: TrendChange;
+  prevRank: number | null;
+}
+
+export interface TrendingView {
+  period: TrendPeriod;
+  language: string;
+  batchAt: string | null;
+  previousAt: string | null;
+  items: TrendingRow[];
+  /** 从上一批次掉出榜单的仓库——「掉出」往往比「新进」更值得看一眼。 */
+  dropped: { fullName: string; prevRank: number }[];
+  notes: string[];
+}
+
+export interface TrendingOptions {
+  period?: TrendPeriod;
+  language?: string;
+  refresh?: boolean;
+  ttlMs?: number;
+  token?: string | undefined;
+  provider?: LlmProvider | null;
+}
+
+const DEFAULT_TREND_TTL_MS = 20 * 60 * 1000;
+
+export async function buildTrendingView(store: Store, opts: TrendingOptions = {}): Promise<TrendingView> {
+  const period = opts.period ?? 'daily';
+  const language = opts.language ?? '';
+  const notes: string[] = [];
+
+  const latest = store.latestTrendBatch(period, language);
+  const ageMs = latest ? Date.now() - Date.parse(latest.takenAt) : Number.POSITIVE_INFINITY;
+  const ttl = opts.ttlMs ?? DEFAULT_TREND_TTL_MS;
+  const stale = !latest || !Number.isFinite(ageMs) || ageMs > ttl;
+
+  if (opts.refresh || stale) {
+    try {
+      const items = await fetchTrending({ period, language, token: opts.token });
+      store.saveTrendBatch(period, language, items.map(toBatchItem));
+    } catch (err) {
+      // 抓取失败不清空已有快照——用上一次的结果继续服务，并如实说明
+      notes.push(`${(err as Error).message}${latest ? '；展示上一次成功抓取的快照' : ''}`);
+      if (!latest) throw err;
+    }
+  }
+
+  const batch = store.latestTrendBatch(period, language);
+  if (!batch) {
+    return { period, language, batchAt: null, previousAt: null, items: [], dropped: [], notes };
+  }
+
+  const current = store.trendBatchRows(batch.batchId);
+  const prev = store.previousTrendBatch(period, language, batch.takenAt);
+  const prevRows = prev ? store.trendBatchRows(prev.batchId) : [];
+  const prevRank = new Map(prevRows.map((r) => [r.full_name, r.rank]));
+
+  const items: TrendingRow[] = current.map((row) => {
+    const before = prevRank.get(row.full_name) ?? null;
+    let change: TrendChange = 'same';
+    if (before === null) change = 'new';
+    else if (row.rank < before) change = 'up';
+    else if (row.rank > before) change = 'down';
+
+    return {
+      rank: row.rank,
+      fullName: row.full_name,
+      description: row.description,
+      tagline: null,
+      primaryLanguage: row.primary_language,
+      stars: row.stars,
+      forks: row.forks,
+      starsPeriod: row.stars_period,
+      change,
+      prevRank: before,
+    };
+  });
+
+  const currentNames = new Set(items.map((i) => i.fullName));
+  const dropped = prevRows
+    .filter((r) => !currentNames.has(r.full_name))
+    .map((r) => ({ fullName: r.full_name, prevRank: r.rank }));
+
+  const taglines = await ensureTaglines(
+    items.map((i) => ({ fullName: i.fullName, description: i.description, primaryLanguage: i.primaryLanguage })),
+    { store, provider: opts.provider ?? null },
+  );
+  for (const item of items) item.tagline = taglines.get(item.fullName) ?? null;
+
+  return {
+    period,
+    language,
+    batchAt: batch.takenAt,
+    previousAt: prev?.takenAt ?? null,
+    items,
+    dropped,
+    notes,
+  };
+}
+
+function toBatchItem(item: TrendItem) {
+  return {
+    fullName: item.fullName,
+    description: item.description,
+    primaryLanguage: item.primaryLanguage,
+    stars: item.stars,
+    forks: item.forks,
+    starsPeriod: item.starsPeriod,
+  };
+}
