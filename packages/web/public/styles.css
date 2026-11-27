@@ -2002,3 +2002,12 @@ kbd {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* 创建 / 更新日期 */
+.hero-dates {
+  margin-top: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: .01em;
+}

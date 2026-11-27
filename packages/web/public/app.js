@@ -173,6 +173,15 @@ function fmtNum(n) {
   return String(n);
 }
 
+/** ISO 时间 → 本地时区的 YYYY-MM-DD。空值返回空串，由调用方决定是否展示。 */
+function formatDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function relTime(iso) {
   if (!iso) return '';
   const diff = Date.now() - Date.parse(iso);
@@ -255,6 +264,14 @@ function renderHero(view) {
   ].filter(Boolean);
   hero.append(el('div', { class: 'hero-meta', text: meta.join(' · ') }));
 
+  // 创建时间与最近更新时间：判断一个项目「年轻还是老牌」「还在不在维护」最直接的两个信号
+  const created = formatDate(health.createdAt);
+  const updated = formatDate(health.pushedAt);
+  const dates = [
+    created ? `创建于 ${created}` : null,
+    updated ? `最近更新 ${updated}（${relTime(health.pushedAt)}）` : null,
+  ].filter(Boolean);
+  if (dates.length > 0) hero.append(el('div', { class: 'hero-dates', text: dates.join(' · ') }));
 
   const tags = el('div', { class: 'topics' });
   for (const t of (facts.topics ?? []).slice(0, 12)) tags.append(el('span', { class: 'tag', text: t }));

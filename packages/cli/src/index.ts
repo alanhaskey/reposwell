@@ -184,6 +184,12 @@ function render(view: RepoView): void {
   if (health.starsPerDay30 !== null) healthLine.push(`+${health.starsPerDay30}/天`);
   if (health.releaseCadenceDays !== null) healthLine.push(`${health.releaseCadenceDays} 天/版`);
   out.push(`健康  ${healthLine.join(' · ')}`);
+  const day = (iso: string) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+  const dates = [
+    health.createdAt ? `创建于 ${day(health.createdAt)}` : null,
+    health.pushedAt ? `最近更新 ${day(health.pushedAt)}` : null,
+  ].filter(Boolean);
+  if (dates.length > 0) out.push(`时间  ${dates.join(' · ')}`);
   out.push(`许可  ${license.spdx ?? '未声明'}（风险 ${license.risk}）${license.summary ? ` — ${license.summary}` : ''}`);
   if (facts.topics?.length) out.push(`主题  ${facts.topics.slice(0, 8).join(', ')}`);
 

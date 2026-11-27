@@ -113,6 +113,8 @@ const VIEW = {
       forks: 1492,
       openIssues: 92,
       contributors: 387,
+      createdAt: '2024-01-01T00:00:00Z',
+      pushedAt: '2026-11-01T00:00:00Z',
       commitPerWeek90: 12.7,
       starsPerDay30: 4.1,
       releaseCadenceDays: 4.7,
@@ -954,3 +956,25 @@ function findButtonByText(root: unknown, text: string): ((e: unknown) => void) |
   });
   return hit;
 }
+
+
+test('前端：首屏展示创建日期与最近更新日期', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?repo=honojs/hono';
+  nextView = VIEW;
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?dates=1`);
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /创建于 2024-01-01/, `应展示创建日期，实际：${text.slice(0, 200)}`);
+  assert.match(text, /最近更新 2026-11-01/, '应展示最近更新日期');
+});
