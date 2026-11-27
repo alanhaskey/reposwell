@@ -50,6 +50,11 @@ export interface TrendingOptions {
   taglineProvider?: LlmProvider | null;
   /** 通知筛选口径（阈值、条数）。 */
   highlight?: HighlightOptions;
+  /**
+   * 差分基线的最大回溯窗口之外的最小间隔。
+   * 默认：日榜 6 小时、周榜 24 小时、月榜 72 小时。测试可传 0。
+   */
+  baselineGapMs?: number;
 }
 
 const DEFAULT_TREND_TTL_MS = 20 * 60 * 1000;
@@ -84,7 +89,10 @@ export async function buildTrendingView(store: Store, opts: TrendingOptions = {}
   }
 
   const current = store.trendBatchRows(batch.batchId);
-  const prev = store.previousTrendBatch(period, language, batch.takenAt);
+  // 对比基线至少要早这么久，否则「较上次」只是在比较几分钟内的两次抓取
+  const minGapMs = opts.baselineGapMs
+    ?? (period === 'daily' ? 6 * 3600_000 : period === 'weekly' ? 24 * 3600_000 : 72 * 3600_000);
+  const prev = store.previousTrendBatch(period, language, batch.takenAt, minGapMs);
   const prevRows = prev ? store.trendBatchRows(prev.batchId) : [];
   const prevRank = new Map(prevRows.map((r) => [r.full_name, r.rank]));
 

@@ -1601,15 +1601,15 @@ function renderTrendRows(view) {
   const newCount = view.items.filter((i) => i.change === 'new').length;
   const upCount = view.items.filter((i) => i.change === 'up').length;
   const outCount = view.dropped.length;
-  const prev = view.previousAt ? '较上次' : '首次抓取，无对比基准';
-
   if (view.batchAt) {
+    // 把基线时间写出来：只说「较上次」的话，用户无从判断这个「上次」是 6 小时前还是 30 秒前
+    const baseline = view.previousAt ? `较 ${relTime(view.previousAt)}` : '暂无对比基准（需至少 6 小时前的一批）';
     wrap.append(el('div', { class: 'trend-summary' },
-      prev === '较上次'
-        ? ['较上次 ', el('b', { class: 'n-new', text: `新进 ${newCount}` }), ' · ',
+      view.previousAt
+        ? [`${baseline} `, el('b', { class: 'n-new', text: `新进 ${newCount}` }), ' · ',
            el('b', { text: `${upCount} 上升` }), ' · ',
            el('b', { class: 'n-out', text: `掉出 ${outCount}` })]
-        : prev,
+        : baseline,
     ));
   }
 

@@ -304,6 +304,10 @@ export class Store {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
     };
     addIfMissing('notifications', 'detail', 'detail TEXT');
+
+    // 历史脏数据修复：旧解析器把星标图标 SVG 路径里的数字当成了星数，
+    // 存进了 1e+296 这种不可能的值。真实仓库不会有上亿星，直接置空。
+    this.db.exec('UPDATE trend_snapshots SET stars = NULL WHERE stars > 100000000');
   }
 
   private upsertRepoRow(fullName: string, ghId: number | null, defaultBranch: string, htmlUrl: string): number {
@@ -505,14 +509,28 @@ export class Store {
   }
 
   /** 同一 (period, language) 的上一个批次，用于算差分。 */
-  previousTrendBatch(period: string, language: string, before: string): { batchId: string; takenAt: string } | null {
+  /**
+   * 上一个「有意义的」批次。
+   *
+   * minGapMs 是刻意的：抓取可能几分钟内触发两次（手动刷新 + 定时），
+   * 拿几分钟前的榜做对比几乎必然得出「0 变化」，那不是数据，是噪音。
+   * 因此只接受比当前批次早至少 minGapMs 的批次；找不到就返回 null，
+   * 界面显示「无对比基准」——比给一个假的 0 诚实。
+   */
+  previousTrendBatch(
+    period: string,
+    language: string,
+    before: string,
+    minGapMs = 0,
+  ): { batchId: string; takenAt: string } | null {
+    const cutoff = new Date(Date.parse(before) - minGapMs).toISOString();
     const row = this.db
       .prepare(
         `SELECT batch_id, taken_at FROM trend_snapshots
          WHERE period = ? AND language = ? AND taken_at < ?
          ORDER BY taken_at DESC LIMIT 1`,
       )
-      .get(period, language, before) as { batch_id: string; taken_at: string } | undefined;
+      .get(period, language, cutoff) as { batch_id: string; taken_at: string } | undefined;
     return row ? { batchId: row.batch_id, takenAt: row.taken_at } : null;
   }
 

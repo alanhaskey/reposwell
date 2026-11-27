@@ -90,8 +90,12 @@ export function parseTrending(html: string): TrendItem[] {
     const langRaw = /itemprop="programmingLanguage"[^>]*>([\s\S]*?)<\/span>/.exec(block)?.[1];
     const primaryLanguage = langRaw ? clean(langRaw) : null;
 
-    const starsRaw = new RegExp(`href="/${escapeRe(fullName)}/stargazers"[^>]*>([\\s\\S]*?)</a>`).exec(block)?.[1];
-    const forksRaw = new RegExp(`href="/${escapeRe(fullName)}/forks"[^>]*>([\\s\\S]*?)</a>`).exec(block)?.[1];
+    // 星标/叉标链接里内联了 SVG 图标，路径坐标全是数字。
+    // 不先剥掉的话，toInt 会把 "M8 .25a.75.75..." 里的数字当成星数——
+    // 实测解析出 1.6e+296，而且因为图标不变，这个垃圾值在每批快照里都一样。
+    const noSvg = block.replace(/<svg[\s\S]*?<\/svg>/g, '');
+    const starsRaw = new RegExp(`href="/${escapeRe(fullName)}/stargazers"[^>]*>([\\s\\S]*?)</a>`).exec(noSvg)?.[1];
+    const forksRaw = new RegExp(`href="/${escapeRe(fullName)}/forks"[^>]*>([\\s\\S]*?)</a>`).exec(noSvg)?.[1];
 
     // 涨幅文案随周期变化：today / this week / this month
     const periodRaw = /([\d,]+)\s+stars\s+(?:today|this\s+(?:week|month))/i.exec(block)?.[1];

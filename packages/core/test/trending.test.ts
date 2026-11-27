@@ -60,3 +60,20 @@ test('trending：缺字段时返回 null 而不是 0 或 NaN', () => {
 test('trending：无匹配内容时返回空数组，由调用方判定为失败', () => {
   assert.deepEqual(parseTrending('<html><body>nothing</body></html>'), []);
 });
+
+test('trending：星数不会被内联 SVG 的路径数字污染', () => {
+  const html = `<article class="Box-row">
+    <h2><a href="/a/b">a / b</a></h2>
+    <div>
+      <a href="/a/b/stargazers"><svg viewBox="0 0 16 16"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815"/></svg>
+        12,345</a>
+      <a href="/a/b/forks"><svg viewBox="0 0 16 16"><path d="M5 3.25a2.25 2.25 0 1 1-4.5 0"/></svg> 1,234</a>
+      <span>99 stars today</span>
+    </div>
+  </article>`;
+
+  const [item] = parseTrending(html);
+  assert.equal(item?.stars, 12345, `星数被 SVG 污染：${item?.stars}`);
+  assert.equal(item?.forks, 1234, `叉标被 SVG 污染：${item?.forks}`);
+  assert.equal(item?.starsPeriod, 99);
+});
