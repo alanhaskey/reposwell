@@ -2090,3 +2090,94 @@ kbd {
   color: var(--faint);
   white-space: nowrap;
 }
+
+/* ── 懂我 ─────────────────────────────────────────────── */
+.taste-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 14px 16px;
+}
+
+.taste-sample {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  margin-bottom: 10px;
+}
+
+.taste-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.taste-row:last-of-type { border-bottom: 0; }
+
+.taste-key { font-size: 11.5px; color: var(--dim); }
+
+.taste-vals { display: flex; flex-wrap: wrap; gap: 5px; }
+
+.taste-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+
+.taste-tag b { font-family: var(--mono); font-size: 10px; color: var(--faint); font-weight: 400; }
+.taste-tag.is-avoid { color: var(--skip); border-color: #efc9c6; background: #fdf3f2; }
+
+.count.conf-ok { color: var(--worth); }
+.count.conf-low { color: var(--watch); }
+.count.conf-insufficient { color: var(--skip); }
+
+.rec-card {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 11px 13px;
+  margin-bottom: 9px;
+}
+
+.rec-card.fit-high { border-left-color: var(--worth); }
+
+.rec-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+
+.rec-name {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.rec-name:hover { color: var(--accent); }
+
+.rec-stats { font-size: 11px; color: var(--faint); font-family: var(--mono); }
+
+.rec-why { font-size: 13px; line-height: 1.7; color: var(--fg); margin-bottom: 8px; }
+
+.rec-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rec-reasons { font-size: 11px; color: var(--faint); }

@@ -19,6 +19,8 @@ const SCHEMA_FILES = [
   'brief.llm.v1.schema.json',
   'brief.v1.schema.json',
   'readme.v1.schema.json',
+  'taste.v1.schema.json',
+  'recommend.v1.schema.json',
 ] as const;
 
 function buildAjv() {
@@ -45,6 +47,8 @@ const profileValidator = ajv.getSchema('https://github-assistant.local/contracts
 const contentValidator = ajv.getSchema('https://github-assistant.local/contracts/brief.llm.v1.schema.json')!;
 const briefValidator = ajv.getSchema('https://github-assistant.local/contracts/brief.v1.schema.json')!;
 const readmeValidator = ajv.getSchema('https://github-assistant.local/contracts/readme.v1.schema.json')!;
+const tasteValidator = ajv.getSchema('https://github-assistant.local/contracts/taste.v1.schema.json')!;
+const recommendValidator = ajv.getSchema('https://github-assistant.local/contracts/recommend.v1.schema.json')!;
 
 export class ContractError extends Error {
   readonly issues: string[];
@@ -73,6 +77,14 @@ export function validateBrief(value: unknown): string[] {
 
 export function validateReadmeDigest(value: unknown): string[] {
   return readmeValidator(value) ? [] : formatErrors(readmeValidator.errors);
+}
+
+export function validateTaste(value: unknown): string[] {
+  return tasteValidator(value) ? [] : formatErrors(tasteValidator.errors);
+}
+
+export function validateRecommend(value: unknown): string[] {
+  return recommendValidator(value) ? [] : formatErrors(recommendValidator.errors);
 }
 
 // ---------------------------------------------------------------------------

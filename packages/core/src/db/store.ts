@@ -309,6 +309,26 @@ export class Store {
         last_at TEXT NOT NULL
       );
 
+      -- 行为流水：口味的原料。只记「对哪个仓库做了什么」，不记停留时长之类的隐性采集
+      CREATE TABLE IF NOT EXISTS interactions (
+        id        INTEGER PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        kind      TEXT NOT NULL,
+        at        TEXT NOT NULL
+      );
+
+      -- 仓库元信息缓存：话题/语言。口味画像需要「被判不建议的仓库有哪些话题」，
+      -- 而这类仓库通常没被标星过，光靠 stars 表查不到。
+      CREATE TABLE IF NOT EXISTS repo_meta (
+        full_name   TEXT PRIMARY KEY,
+        topics_json TEXT NOT NULL DEFAULT '[]',
+        language    TEXT,
+        updated_at  TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_interactions_at ON interactions(at);
+      CREATE INDEX IF NOT EXISTS idx_interactions_repo ON interactions(full_name);
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -324,6 +344,14 @@ export class Store {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
     };
     addIfMissing('notifications', 'detail', 'detail TEXT');
+
+    // 回填元信息缓存：老库里的标星数据从未写过 repo_meta，
+    // 不补的话「被判不建议的仓库有什么话题」这类负向信号永远算不出来。
+    this.db.exec(`
+      INSERT OR IGNORE INTO repo_meta (full_name, topics_json, language, updated_at)
+      SELECT full_name, COALESCE(topics_json, '[]'), language, datetime('now')
+      FROM stars
+    `);
 
     // 历史脏数据修复：旧解析器把星标图标 SVG 路径里的数字当成了星数，
     // 存进了 1e+296 这种不可能的值。真实仓库不会有上亿星，直接置空。
@@ -832,6 +860,71 @@ export class Store {
       .prepare('SELECT full_name, created_at, note FROM bookmarks ORDER BY created_at DESC')
       .all() as unknown as { full_name: string; created_at: string; note: string | null }[];
     return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
+  }
+
+  // ── 仓库元信息缓存 ─────────────────────────────────────────
+  rememberRepoMeta(items: { fullName: string; topics: string[]; language?: string | null }[]): void {
+    if (items.length === 0) return;
+    const stmt = this.db.prepare(
+      `INSERT INTO repo_meta (full_name, topics_json, language, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(full_name) DO UPDATE SET
+         topics_json = excluded.topics_json,
+         language = COALESCE(excluded.language, repo_meta.language),
+         updated_at = excluded.updated_at`,
+    );
+    const now = new Date().toISOString();
+    for (const it of items) {
+      if (it.topics.length === 0 && !it.language) continue;
+      stmt.run(it.fullName, JSON.stringify(it.topics), it.language ?? null, now);
+    }
+  }
+
+  repoMetaMap(): Map<string, { topics: string[]; language: string | null }> {
+    const rows = this.db.prepare('SELECT full_name, topics_json, language FROM repo_meta').all() as unknown as {
+      full_name: string;
+      topics_json: string;
+      language: string | null;
+    }[];
+    const out = new Map<string, { topics: string[]; language: string | null }>();
+    for (const r of rows) {
+      out.set(r.full_name, { topics: safeParseArray(r.topics_json), language: r.language });
+    }
+    return out;
+  }
+
+  // ── 行为流水（口味画像的原料）───────────────────────────────
+  recordInteraction(fullName: string, kind: string): void {
+    this.db
+      .prepare('INSERT INTO interactions (full_name, kind, at) VALUES (?, ?, ?)')
+      .run(fullName, kind, new Date().toISOString());
+  }
+
+  interactionCounts(): { kind: string; n: number }[] {
+    return this.db
+      .prepare('SELECT kind, COUNT(*) AS n FROM interactions GROUP BY kind')
+      .all() as unknown as { kind: string; n: number }[];
+  }
+
+  /** 每个仓库的行为汇总，供口味计算使用。 */
+  interactionByRepo(): { full_name: string; opens: number; dismisses: number; analyzed: number }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT full_name,
+                SUM(kind = 'open')     AS opens,
+                SUM(kind = 'dismiss')  AS dismisses,
+                SUM(kind = 'analyze')  AS analyzed
+         FROM interactions GROUP BY full_name`,
+      )
+      .all() as unknown as { full_name: string; opens: number; dismisses: number; analyzed: number }[];
+    return rows;
+  }
+
+  dismissedNames(limit = 200): string[] {
+    return (
+      this.db
+        .prepare("SELECT DISTINCT full_name FROM interactions WHERE kind = 'dismiss' ORDER BY at DESC LIMIT ?")
+        .all(limit) as unknown as { full_name: string }[]
+    ).map((r) => r.full_name);
   }
 
   // ── 使用埋点 ───────────────────────────────────────────────

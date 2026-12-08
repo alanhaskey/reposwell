@@ -49,6 +49,9 @@ const state = {
   settings: null,
   storage: null,
   radar: null,
+  taste: null,
+  recs: null,
+  recLoading: false,
   radarQuery: '',
   radarLabel: '',
   settingsSaving: false,
@@ -1108,6 +1111,186 @@ async function toggleStar(fullName, starred) {
   }
 }
 
+// ── 懂我：口味画像与推荐 ────────────────────────────────────
+
+const CONF_TEXT = { ok: '样本充足', low: '样本偏少，仅供参考', insufficient: '样本不足' };
+
+async function loadTaste(forceRec = false) {
+  if (!state.taste) {
+    try {
+      state.taste = await fetch('/api/v1/taste').then((r) => r.json());
+    } catch (err) {
+      state.taste = { error: err?.message ?? '读取失败' };
+    }
+    render();
+  }
+  if (!state.recs || forceRec) {
+    state.recLoading = true;
+    render();
+    try {
+      const res = await fetch('/api/v1/recommend');
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      state.recs = body;
+    } catch (err) {
+      state.recs = { error: err?.message ?? '推荐失败', picks: [] };
+    } finally {
+      state.recLoading = false;
+      render();
+    }
+  }
+}
+
+function tasteRow(label, items, keyOf) {
+  if (!items || items.length === 0) return null;
+  return el('div', { class: 'taste-row' },
+    el('span', { class: 'taste-key', text: label }),
+    el('span', { class: 'taste-vals' }, items.map((it) =>
+      el('span', { class: 'taste-tag' },
+        el('span', { text: keyOf(it) }),
+        el('b', { text: String(it.repos) }),
+      ))),
+  );
+}
+
+function renderTasteCard(taste) {
+  const card = el('section', { class: 'section taste-card' });
+  card.append(el('div', { class: 'section-head' },
+    el('h2', { text: '你的口味' }),
+    el('span', { class: `count conf-${taste.confidence}`, text: CONF_TEXT[taste.confidence] ?? taste.confidence })));
+
+  card.append(el('div', { class: 'taste-sample' },
+    `标星 ${taste.sample.starred} · 收藏 ${taste.sample.bookmarked} · 解析 ${taste.sample.analyzed}`));
+
+  const rows = [
+    tasteRow('话题', taste.topics.slice(0, 10), (x) => x.topic),
+    tasteRow('语言', taste.languages.slice(0, 6), (x) => x.language),
+    tasteRow('形态', taste.kinds.slice(0, 5), (x) => x.kind),
+  ].filter(Boolean);
+  if (rows.length === 0) card.append(el('div', { class: 'empty', text: '还没有足够的行为，先标星或解析几个项目' }));
+  for (const r of rows) card.append(r);
+
+  if (taste.avoid?.topics?.length) {
+    card.append(el('div', { class: 'taste-row' },
+      el('span', { class: 'taste-key', text: '回避' }),
+      el('span', { class: 'taste-vals' }, taste.avoid.topics.slice(0, 6).map((t) =>
+        el('span', { class: 'taste-tag is-avoid', text: t })))));
+  }
+
+  card.append(el('div', { class: 'field-hint', style: 'margin-top:10px' },
+    '以上全部由你的标星、收藏、解析结论与打开记录算出，可以追溯，不是模型猜的'));
+  return card;
+}
+
+function renderTaste() {
+  const wrap = el('div', { class: 'detail' });
+
+  const head = el('div', { class: 'section-head' },
+    el('h2', { text: '懂我' }),
+    el('span', { class: 'count', text: '越用越准' }),
+    el('span', { style: 'flex:1' }),
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: state.recLoading ? '换一批中…' : '换一批',
+      onclick: () => { state.recs = null; loadTaste(true); },
+    }));
+  wrap.append(head);
+
+  if (!state.taste) {
+    wrap.append(skeletonRows());
+  } else if (state.taste.error) {
+    wrap.append(errorBox(state.taste.error, () => { state.taste = null; loadTaste(); }));
+  } else {
+    wrap.append(renderTasteCard(state.taste));
+
+    const recs = state.recs;
+    wrap.append(el('div', { class: 'section-head', style: 'margin-top:24px' },
+      el('h2', { text: '为你推荐' }),
+      recs && !recs.error ? el('span', { class: 'count', text: recs.source === 'llm' ? '模型挑选并解释' : '按匹配分排序' }) : null));
+
+    if (!recs || state.recLoading) {
+      wrap.append(skeletonRows());
+    } else if (recs.error) {
+      wrap.append(errorBox(recs.error, () => loadTaste(true)));
+    } else {
+      for (const note of recs.notes ?? []) wrap.append(el('div', { class: 'hint', text: note }));
+      if (recs.picks.length === 0) {
+        wrap.append(el('div', { class: 'empty', text: '暂时没有可推荐的新项目' }));
+      }
+      for (const p of recs.picks) wrap.append(renderRecCard(p));
+    }
+  }
+
+  stage.replaceChildren(wrap);
+  meta.replaceChildren(el('span', { text: state.taste ? '基于你的行为实时计算' : '' }));
+}
+
+function renderRecCard(p) {
+  const c = p.candidate;
+  const card = el('div', { class: `rec-card fit-${p.fit}` });
+
+  card.append(el('div', { class: 'rec-top' },
+    el('a', {
+      class: 'rec-name',
+      href: '#',
+      text: p.fullName,
+      onclick: (e) => { e.preventDefault(); load(p.fullName); },
+    }),
+    el('span', { class: 'rec-stats', text: `★${fmtNum(c.stars)} · ${c.language ?? '未知语言'}` }),
+  ));
+
+  card.append(el('div', { class: 'rec-why', text: p.why }));
+
+  const foot = el('div', { class: 'rec-foot' },
+    el('span', { class: 'rec-reasons', text: `匹配：${c.reasons.join(' · ')}` }),
+    el('span', { style: 'flex:1' }),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '打开', onclick: () => load(p.fullName) }),
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '收藏',
+      onclick: () => bookmarkFromRec(p.fullName),
+    }),
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      text: '不看',
+      onclick: () => dismissRec(p.fullName),
+    }),
+  );
+  card.append(foot);
+  return card;
+}
+
+async function dismissRec(fullName) {
+  state.recs = { ...state.recs, picks: state.recs.picks.filter((p) => p.fullName !== fullName) };
+  render();
+  try {
+    await fetch('/api/v1/interactions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fullName, kind: 'dismiss' }),
+    });
+    toast('已记录，之后少推这类');
+  } catch {
+    toast('记录失败');
+  }
+}
+
+async function bookmarkFromRec(fullName) {
+  try {
+    const [owner, name] = fullName.split('/');
+    const res = await fetch(`/api/v1/bookmarks/${owner}/${name}`, { method: 'PUT' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.recs = { ...state.recs, picks: state.recs.picks.filter((p) => p.fullName !== fullName) };
+    render();
+    toast('已收藏');
+  } catch {
+    toast('收藏失败');
+  }
+}
+
 // ── 技术雷达：历史解析结论的检索与导出 ──────────────────────
 
 const LABEL_TEXT = { worth: '值得用', watch: '观望', skip: '不建议' };
@@ -1564,6 +1747,10 @@ function render() {
   }
   if (state.mode === 'radar') {
     renderRadar();
+    return;
+  }
+  if (state.mode === 'taste') {
+    renderTaste();
     return;
   }
 
@@ -2071,7 +2258,7 @@ async function loadTrending(refresh = false) {
   }
 }
 
-const MODES = new Set(['repo', 'trending', 'radar', 'stars', 'bookmarks', 'settings']);
+const MODES = new Set(['repo', 'taste', 'trending', 'radar', 'stars', 'bookmarks', 'settings']);
 
 function setMode(mode) {
   if (!MODES.has(mode)) return;
@@ -2097,6 +2284,7 @@ function setMode(mode) {
   if (mode === 'bookmarks' && !state.bookmarks) loadBookmarks();
   if (mode === 'settings') loadSettings();
   if (mode === 'radar') loadRadar();
+  if (mode === 'taste') loadTaste();
 }
 
 function updateNav() {
@@ -2738,6 +2926,14 @@ async function boot() {
   setTimeout(prefetchTrending, 400);
 
   await refreshRecent();
+
+  if (view === 'taste') {
+    state.mode = 'taste';
+    trackView('taste');
+    updateNav();
+    loadTaste();
+    return;
+  }
 
   if (view === 'radar') {
     state.mode = 'radar';

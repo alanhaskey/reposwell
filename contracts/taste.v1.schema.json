@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github-assistant.local/contracts/taste.v1.schema.json",
+  "title": "口味画像",
+  "description": "从用户行为计算出的偏好。全部字段由程序算出，模型没有任何写入权限——这是「懂我」不变成「编我」的前提。",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "confidence",
+    "sample",
+    "topics",
+    "languages",
+    "kinds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "taste/1"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "confidence": {
+      "enum": [
+        "insufficient",
+        "low",
+        "ok"
+      ],
+      "description": "样本不足时必须如实标注，不能装作懂你"
+    },
+    "sample": {
+      "type": "object",
+      "required": [
+        "starred",
+        "bookmarked",
+        "analyzed",
+        "opened",
+        "dismissed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "starred": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bookmarked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "analyzed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "opened": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dismissed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": [
+          "topic",
+          "score",
+          "repos"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "repos": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "languages": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "language",
+          "score",
+          "repos"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "repos": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "score",
+          "repos"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "repos": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "avoid": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

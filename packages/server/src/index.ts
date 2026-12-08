@@ -9,7 +9,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join, dirname, resolve } from 'node:path';
-import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups } from '@ga/core';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups, recommend, buildTaste } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod, AnalysisRow } from '@ga/core';
 
 interface HttpError extends Error {
@@ -283,6 +283,50 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
+  // ── 懂我：口味画像与推荐 ──────────────────────────────────
+  app.get('/api/v1/taste', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return buildTaste(store);
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Querystring: { refresh?: string } }>('/api/v1/recommend', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const result = await recommend(store, { token: getToken(), llm: getLlm('recommend') });
+      // 候选的话题也存下来：用户点「不看」之后，这些话题要能被识别为回避对象
+      store.rememberRepoMeta(
+        result.picks.map((p) => ({
+          fullName: p.fullName,
+          topics: p.candidate.topics,
+          language: p.candidate.language,
+        })),
+      );
+      return result;
+    } finally {
+      store.close();
+    }
+  });
+
+  app.post<{ Body: { fullName?: string; kind?: string } }>('/api/v1/interactions', async (req) => {
+    const fullName = req.body?.fullName;
+    const kind = req.body?.kind;
+    const ALLOWED = new Set(['dismiss', 'open']);
+    if (typeof fullName !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(fullName) || typeof kind !== 'string' || !ALLOWED.has(kind)) {
+      return { ok: false };
+    }
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      store.recordInteraction(fullName, kind);
+      return { ok: true };
+    } finally {
+      store.close();
+    }
+  });
+
   // ── 技术雷达：历史解析结论的检索与导出 ─────────────────────
   app.get<{ Querystring: { q?: string; label?: string } }>('/api/v1/radar', async (req) => {
     const store = new Store(DEFAULT_DB_PATH);
@@ -527,6 +571,7 @@ export function buildServer(opts: ServerOptions = {}) {
         const store = new Store(DEFAULT_DB_PATH);
         const fullName = `${req.params.owner}/${req.params.name}`;
         try {
+          store.recordInteraction(fullName, on ? 'bookmark' : 'unbookmark');
           if (on) store.addBookmark(fullName);
           else {
             store.removeBookmark(fullName);
@@ -630,7 +675,10 @@ export function buildServer(opts: ServerOptions = {}) {
             allowWrite(),
           );
           if (!result.ok) reply.status(403);
-          if (result.ok && !starred) store.dropWatchIfUnwatched(`${req.params.owner}/${req.params.name}`);
+          if (result.ok) {
+            store.recordInteraction(`${req.params.owner}/${req.params.name}`, starred ? 'star' : 'unstar');
+            if (!starred) store.dropWatchIfUnwatched(`${req.params.owner}/${req.params.name}`);
+          }
           return result;
         } finally {
           store.close();
@@ -859,6 +907,29 @@ export function buildServer(opts: ServerOptions = {}) {
       force: o.force,
       ...(o.onStage ? { onStage: o.onStage } : {}),
       ...(o.onPartial ? { onPartial: o.onPartial } : {}),
+    }).then((view) => {
+      // 打开与分析都记进行为流水：这是「懂我」的原料
+      try {
+        const store = new Store(DEFAULT_DB_PATH);
+        try {
+          const fullName = view.profile.subject.fullName;
+          store.recordInteraction(fullName, 'open');
+          if (view.brief && !view.partial) store.recordInteraction(fullName, 'analyze');
+          // 记住话题/语言：之后即使取消标星，口味画像仍知道这个仓库属于什么方向
+          store.rememberRepoMeta([
+            {
+              fullName,
+              topics: view.profile.facts.topics ?? [],
+              language: view.profile.facts.language ?? null,
+            },
+          ]);
+        } finally {
+          store.close();
+        }
+      } catch {
+        // 埋点失败绝不影响主流程
+      }
+      return view;
     }).finally(() => inFlight.delete(key));
 
     inFlight.set(key, task);

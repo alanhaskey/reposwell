@@ -978,3 +978,68 @@ test('前端：首屏展示创建日期与最近更新日期', async () => {
   assert.match(text, /创建于 2024-01-01/, `应展示创建日期，实际：${text.slice(0, 200)}`);
   assert.match(text, /最近更新 2026-11-01/, '应展示最近更新日期');
 });
+
+
+test('前端：懂我页展示可追溯的口味画像与推荐理由', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=taste';
+
+  const TASTE = {
+    schemaVersion: 'taste/1',
+    generatedAt: new Date().toISOString(),
+    confidence: 'ok',
+    sample: { starred: 40, bookmarked: 11, analyzed: 35, opened: 5, dismissed: 1 },
+    topics: [
+      { topic: 'dsh-plugin', score: 15, repos: 5 },
+      { topic: 'ai', score: 15, repos: 5 },
+    ],
+    languages: [{ language: 'Python', score: 39, repos: 13 }],
+    kinds: [{ kind: 'app', score: 39, repos: 13 }],
+    avoid: { topics: [], note: null },
+  };
+  const RECS = {
+    taste: TASTE,
+    searched: ['dsh-plugin', 'ai'],
+    candidateCount: 14,
+    source: 'llm',
+    notes: [],
+    picks: [
+      {
+        fullName: 'a/candidate',
+        why: '你长期关注 dsh 生态，这个插件正好补上缺失的一环',
+        fit: 'high',
+        candidate: {
+          fullName: 'a/candidate',
+          description: '一个插件',
+          language: 'TypeScript',
+          stars: 1234,
+          topics: ['dsh-plugin'],
+          score: 24.8,
+          reasons: ['话题 dsh-plugin', '语言 TypeScript'],
+        },
+      },
+    ],
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/taste')) return { ok: true, status: 200, json: async () => TASTE };
+    if (u.includes('/recommend')) return { ok: true, status: 200, json: async () => RECS };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?taste=1`);
+  await flush();
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /你的口味/, '应展示口味画像');
+  assert.match(text, /dsh-plugin/, '应展示话题偏好');
+  assert.match(text, /样本充足/, '应展示置信度');
+  assert.match(text, /a\/candidate/, '应展示推荐项');
+  assert.match(text, /你长期关注 dsh 生态/, '应展示模型给的推荐理由');
+  assert.match(text, /匹配：话题 dsh-plugin/, '应展示可复算的匹配依据');
+});
