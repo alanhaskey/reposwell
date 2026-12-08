@@ -9,7 +9,7 @@ import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join, dirname, resolve } from 'node:path';
-import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups, recommend, buildTaste } from '@ga/core';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups, recommend, buildTaste, buildComparison, comparePrompt } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod, AnalysisRow } from '@ga/core';
 
 interface HttpError extends Error {
@@ -278,6 +278,83 @@ export function buildServer(opts: ServerOptions = {}) {
     } catch (err) {
       reply.status(502).send({ error: { code: 'topic_failed', message: (err as Error).message } });
       return null;
+    } finally {
+      store.close();
+    }
+  });
+
+  // ── 多仓库对比 ────────────────────────────────────────────
+  app.post<{ Body: { targets?: string[]; explain?: boolean } }>('/api/v1/compare', async (req, reply) => {
+    const raw = Array.isArray(req.body?.targets) ? req.body.targets : [];
+    const targets = [...new Set(raw.map((t) => String(t).trim()).filter(Boolean))];
+
+    if (targets.length < 2) {
+      reply.status(400).send({ error: { code: 'too_few', message: '至少选择 2 个仓库' } });
+      return null;
+    }
+    if (targets.length > 5) {
+      reply.status(400).send({ error: { code: 'too_many', message: '一次最多对比 5 个仓库' } });
+      return null;
+    }
+
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const analyses = store.latestAnalysesBy(targets);
+
+      // profile 走 run(llm:null)：只取客观指标，绝不触发解析
+      const views = await Promise.all(
+        targets.map(async (target) => {
+          try {
+            return await run(target, { token: getToken(), llm: null });
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      const failed = targets.filter((_, i) => !views[i]);
+      const usable = views.filter((v) => v !== null);
+      if (usable.length < 2) {
+        reply.status(502).send({
+          error: { code: 'compare_failed', message: `只有 ${usable.length} 个仓库取到了数据，无法对比` },
+        });
+        return null;
+      }
+
+      const input = usable.map((view) => {
+        const hit = analyses.get(view.profile.subject.fullName);
+        return {
+          profile: view.profile,
+          brief: (hit?.content ?? null) as never,
+          analyzedAt: hit?.analyzedAt || null,
+          degraded: hit?.degraded ?? false,
+        };
+      });
+
+      const comparison = buildComparison(input);
+      if (failed.length > 0) {
+        comparison.warnings.push(`这些仓库拉取失败，未参与对比：${failed.join('、')}`);
+      }
+
+      let summary: string | null = null;
+      if (req.body?.explain) {
+        const llm = getLlm('compare');
+        if (llm?.completeText) {
+          try {
+            const res = await llm.completeText({
+              system: '你是技术选型顾问，只基于给定数据回答。',
+              user: comparePrompt(comparison.columns, comparison.rows),
+            });
+            summary = res.text.trim().slice(0, 800);
+          } catch (err) {
+            comparison.warnings.push(`总结生成失败：${(err as Error).message}`);
+          }
+        } else {
+          comparison.warnings.push('未配置模型，只有数据对比，没有选型建议');
+        }
+      }
+
+      return { ...comparison, summary };
     } finally {
       store.close();
     }

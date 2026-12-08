@@ -10,6 +10,8 @@ export { computeTaste, tastePrompt } from './taste/profile.ts';
 export { buildCandidates, validatePicks, recommendPrompt } from './taste/recommend.ts';
 export type { Candidate, RecPick, CandidateOptions } from './taste/recommend.ts';
 export { recommend, buildTaste } from './taste/pipeline.ts';
+export { buildComparison, comparePrompt } from './taste/compare.ts';
+export type { CompareColumn, CompareRow, CompareCell, CompareInput } from './taste/compare.ts';
 export type { Recommendation, RecommendResult, RecommendOptions } from './taste/pipeline.ts';
 export type { Taste, TasteInput, TopicAxis, LanguageAxis, KindAxis } from './taste/profile.ts';
 export type { BackupResult } from './db/backup.ts';

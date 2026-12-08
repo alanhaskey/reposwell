@@ -1043,3 +1043,66 @@ test('前端：懂我页展示可追溯的口味画像与推荐理由', async ()
   assert.match(text, /你长期关注 dsh 生态/, '应展示模型给的推荐理由');
   assert.match(text, /匹配：话题 dsh-plugin/, '应展示可复算的匹配依据');
 });
+
+
+test('前端：雷达页可多选并生成对比表', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=radar';
+
+  const RADAR = {
+    total: 2,
+    labels: { worth: 2 },
+    items: [
+      { fullName: 'a/one', oneLiner: '第一个', summary: null, kind: 'library', label: 'worth', reason: 'r1', analyzedAt: new Date().toISOString(), promptVersion: 'v', confidence: 0.8, tokens: 100 },
+      { fullName: 'a/two', oneLiner: '第二个', summary: null, kind: 'cli', label: 'worth', reason: 'r2', analyzedAt: new Date().toISOString(), promptVersion: 'v', confidence: 0.8, tokens: 100 },
+    ],
+  };
+
+  const COMPARE = {
+    columns: [
+      { fullName: 'a/one', htmlUrl: 'https://github.com/a/one', analyzedAt: null, degraded: false, hasAnalysis: true },
+      { fullName: 'a/two', htmlUrl: 'https://github.com/a/two', analyzedAt: null, degraded: false, hasAnalysis: true },
+    ],
+    rows: [
+      { key: 'verdict', label: '判断', group: 'judgement', values: ['值得用', '值得用'] },
+      { key: 'stars', label: 'Star', group: 'facts', values: [1000, 5000], best: 'high' },
+    ],
+    warnings: [],
+    summary: '两者都能用，选 star 更多那个。',
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string, init?: { method?: string }) => {
+    const u = String(url);
+    if (u.includes('/compare')) return { ok: true, status: 200, json: async () => COMPARE };
+    if (u.includes('/radar')) return { ok: true, status: 200, json: async () => RADAR };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?cmp=1`);
+  await flush();
+  await flush();
+
+  // 勾选两行
+  const checks: any[] = [];
+  walk(node('#stage'), (n) => { if (n?.attrs?.type === 'checkbox') checks.push(n); });
+  assert.equal(checks.length, 2, '每行应有勾选框');
+  for (const c of checks) {
+    for (const fn of c.listeners?.['change'] ?? []) fn({ target: { checked: true } });
+  }
+  await flush();
+
+  assert.match(node('#stage').collectText(), /已选 2 个/, '应出现对比工具条');
+
+  const btn = findButtonByText(node('#stage'), '对比');
+  assert.ok(btn, '应有对比按钮');
+  btn!({});
+  await flush();
+  await flush();
+
+  const text = node('#stage').collectText();
+  assert.match(text, /客观指标（程序计算）/, '应有客观指标分组');
+  assert.match(text, /判断结论（模型生成，已过闸门）/, '应有判断分组');
+  assert.match(text, /两者都能用，选 star 更多那个。/, '应展示选型建议');
+});

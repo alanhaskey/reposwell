@@ -862,6 +862,40 @@ export class Store {
     return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
   }
 
+  /** 按仓库名取最新一份解析结论（对比视图用，零模型调用）。 */
+  latestAnalysesBy(fullNames: readonly string[]): Map<
+    string,
+    { content: unknown | null; analyzedAt: string; degraded: boolean }
+  > {
+    const out = new Map<string, { content: unknown | null; analyzedAt: string; degraded: boolean }>();
+    if (fullNames.length === 0) return out;
+
+    const stmt = this.db.prepare(
+      `SELECT b.brief_json, b.created_at, b.status
+       FROM repos r JOIN briefs b ON b.id = (SELECT MAX(id) FROM briefs b2 WHERE b2.repo_id = r.id)
+       WHERE r.full_name = ? COLLATE NOCASE`,
+    );
+
+    for (const name of fullNames) {
+      const row = stmt.get(name) as { brief_json: string; created_at: string; status: string } | undefined;
+      if (!row) {
+        out.set(name, { content: null, analyzedAt: '', degraded: false });
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(row.brief_json) as { content?: unknown };
+        out.set(name, {
+          content: parsed.content ?? null,
+          analyzedAt: row.created_at,
+          degraded: row.status !== 'ok',
+        });
+      } catch {
+        out.set(name, { content: null, analyzedAt: row.created_at, degraded: true });
+      }
+    }
+    return out;
+  }
+
   // ── 仓库元信息缓存 ─────────────────────────────────────────
   rememberRepoMeta(items: { fullName: string; topics: string[]; language?: string | null }[]): void {
     if (items.length === 0) return;

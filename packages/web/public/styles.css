@@ -2181,3 +2181,93 @@ kbd {
 }
 
 .rec-reasons { font-size: 11px; color: var(--faint); }
+
+/* ── 多仓库对比 ───────────────────────────────────────── */
+.radar-item.picked { background: #f4f8ff; }
+.radar-check { width: 14px; height: 14px; flex: 0 0 auto; margin-top: 3px; }
+
+.compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 10px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.compare-box { margin: 12px 0 18px; overflow-x: auto; }
+
+.cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.cmp-table th,
+.cmp-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.cmp-table th {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--fg);
+  border-bottom: 1px solid var(--line-strong);
+  white-space: nowrap;
+}
+
+.cmp-table th a { color: var(--fg); text-decoration: none; font-family: var(--mono); font-size: 12px; }
+.cmp-table th a:hover { color: var(--accent); }
+
+.cmp-noanalysis { display: block; font-size: 10px; color: var(--faint); font-weight: 400; }
+
+.cmp-dim {
+  color: var(--dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+  width: 96px;
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+}
+
+.cmp-cell { color: var(--fg); line-height: 1.6; }
+.cmp-cell.is-empty { color: var(--faint); }
+.cmp-cell.is-best { font-weight: 600; color: var(--worth); }
+
+.cmp-sep td {
+  background: var(--surface-2);
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  color: var(--faint);
+  padding: 5px 10px;
+}
+
+.cmp-summary {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #cddff5;
+  background: #f5f9ff;
+  border-radius: var(--radius);
+}
+
+.cmp-summary-label {
+  font-size: 10.5px;
+  letter-spacing: .07em;
+  color: #3b6ba8;
+  margin-bottom: 6px;
+}
+
+.cmp-summary-text { font-size: 13px; line-height: 1.85; color: var(--fg); }
+
+.ref.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}

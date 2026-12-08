@@ -49,6 +49,9 @@ const state = {
   settings: null,
   storage: null,
   radar: null,
+  radarSelected: new Set(),
+  compare: null,
+  compareLoading: false,
   taste: null,
   recs: null,
   recLoading: false,
@@ -1358,12 +1361,44 @@ function renderRadar() {
     if (radar.items.length === 0) {
       wrap.append(el('div', { class: 'empty', text: state.radarQuery || state.radarLabel ? '没有符合条件的解析' : '还没有解析记录' }));
     } else {
+      if (state.radarSelected.size > 0) {
+        wrap.append(el('div', { class: 'compare-bar' },
+          el('span', { text: `已选 ${state.radarSelected.size} 个` }),
+          el('span', { style: 'flex:1' }),
+          el('button', {
+            class: 'ref',
+            style: 'cursor:pointer',
+            text: '清空',
+            onclick: () => { state.radarSelected.clear(); render(); },
+          }),
+          el('button', {
+            class: 'ref primary',
+            style: 'cursor:pointer',
+            text: state.compareLoading ? '对比中…' : '对比',
+            onclick: () => runCompare(),
+          }),
+        ));
+      }
+
+      if (state.compare) {
+        wrap.append(renderCompare(state.compare));
+      }
+
       for (const a of radar.items) {
-        wrap.append(el('button', {
-          class: 'radar-item',
-          onclick: () => load(a.fullName),
-        },
-          el('div', { class: 'radar-main' },
+        const picked = state.radarSelected.has(a.fullName);
+        wrap.append(el('div', { class: `radar-item${picked ? ' picked' : ''}` },
+          el('input', {
+            type: 'checkbox',
+            class: 'radar-check',
+            ...(picked ? { checked: 'checked' } : {}),
+            onchange: (e) => {
+              if (e.target.checked) state.radarSelected.add(a.fullName);
+              else state.radarSelected.delete(a.fullName);
+              if (state.compare) state.compare = null;
+              render();
+            },
+          }),
+          el('div', { class: 'radar-main', style: 'cursor:pointer', onclick: () => load(a.fullName) },
             el('div', { class: 'radar-top' },
               el('span', { class: 'radar-name', text: a.fullName }),
               el('span', { class: `radar-label is-${a.label}`, text: LABEL_TEXT[a.label] ?? a.label }),
@@ -1385,6 +1420,91 @@ function renderRadar() {
   meta.replaceChildren(el('span', {
     text: radar && !radar.error ? `${radar.items.length} 个项目` : '',
   }));
+}
+
+async function runCompare() {
+  if (state.radarSelected.size < 2) {
+    toast('至少选 2 个仓库');
+    return;
+  }
+  state.compareLoading = true;
+  render();
+  try {
+    const res = await fetch('/api/v1/compare', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ targets: [...state.radarSelected], explain: true }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.compare = body;
+  } catch (err) {
+    toast(err?.message ?? '对比失败');
+  } finally {
+    state.compareLoading = false;
+    render();
+  }
+}
+
+function renderCompare(cmp) {
+  const box = el('section', { class: 'compare-box' });
+
+  const cols = cmp.columns;
+  const table = el('table', { class: 'cmp-table' });
+  const thead = el('thead');
+  const hr = el('tr');
+  hr.append(el('th', { class: 'cmp-dim', text: '维度' }));
+  for (const c of cols) {
+    hr.append(el('th', {},
+      el('a', { href: '#', text: c.fullName, onclick: (e) => { e.preventDefault(); load(c.fullName); } }),
+      c.hasAnalysis ? null : el('span', { class: 'cmp-noanalysis', text: '未解析' }),
+    ));
+  }
+  thead.append(hr);
+  table.append(thead);
+
+  const bestOf = (row) => {
+    if (!row.best) return null;
+    const nums = row.values.map((v) => (typeof v === 'number' ? v : null));
+    const valid = nums.filter((v) => v !== null);
+    if (valid.length < 2) return null;
+    return row.best === 'high' ? Math.max(...valid) : Math.min(...valid);
+  };
+
+  const tbody = el('tbody');
+  let lastGroup = '';
+  for (const row of cmp.rows) {
+    if (row.group !== lastGroup) {
+      lastGroup = row.group;
+      const sep = el('tr', { class: 'cmp-sep' });
+      sep.append(el('td', { colspan: String(cols.length + 1), text: row.group === 'facts' ? '客观指标（程序计算）' : '判断结论（模型生成，已过闸门）' }));
+      tbody.append(sep);
+    }
+
+    const best = bestOf(row);
+    const tr = el('tr');
+    tr.append(el('td', { class: 'cmp-dim', text: row.label }));
+    row.values.forEach((v) => {
+      const isBest = best !== null && v === best;
+      const text = v === null || v === '' ? '—' : String(v);
+      tr.append(el('td', { class: `cmp-cell${isBest ? ' is-best' : ''}${text === '—' ? ' is-empty' : ''}`, text }));
+    });
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  box.append(table);
+
+  if (cmp.summary) {
+    box.append(el('div', { class: 'cmp-summary' },
+      el('div', { class: 'cmp-summary-label', text: '怎么选（模型基于上表生成）' }),
+      el('div', { class: 'cmp-summary-text', text: cmp.summary })));
+  }
+  for (const w of cmp.warnings ?? []) box.append(el('div', { class: 'hint', text: w }));
+
+  box.append(el('div', { class: 'field-hint', style: 'margin-top:8px' },
+    '对比只用已有结论，不会为了对比重新解析（那样是几倍成本）'));
+
+  return box;
 }
 
 // ── 设置 ────────────────────────────────────────────────────
