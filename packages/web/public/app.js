@@ -48,6 +48,9 @@ const state = {
   treeOpen: new Set(),
   settings: null,
   storage: null,
+  radar: null,
+  radarQuery: '',
+  radarLabel: '',
   settingsSaving: false,
   usage: null,
   readmeZh: new Map(),
@@ -1105,6 +1108,102 @@ async function toggleStar(fullName, starred) {
   }
 }
 
+// ── 技术雷达：历史解析结论的检索与导出 ──────────────────────
+
+const LABEL_TEXT = { worth: '值得用', watch: '观望', skip: '不建议' };
+
+async function loadRadar() {
+  try {
+    const params = new URLSearchParams();
+    if (state.radarQuery) params.set('q', state.radarQuery);
+    if (state.radarLabel) params.set('label', state.radarLabel);
+    const res = await fetch(`/api/v1/radar?${params.toString()}`);
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    state.radar = body;
+  } catch (err) {
+    state.radar = { error: err?.message ?? '读取失败', items: [], labels: {} };
+  }
+  render();
+}
+
+function renderRadar() {
+  const wrap = el('div', { class: 'detail' });
+
+  wrap.append(el('div', { class: 'section-head' },
+    el('h2', { text: '技术雷达' }),
+    el('span', { class: 'count', text: '你解析过的项目，按结论归档' }),
+    el('span', { style: 'flex:1' }),
+    el('a', {
+      class: 'ref',
+      href: '/api/v1/radar/export',
+      download: 'radar.md',
+      text: '导出 Markdown',
+    })));
+
+  const input = el('input', {
+    class: 'filter',
+    placeholder: '搜索：仓库名、一句话定位、判断理由',
+    value: state.radarQuery,
+    oninput: (e) => {
+      state.radarQuery = e.target.value;
+      clearTimeout(state.radarTimer);
+      state.radarTimer = setTimeout(() => loadRadar(), 300);
+    },
+  });
+  wrap.append(el('div', { class: 'radar-bar' }, input));
+
+  const radar = state.radar;
+  if (!radar) {
+    wrap.append(skeletonRows());
+  } else if (radar.error) {
+    wrap.append(errorBox(radar.error, () => loadRadar()));
+  } else {
+    const labels = radar.labels ?? {};
+    const chips = [['', '全部', radar.items.length]];
+    for (const key of ['worth', 'watch', 'skip']) {
+      if (labels[key]) chips.push([key, LABEL_TEXT[key], labels[key]]);
+    }
+    wrap.append(el('div', { class: 'chips' }, chips.map(([key, text, n]) =>
+      el('button', {
+        class: `chip-no${state.radarLabel === key ? ' on' : ''}`,
+        style: 'cursor:pointer',
+        text: `${text} ${n}`,
+        onclick: () => { state.radarLabel = key; loadRadar(); },
+      }))));
+
+    if (radar.items.length === 0) {
+      wrap.append(el('div', { class: 'empty', text: state.radarQuery || state.radarLabel ? '没有符合条件的解析' : '还没有解析记录' }));
+    } else {
+      for (const a of radar.items) {
+        wrap.append(el('button', {
+          class: 'radar-item',
+          onclick: () => load(a.fullName),
+        },
+          el('div', { class: 'radar-main' },
+            el('div', { class: 'radar-top' },
+              el('span', { class: 'radar-name', text: a.fullName }),
+              el('span', { class: `radar-label is-${a.label}`, text: LABEL_TEXT[a.label] ?? a.label }),
+              a.kind ? el('span', { class: 'radar-kind', text: a.kind }) : null,
+            ),
+            el('div', { class: 'radar-line', text: a.oneLiner }),
+            a.reason ? el('div', { class: 'radar-reason', text: a.reason }) : null,
+          ),
+          el('div', { class: 'radar-side' },
+            el('span', { class: 'radar-date', text: relTime(a.analyzedAt) }),
+            a.tokens ? el('span', { class: 'radar-tokens', text: `${a.tokens.toLocaleString('zh-CN')} tokens` }) : null,
+          ),
+        ));
+      }
+    }
+  }
+
+  stage.replaceChildren(wrap);
+  meta.replaceChildren(el('span', {
+    text: radar && !radar.error ? `${radar.items.length} 个项目` : '',
+  }));
+}
+
 // ── 设置 ────────────────────────────────────────────────────
 
 function field(label, input, hint) {
@@ -1461,6 +1560,10 @@ function render() {
   }
   if (state.mode === 'settings') {
     renderSettings();
+    return;
+  }
+  if (state.mode === 'radar') {
+    renderRadar();
     return;
   }
 
@@ -1968,7 +2071,7 @@ async function loadTrending(refresh = false) {
   }
 }
 
-const MODES = new Set(['repo', 'trending', 'stars', 'bookmarks', 'settings']);
+const MODES = new Set(['repo', 'trending', 'radar', 'stars', 'bookmarks', 'settings']);
 
 function setMode(mode) {
   if (!MODES.has(mode)) return;
@@ -1993,6 +2096,7 @@ function setMode(mode) {
   if (mode === 'stars' && !state.stars) loadStars();
   if (mode === 'bookmarks' && !state.bookmarks) loadBookmarks();
   if (mode === 'settings') loadSettings();
+  if (mode === 'radar') loadRadar();
 }
 
 function updateNav() {
@@ -2634,6 +2738,14 @@ async function boot() {
   setTimeout(prefetchTrending, 400);
 
   await refreshRecent();
+
+  if (view === 'radar') {
+    state.mode = 'radar';
+    trackView('radar');
+    updateNav();
+    loadRadar();
+    return;
+  }
 
   if (view === 'settings') {
     state.mode = 'settings';

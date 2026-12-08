@@ -10,7 +10,7 @@ import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join, dirname, resolve } from 'node:path';
 import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups } from '@ga/core';
-import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
+import type { LlmProvider, RepoView, RunStage, TrendPeriod, AnalysisRow } from '@ga/core';
 
 interface HttpError extends Error {
   statusCode?: number;
@@ -65,6 +65,40 @@ function classify(err: HttpError): { status: number; code: string } {
 
 function toPeriod(raw: string | undefined): TrendPeriod {
   return raw === 'weekly' || raw === 'monthly' ? raw : 'daily';
+}
+
+/** 把雷达导出成 Markdown：结论要能带走，否则它就锁在这个 SQLite 里。 */
+export function buildRadarMarkdown(items: AnalysisRow[]): string {
+  const labelText: Record<string, string> = { worth: '值得用', watch: '观望', skip: '不建议' };
+  const lines: string[] = [
+    '# 我的技术雷达',
+    '',
+    `导出时间：${new Date().toISOString().slice(0, 10)}　共 ${items.length} 个项目`,
+    '',
+  ];
+
+  const groups = new Map<string, AnalysisRow[]>();
+  for (const it of items) {
+    const list = groups.get(it.label) ?? [];
+    list.push(it);
+    groups.set(it.label, list);
+  }
+
+  for (const label of ['worth', 'watch', 'skip']) {
+    const list = groups.get(label);
+    if (!list?.length) continue;
+    lines.push(`## ${labelText[label] ?? label}（${list.length}）`, '');
+    for (const it of list) {
+      lines.push(`### ${it.fullName}`, '');
+      lines.push(`- 一句话：${it.oneLiner}`);
+      if (it.reason) lines.push(`- 理由：${it.reason}`);
+      if (it.summary) lines.push(`- 介绍：${it.summary}`);
+      lines.push(`- 解析于：${it.analyzedAt.slice(0, 10)}`);
+      lines.push('');
+    }
+  }
+
+  return lines.join('\n');
 }
 
 export function buildServer(opts: ServerOptions = {}) {
@@ -244,6 +278,34 @@ export function buildServer(opts: ServerOptions = {}) {
     } catch (err) {
       reply.status(502).send({ error: { code: 'topic_failed', message: (err as Error).message } });
       return null;
+    } finally {
+      store.close();
+    }
+  });
+
+  // ── 技术雷达：历史解析结论的检索与导出 ─────────────────────
+  app.get<{ Querystring: { q?: string; label?: string } }>('/api/v1/radar', async (req) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listAnalyses({ q: req.query.q ?? '', label: req.query.label ?? '' });
+      const labels = items.reduce<Record<string, number>>((acc, a) => {
+        acc[a.label] = (acc[a.label] ?? 0) + 1;
+        return acc;
+      }, {});
+      return { total: items.length, labels, items };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get<{ Querystring: { q?: string; label?: string } }>('/api/v1/radar/export', async (req, reply) => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const items = store.listAnalyses({ q: req.query.q ?? '', label: req.query.label ?? '' });
+      const md = buildRadarMarkdown(items);
+      reply.header('content-type', 'text/markdown; charset=utf-8');
+      reply.header('content-disposition', 'attachment; filename="radar.md"');
+      return md;
     } finally {
       store.close();
     }

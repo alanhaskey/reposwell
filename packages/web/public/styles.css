@@ -2011,3 +2011,82 @@ kbd {
   color: var(--faint);
   letter-spacing: .01em;
 }
+
+/* ── 技术雷达 ─────────────────────────────────────────── */
+.radar-bar { margin: 12px 0 10px; }
+
+.radar-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 4px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.radar-item:hover { background: var(--surface-2); }
+
+.radar-main { min-width: 0; }
+
+.radar-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.radar-name {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.radar-label {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.radar-label.is-worth { color: var(--worth); border-color: #bfe0cd; background: #f2faf6; }
+.radar-label.is-watch { color: var(--watch); border-color: #e8d5b0; background: #fdf9f1; }
+.radar-label.is-skip { color: var(--skip); border-color: #efc9c6; background: #fdf3f2; }
+
+.radar-kind { font-size: 11px; color: var(--faint); }
+
+.radar-line { font-size: 13px; color: var(--fg); line-height: 1.6; }
+
+.radar-reason {
+  font-size: 12px;
+  color: var(--faint);
+  line-height: 1.6;
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.radar-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.radar-date, .radar-tokens {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}

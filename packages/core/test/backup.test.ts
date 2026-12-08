@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db/store.ts';
+import { makeProfile } from './fixtures.ts';
 import { backupDatabase, listBackups } from '../src/db/backup.ts';
 
 function tmp(): string {
@@ -114,5 +115,36 @@ test('巡检基线：孤儿数据可批量清理', () => {
   assert.equal(store.pruneOrphanWatchRepos(), 1);
   assert.ok(store.getWatchRepo('a/keep'));
   assert.equal(store.getWatchRepo('a/orphan'), null);
+  store.close();
+});
+
+test('雷达：每个仓库只取最新一份解析，且可搜索与按结论筛选', () => {
+  const store = new Store(':memory:');
+  const profile = makeProfile();
+  const repoId = store.touchRepo(profile);
+
+  const mk = (label: string, oneLiner: string) => ({
+    schemaVersion: 'brief/1' as const,
+    provenance: { status: 'ok' as const, promptVersion: 'v1', generatedAt: new Date().toISOString() },
+    content: {
+      identity: { oneLiner, about: null, summary: '介绍', kind: 'library' as const, problemsSolved: [], notFor: [] },
+      capabilities: [], stack: { languages: ['TS'] },
+      adoption: { entryCost: 'low' as const, docsQuality: 'ok' as const, breakingChangeRisk: 'low' as const },
+      alternatives: [], verdict: { label: label as never, reason: '理由' }, warnings: [], citations: [], confidence: 0.5,
+    },
+  });
+
+  store.saveBrief(repoId, 'sha1', mk('watch', '第一版定位') as never, 'blob', 'v1');
+  store.saveBrief(repoId, 'sha2', mk('worth', '浏览器里的轻量框架') as never, 'blob', 'v1');
+
+  const all = store.listAnalyses();
+  assert.equal(all.length, 1, '同一仓库只应出现一次');
+  assert.equal(all[0]?.oneLiner, '浏览器里的轻量框架', '应取最新一版');
+  assert.equal(all[0]?.label, 'worth');
+
+  assert.equal(store.listAnalyses({ q: '浏览器' }).length, 1, '应能按定位搜索');
+  assert.equal(store.listAnalyses({ q: '不存在的词' }).length, 0);
+  assert.equal(store.listAnalyses({ label: 'skip' }).length, 0);
+  assert.equal(store.listAnalyses({ label: 'worth' }).length, 1);
   store.close();
 });

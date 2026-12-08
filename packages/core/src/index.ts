@@ -9,7 +9,7 @@ export { backupDatabase, listBackups } from './db/backup.ts';
 export type { BackupResult } from './db/backup.ts';
 export type { MaintenanceResult, MaintenanceOptions } from './pipeline/maintenance.ts';
 export type { WatchResult, WatchOptions } from './pipeline/watch.ts';
-export type { WatchRepoRow } from './db/store.ts';
+export type { WatchRepoRow, AnalysisRow } from './db/store.ts';
 export type { StarSyncResult, StarSetResult } from './pipeline/stars.ts';
 export type { TrendingView, TrendingRow, TrendChange, TrendingOptions, TopicView } from './pipeline/trending.ts';
 export { fetchTrending, parseTrending } from './github/trending.ts';

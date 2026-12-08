@@ -23,6 +23,19 @@ function safeParseArray(raw: string | null): string[] {
   }
 }
 
+export interface AnalysisRow {
+  fullName: string;
+  oneLiner: string;
+  summary: string | null;
+  kind: string | null;
+  label: string;
+  reason: string | null;
+  analyzedAt: string;
+  promptVersion: string;
+  confidence: number | null;
+  tokens: number;
+}
+
 export interface WatchRepoRow {
   full_name: string;
   description: string | null;
@@ -836,6 +849,81 @@ export class Store {
       .prepare('SELECT view, count, last_at FROM view_stats ORDER BY count DESC')
       .all() as unknown as { view: string; count: number; last_at: string }[];
     return rows.map((r) => ({ view: r.view, count: r.count, lastAt: r.last_at }));
+  }
+
+  // ── 技术雷达：把历史解析变成可检索的资产 ─────────────────────
+  /**
+   * 每个仓库取最新一份解析结论。
+   * 之前这些结论只存在于「再点开一次那个仓库」这一条路径上，
+   * 解析 35 个项目花的钱，等于花完就散。
+   */
+  listAnalyses(opts: { q?: string; label?: string; sort?: 'recent' | 'stars' } = {}): AnalysisRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.full_name, b.brief_json, b.prompt_version, b.created_at, b.confidence, b.model,
+                b.tokens_in, b.tokens_out
+         FROM repos r
+         JOIN briefs b ON b.id = (SELECT MAX(id) FROM briefs b2 WHERE b2.repo_id = r.id)
+         ORDER BY b.created_at DESC`,
+      )
+      .all() as unknown as {
+      full_name: string;
+      brief_json: string;
+      prompt_version: string;
+      created_at: string;
+      confidence: number | null;
+      model: string | null;
+      tokens_in: number | null;
+      tokens_out: number | null;
+    }[];
+
+    const out: AnalysisRow[] = [];
+    for (const row of rows) {
+      let brief: {
+        content?: {
+          identity?: { oneLiner?: string; kind?: string; summary?: string };
+          verdict?: { label?: string; reason?: string };
+        };
+      };
+      try {
+        brief = JSON.parse(row.brief_json);
+      } catch {
+        continue;
+      }
+      const c = brief.content;
+      if (!c?.identity?.oneLiner || !c.verdict?.label) continue;
+
+      out.push({
+        fullName: row.full_name,
+        oneLiner: c.identity.oneLiner,
+        summary: c.identity.summary ?? null,
+        kind: c.identity.kind ?? null,
+        label: c.verdict.label,
+        reason: c.verdict.reason ?? null,
+        analyzedAt: row.created_at,
+        promptVersion: row.prompt_version,
+        confidence: row.confidence,
+        tokens: (row.tokens_in ?? 0) + (row.tokens_out ?? 0),
+      });
+    }
+
+    const q = opts.q?.trim().toLowerCase() ?? '';
+    const filtered = q
+      ? out.filter(
+          (a) =>
+            a.fullName.toLowerCase().includes(q) ||
+            a.oneLiner.toLowerCase().includes(q) ||
+            (a.summary ?? '').toLowerCase().includes(q) ||
+            (a.reason ?? '').toLowerCase().includes(q),
+        )
+      : out;
+
+    const labeled = opts.label ? filtered.filter((a) => a.label === opts.label) : filtered;
+
+    if (opts.sort === 'stars') {
+      return labeled; // 星数不在 brief 里，交给调用方按需排序
+    }
+    return labeled.sort((a, b) => Date.parse(b.analyzedAt) - Date.parse(a.analyzedAt));
   }
 
   // ── 备份 ───────────────────────────────────────────────────
