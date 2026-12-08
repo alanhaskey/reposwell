@@ -1231,14 +1231,19 @@ function renderTaste() {
 
 function renderRecCard(p) {
   const c = p.candidate;
-  const card = el('div', { class: `rec-card fit-${p.fit}` });
+  const card = el('div', {
+    class: `rec-card fit-${p.fit}`,
+    style: 'cursor:pointer',
+    // 整张卡片可点：之前只有标题和「打开」可点，点说明文字没反应
+    onclick: () => load(p.fullName),
+  });
 
   card.append(el('div', { class: 'rec-top' },
     el('a', {
       class: 'rec-name',
       href: '#',
       text: p.fullName,
-      onclick: (e) => { e.preventDefault(); load(p.fullName); },
+      onclick: (e) => { e.preventDefault(); e.stopPropagation?.(); load(p.fullName); },
     }),
     el('span', { class: 'rec-stats', text: `★${fmtNum(c.stars)} · ${c.language ?? '未知语言'}` }),
   ));
@@ -1248,18 +1253,18 @@ function renderRecCard(p) {
   const foot = el('div', { class: 'rec-foot' },
     el('span', { class: 'rec-reasons', text: `匹配：${c.reasons.join(' · ')}` }),
     el('span', { style: 'flex:1' }),
-    el('button', { class: 'ref', style: 'cursor:pointer', text: '打开', onclick: () => load(p.fullName) }),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '打开', onclick: (e) => { e?.stopPropagation?.(); load(p.fullName); } }),
     el('button', {
       class: 'ref',
       style: 'cursor:pointer',
       text: '收藏',
-      onclick: () => bookmarkFromRec(p.fullName),
+      onclick: (e) => { e?.stopPropagation?.(); bookmarkFromRec(p.fullName); },
     }),
     el('button', {
       class: 'ref',
       style: 'cursor:pointer',
       text: '不看',
-      onclick: () => dismissRec(p.fullName),
+      onclick: (e) => { e?.stopPropagation?.(); dismissRec(p.fullName); },
     }),
   );
   card.append(foot);
@@ -2904,6 +2909,9 @@ function pushRoute(repo) {
   try {
     const u = new URL(location.href);
     u.searchParams.set('repo', repo);
+    // 必须清掉 view：否则从「懂我」点进来会留下 ?view=taste&repo=x，
+    // 刷新后又回到懂我页，与当前看到的内容不一致。
+    u.searchParams.delete('view');
     history.pushState({ repo }, '', u);
   } catch {
     // 非浏览器环境（测试）直接跳过

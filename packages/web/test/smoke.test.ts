@@ -19,9 +19,29 @@ class FakeNode {
   hidden = false;
   value = '';
   dataset: Record<string, string> = {};
+  /** 假 DOM 也要支持 classList，否则 nav 高亮这类纯样式状态永远测不到 */
+  private classes = new Set<string>();
 
   constructor(tag: string) {
     this.tagName = tag;
+  }
+
+  get classList() {
+    const set = this.classes;
+    return {
+      add: (...cs: string[]) => cs.forEach((c) => set.add(c)),
+      remove: (...cs: string[]) => cs.forEach((c) => set.delete(c)),
+      toggle: (c: string, force?: boolean) => {
+        if (force === undefined) {
+          if (set.has(c)) set.delete(c);
+          else set.add(c);
+          return;
+        }
+        if (force) set.add(c);
+        else set.delete(c);
+      },
+      contains: (c: string) => set.has(c),
+    };
   }
 
   append(...kids: unknown[]): void {
@@ -77,10 +97,21 @@ function node(sel: string): FakeNode {
   return n;
 }
 
+/** 顶部页签：真实页面里由 index.html 静态渲染，这里按同样结构造出来，
+ *  否则 updateNav 在测试里永远是空转，页签高亮类 bug 永远测不到。 */
+const NAV_MODES = ['taste', 'repo', 'trending', 'radar', 'stars', 'bookmarks'];
+const navNodes: FakeNode[] = NAV_MODES.map((mode) => {
+  const n = new FakeNode('button');
+  n.className = mode === 'repo' ? 'nav-item active' : 'nav-item';
+  n.dataset['mode'] = mode;
+  if (mode === 'repo') n.classList.add('active');
+  return n;
+});
+
 const fakeDocument = {
   // 未声明的选择器也返回节点，避免 DOM 改版就把测试打挂
   querySelector: (sel: string) => node(sel),
-  querySelectorAll: () => [],
+  querySelectorAll: (sel: string) => (sel === '.nav-item' ? navNodes : []),
   createElement: (tag: string) => new FakeNode(tag),
   createTextNode: (text: string) => ({ text }),
   createDocumentFragment: () => new FakeNode('#fragment'),
@@ -944,6 +975,10 @@ test('前端：点开集合立即出现加载态，而不是原样留在网格�
   assert.match(doneText, /跨平台游戏引擎/);
 });
 
+function navButtons(): any[] {
+  return navNodes;
+}
+
 function findButtonByText(root: unknown, text: string): ((e: unknown) => void) | null {
   let hit: ((e: unknown) => void) | null = null;
   walk(root, (n) => {
@@ -1169,6 +1204,11 @@ test('前端：从懂我点开推荐，必须切到解析页并显示骨架屏',
     return found;
   })();
   assert.ok(hasSkeleton, `应显示解析骨架屏，而不是原地不动。实际：${text.slice(0, 160)}`);
+
+  // 顶部页签必须跟着切到「解析」
+  const navs = navButtons();
+  const active = navs.filter((b) => b.classList.contains('active')).map((b) => b.dataset['mode']);
+  assert.deepEqual(active, ['repo'], `页签应只高亮解析，实际高亮：${JSON.stringify(active)}`);
 
   await flush();
   await flush();
