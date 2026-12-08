@@ -2016,9 +2016,12 @@ kbd {
 .radar-bar { margin: 12px 0 10px; }
 
 .radar-item {
+  /* 三栏：勾选框 | 正文 | 右侧元信息。
+     之前用的是 space-between，加进勾选框后三个子元素被均匀撒开，
+     正文被推到页面中间，看起来像排版错乱。 */
   display: flex;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 12px;
   width: 100%;
   text-align: left;
   background: none;
@@ -2032,7 +2035,7 @@ kbd {
 
 .radar-item:hover { background: var(--surface-2); }
 
-.radar-main { min-width: 0; }
+.radar-main { flex: 1; min-width: 0; }
 
 .radar-top {
   display: flex;
@@ -2184,7 +2187,7 @@ kbd {
 
 /* ── 多仓库对比 ───────────────────────────────────────── */
 .radar-item.picked { background: #f4f8ff; }
-.radar-check { width: 14px; height: 14px; flex: 0 0 auto; margin-top: 3px; }
+.radar-check { width: 14px; height: 14px; flex: 0 0 auto; margin: 4px 0 0; }
 
 .compare-bar {
   display: flex;
@@ -2278,3 +2281,5 @@ kbd {
   color: var(--faint);
   margin: 2px 0 12px;
 }
+
+.compare-loading { margin: 12px 0 18px; }

@@ -64,3 +64,17 @@ test('对比：给模型的提示只包含表里的数据，并明确禁止引�
   // 不允许模型另起标题或列表，否则前端渲染会错位
   assert.match(prompt, /不要标题、不要 markdown 列表/);
 });
+
+
+test('对比：同一分组必须连续出现（前端按分组变化插表头）', () => {
+  const cmp = buildComparison([
+    { profile: profile('a/one'), brief: brief(), analyzedAt: null, degraded: false },
+    { profile: profile('a/two'), brief: brief(), analyzedAt: null, degraded: false },
+  ]);
+
+  const groups = cmp.rows.map((r) => r.group);
+  const switches = groups.filter((g, i) => i > 0 && g !== groups[i - 1]).length;
+  assert.equal(switches, 1, `分组只应从判断结论切到客观指标一次，实际切换 ${switches} 次：${groups.join(',')}`);
+  assert.equal(groups[0], 'judgement');
+  assert.equal(groups.at(-1), 'facts');
+});

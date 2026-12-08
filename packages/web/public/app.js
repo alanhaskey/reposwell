@@ -1402,7 +1402,11 @@ function renderRadar() {
         ));
       }
 
-      if (state.compare) {
+      if (state.compareLoading) {
+        wrap.append(el('div', { class: 'compare-loading' },
+          el('div', { class: 'trend-summary', text: '正在对比（需要拉取这些仓库的最新指标，通常 5–15 秒）' }),
+          skeletonRows()));
+      } else if (state.compare) {
         wrap.append(renderCompare(state.compare));
       }
 
@@ -1429,9 +1433,13 @@ function renderRadar() {
             el('div', { class: 'radar-line', text: a.oneLiner }),
             a.reason ? el('div', { class: 'radar-reason', text: a.reason }) : null,
           ),
+          // 只保留日期：解析花了多少 token 是内部成本，与「这个结论还新不新」无关
           el('div', { class: 'radar-side' },
-            el('span', { class: 'radar-date', text: relTime(a.analyzedAt) }),
-            a.tokens ? el('span', { class: 'radar-tokens', text: `${a.tokens.toLocaleString('zh-CN')} tokens` }) : null,
+            el('span', {
+              class: 'radar-date',
+              text: relTime(a.analyzedAt),
+              ...(a.tokens ? { title: `解析消耗 ${a.tokens.toLocaleString('zh-CN')} tokens` } : {}),
+            }),
           ),
         ));
       }

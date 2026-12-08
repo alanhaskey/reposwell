@@ -98,12 +98,18 @@ export function buildComparison(inputs: CompareInput[]): {
     best?: CompareRow['best'],
   ): CompareRow => ({ key, label, group, values, ...(best ? { best } : {}) });
 
+  // 顺序必须是「所有判断结论 → 所有客观指标」：
+  // 前端按 group 变化插分组标题，中间的判断行再出现一次会插出第二个表头。
   const rows: CompareRow[] = [
     row('oneLiner', '一句话定位', 'judgement', inputs.map((it) => it.brief?.identity?.oneLiner ?? null)),
     row('kind', '项目形态', 'judgement', inputs.map((it) => KIND[it.brief?.identity?.kind ?? ''] ?? null)),
     row('verdict', '判断', 'judgement', inputs.map((it) => LABEL[it.brief?.verdict?.label ?? ''] ?? null)),
     row('bestFor', '最适合', 'judgement', inputs.map((it) => it.brief?.verdict?.bestFor ?? null)),
     row('verdictReason', '判断理由', 'judgement', inputs.map((it) => it.brief?.verdict?.reason ?? null)),
+    row('entryCost', '上手成本', 'judgement', inputs.map((it) => ENTRY[it.brief?.adoption?.entryCost ?? ''] ?? null)),
+    row('docs', '文档质量', 'judgement', inputs.map((it) => DOCS[it.brief?.adoption?.docsQuality ?? ''] ?? null)),
+    row('breaking', '破坏性变更风险', 'judgement', inputs.map((it) => RISK[it.brief?.adoption?.breakingChangeRisk ?? ''] ?? null)),
+    row('capabilities', '能力条数', 'judgement', inputs.map((it) => it.brief?.capabilities?.length ?? null)),
 
     row('stars', 'Star', 'facts', inputs.map((it) => it.profile.health.stars), 'high'),
     row('commits', '提交/周(90天)', 'facts', inputs.map((it) => it.profile.health.commitPerWeek90), 'high'),
@@ -120,11 +126,6 @@ export function buildComparison(inputs: CompareInput[]): {
     })),
     row('license', '许可证', 'facts', inputs.map((it) => it.profile.license?.spdx ?? null)),
     row('language', '主语言', 'facts', inputs.map((it) => it.profile.facts.language ?? null)),
-
-    row('entryCost', '上手成本', 'judgement', inputs.map((it) => ENTRY[it.brief?.adoption?.entryCost ?? ''] ?? null)),
-    row('docs', '文档质量', 'judgement', inputs.map((it) => DOCS[it.brief?.adoption?.docsQuality ?? ''] ?? null)),
-    row('breaking', '破坏性变更风险', 'judgement', inputs.map((it) => RISK[it.brief?.adoption?.breakingChangeRisk ?? ''] ?? null)),
-    row('capabilities', '能力条数', 'judgement', inputs.map((it) => it.brief?.capabilities?.length ?? null)),
   ];
 
   // 全部为空的维度直接去掉，避免大段空白
