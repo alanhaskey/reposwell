@@ -106,7 +106,7 @@ test('推荐：模型不可用时退回规则排序，并如实说明', async ()
 
   assert.equal(res.source, 'rules');
   assert.equal(res.picks.length, 2);
-  assert.ok(res.notes.some((n) => n.includes('未配置模型')));
+  assert.ok(res.notes.some((n) => n.includes('未配置模型')), '换排序方式这件事用户需要知道');
   assert.match(res.picks[0]!.why, /匹配你的偏好/);
   store.close();
 });
@@ -149,7 +149,8 @@ test('推荐：模型给出候选外的仓库时，只保留合法条目', async
 
   assert.equal(res.source, 'llm');
   assert.deepEqual(res.picks.map((p) => p.fullName), ['new/one']);
-  assert.ok(res.notes.some((n) => n.includes('不在候选')), '必须提示丢弃了编造的条目');
+  assert.ok(res.repairs.some((r) => r.includes('不在候选')), '修复记录里要留下丢弃痕迹（供日志排查）');
+  assert.ok(!res.notes.some((n) => n.includes('不在候选')), '但这条不该出现在给用户看的说明里');
   store.close();
 });
 
@@ -180,7 +181,8 @@ test('推荐：模型输出不合契约时退回规则排序', async () => {
 
   const res = await recommend(store, { llm: llm as never, candidates: [candidate('new/one')] });
   assert.equal(res.source, 'rules');
-  assert.ok(res.notes.some((n) => n.includes('不合契约')));
+  assert.ok(res.notes.some((n) => n.includes('未能生成个性化解释')), '说明为什么没有解释');
+  assert.ok(res.repairs.some((r) => r.includes('不合契约')), '技术细节进 repairs');
   store.close();
 });
 

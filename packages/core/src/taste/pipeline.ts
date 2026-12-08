@@ -31,7 +31,13 @@ export interface RecommendResult {
   picks: Recommendation[];
   /** llm：模型挑的；rules：模型不可用，按匹配分取前几条 */
   source: 'llm' | 'rules';
+  /**
+   * 给用户看的说明：只放「会改变你看到的结论」的信息（比如为什么没有个性化解释）。
+   * 内部修复细节一律走 repairs，不要出现在界面上。
+   */
   notes: string[];
+  /** 内部修复记录：裁剪、丢弃等，只进日志，不展示。 */
+  repairs: string[];
 }
 
 export interface RecommendOptions {
@@ -95,6 +101,7 @@ export async function recommend(store: Store, opts: RecommendOptions = {}): Prom
       picks: [],
       source: 'rules',
       notes: ['样本太少，先标星、收藏或解析几个仓库，画像才有意义'],
+      repairs: [],
     };
   }
 
@@ -118,6 +125,7 @@ export async function recommend(store: Store, opts: RecommendOptions = {}): Prom
       picks: [],
       source: 'rules',
       notes: ['按你的口味没有搜到新项目（可能都看过了，或 GitHub 搜索暂时不可用）'],
+      repairs: [],
     };
   }
 
@@ -131,8 +139,8 @@ export async function recommend(store: Store, opts: RecommendOptions = {}): Prom
     }));
 
   if (!opts.llm) {
-    notes.push('未配置模型，按匹配分排序');
-    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
+    notes.push('未配置模型，所以这次没有个性化解释');
+    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes, repairs: [] };
   }
 
   let raw: unknown;
@@ -143,32 +151,39 @@ export async function recommend(store: Store, opts: RecommendOptions = {}): Prom
     });
     raw = res.json;
   } catch (err) {
-    notes.push(`模型调用失败（${(err as Error).message}），已退回规则排序`);
-    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
+    notes.push('模型暂时不可用，所以这次没有个性化解释');
+    return {
+      taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes,
+      repairs: [`模型调用失败：${(err as Error).message}`],
+    };
   }
 
   // 先抢救：修得了的格式问题就地修（超长理由、非法枚举、候选外的条目），
   // 只有一条都救不回来才退回规则排序。
+  // 修复细节只记内部日志：用户不需要知道「某条理由被裁了几个字」，
+  // 那属于实现细节，展示出来只会让人怀疑内容被动过。
   const salvaged = salvagePicks(raw, new Set(byName.keys()));
-  for (const r of salvaged.repairs) notes.push(`已自动处理：${r}`);
+  const repairs = [...salvaged.repairs];
 
   if (salvaged.picks.length === 0) {
     const issues = validateRecommend(raw);
-    notes.push(
-      issues.length > 0
-        ? `模型输出不合契约（${issues[0]}），且没有可抢救的条目，已退回规则排序`
-        : '模型没有挑出可用的条目，已退回规则排序',
-    );
-    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
+    notes.push('这次未能生成个性化解释');
+    repairs.push(issues.length > 0 ? `模型输出不合契约：${issues[0]}` : '模型没有挑出可用条目');
+    return {
+      taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes, repairs,
+    };
   }
 
   // 抢救产物仍要过一遍契约：保证下发到前端的东西一定是合法的
   const issues = validateRecommend({ schemaVersion: 'recommend/1', picks: salvaged.picks });
   if (issues.length > 0) {
-    notes.push(`修复后的结果仍不合契约（${issues[0]}），已退回规则排序`);
-    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
+    notes.push('这次未能生成个性化解释');
+    repairs.push(`修复后仍不合契约：${issues[0]}`);
+    return {
+      taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes, repairs,
+    };
   }
 
   const picks: Recommendation[] = salvaged.picks.map((p) => ({ ...p, candidate: byName.get(p.fullName)! }));
-  return { taste, searched, candidateCount: candidates.length, picks, source: 'llm', notes };
+  return { taste, searched, candidateCount: candidates.length, picks, source: 'llm', notes, repairs };
 }

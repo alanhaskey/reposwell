@@ -1232,7 +1232,9 @@ function renderTaste() {
     } else if (recs.error) {
       wrap.append(errorBox(recs.error, () => loadTaste(true)));
     } else {
-      for (const note of recs.notes ?? []) wrap.append(el('div', { class: 'hint', text: note }));
+      // 说明最多一条：多条提示会变成噪音，而这里通常只有「为什么没有个性化解释」
+      const note = (recs.notes ?? [])[0];
+      if (note) wrap.append(el('div', { class: 'rec-note', text: note }));
       if (recs.picks.length === 0) {
         wrap.append(el('div', { class: 'empty', text: '暂时没有可推荐的新项目' }));
       }

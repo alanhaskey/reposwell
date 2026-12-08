@@ -387,10 +387,14 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
-  app.get<{ Querystring: { refresh?: string } }>('/api/v1/recommend', async () => {
+  app.get<{ Querystring: { refresh?: string } }>('/api/v1/recommend', async (req) => {
     const store = new Store(DEFAULT_DB_PATH);
     try {
       const result = await recommend(store, { token: getToken(), llm: getLlm('recommend') });
+      // 修复细节只进日志：界面展示「裁剪到 81 字」这类信息对用户没有价值
+      if (result.repairs.length > 0) {
+        req.log.info({ repairs: result.repairs, picked: result.picks.length, source: result.source }, '推荐修复记录');
+      }
       // 候选的话题也存下来：用户点「不看」之后，这些话题要能被识别为回避对象
       store.rememberRepoMeta(
         result.picks.map((p) => ({
