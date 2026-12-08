@@ -33,6 +33,12 @@ importers:
 
   packages/core: {}
 
+  packages/mcp:
+    dependencies:
+      '@ga/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server:
     dependencies:
       '@fastify/static':

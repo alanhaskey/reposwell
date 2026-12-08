@@ -34,6 +34,24 @@ pnpm ga analyze honojs/hono --force    # 忽略缓存强制重解析
 pnpm ga analyze honojs/hono --mock     # 离线联调，不调用真实模型
 ```
 
+## 接入 Agent
+
+GA 同时是一个 MCP 服务，Claude Code / Cursor 可以直接查你的技术判断：
+
+```json
+{
+  "mcpServers": {
+    "github-assistant": {
+      "command": "node",
+      "args": ["/path/to/github_assistant/packages/mcp/src/index.ts"]
+    }
+  }
+}
+```
+
+工具：`ga_analyze` / `ga_search` / `ga_taste` / `ga_recommend` / `ga_compare` / `ga_trending`。
+详见 [MCP 接入](docs/mcp.md)。
+
 ## 页面
 
 | 视图 | 内容 |
@@ -94,4 +112,6 @@ node scripts/bench.ts   # 批量验收，输出状态/置信/重试次数对照�
 | 标星同步（写操作需显式开启）、本地收藏 | ✅ |
 | 设置页：模型、Token、用量、存储 | ✅ |
 | 口味画像与个性化推荐（可追溯、可负反馈） | ✅ |
+| 多仓库对比（客观指标 vs 判断结论分组） | ✅ |
+| MCP 服务：让外部 agent 查询同一份判断 | ✅ |
 | OAuth 多设备授权 | ❌ 当前用 PAT |

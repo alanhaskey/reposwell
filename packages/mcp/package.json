@@ -1,0 +1,6 @@
+{
+  "name": "@ga/mcp",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@ga/core": "workspace:*" }
+}
