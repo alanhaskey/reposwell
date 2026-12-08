@@ -2801,6 +2801,14 @@ async function load(repo, opts = {}) {
   if (input) input.value = '';
   state.readmeShowZh = false;
 
+  // 必须先进「解析」模式：这里如果只设 loading 不切模式，
+  // render() 仍按 state.mode 渲染，用户会停在原页面看不到任何加载反馈。
+  // 雷达、懂我、对比表都是直接调 load() 的，跨页跳转全靠这一行。
+  if (state.mode !== 'repo') {
+    state.mode = 'repo';
+    updateNav();
+  }
+
   // 切换到「另一个仓库」时必须先清屏走骨架屏：
   // 保留上一个仓库的内容会让人以为新仓库已经解析完了（同仓库刷新才保留）
   const currentName = state.view?.profile?.subject?.fullName;

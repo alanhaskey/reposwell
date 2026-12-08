@@ -1106,3 +1106,71 @@ test('前端：雷达页可多选并生成对比表', async () => {
   assert.match(text, /判断结论（模型生成，已过闸门）/, '应有判断分组');
   assert.match(text, /两者都能用，选 star 更多那个。/, '应展示选型建议');
 });
+
+
+test('前端：从懂我点开推荐，必须切到解析页并显示骨架屏', async () => {
+  const loc = (globalThis as Record<string, unknown>)['location'] as { href: string };
+  loc.href = 'http://127.0.0.1:8787/?view=taste';
+
+  const TASTE = {
+    schemaVersion: 'taste/1',
+    generatedAt: new Date().toISOString(),
+    confidence: 'ok',
+    sample: { starred: 40, bookmarked: 11, analyzed: 35, opened: 5, dismissed: 1 },
+    topics: [{ topic: 'ai', score: 15, repos: 5 }],
+    languages: [{ language: 'Python', score: 39, repos: 13 }],
+    kinds: [{ kind: 'app', score: 39, repos: 13 }],
+    avoid: { topics: [], note: null },
+  };
+  const RECS = {
+    taste: TASTE,
+    searched: ['ai'],
+    candidateCount: 1,
+    source: 'rules',
+    notes: [],
+    picks: [
+      {
+        fullName: 'a/candidate',
+        why: '契合你的 ai 偏好，值得一看',
+        fit: 'high',
+        candidate: { fullName: 'a/candidate', description: null, language: 'Python', stars: 100, topics: ['ai'], score: 10, reasons: ['话题 ai'] },
+      },
+    ],
+  };
+
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string) => {
+    const u = String(url);
+    if (u.includes('/taste')) return { ok: true, status: 200, json: async () => TASTE };
+    if (u.includes('/recommend')) return { ok: true, status: 200, json: async () => RECS };
+    if (u.includes('/inbox')) return { ok: true, status: 200, json: async () => ({ unread: 0, items: [] }) };
+    if (u.includes('/recent')) return { ok: true, status: 200, json: async () => RECENT };
+    return { ok: true, status: 200, json: async () => VIEW };
+  };
+
+  await import(`${new URL('../public/app.js', import.meta.url).href}?tasteopen=1`);
+  await flush();
+  await flush();
+  await flush();
+
+  assert.match(node('#stage').collectText(), /你的口味/, '先在懂我页');
+
+  const open = findButtonByText(node('#stage'), '打开');
+  assert.ok(open, '推荐卡片应有「打开」');
+
+  // 同步断言：load() 会在第一个 await 之前切模式并渲染骨架，
+  // 一旦让出事件循环，假 SSE 就会把结果灌进来，看不到加载态了。
+  open!({});
+
+  const text = node('#stage').collectText();
+  assert.doesNotMatch(text, /你的口味/, '点开后必须离开懂我页');
+  const hasSkeleton = (() => {
+    let found = false;
+    walk(node('#stage'), (n) => { if (String(n?.className ?? '').includes('skeleton')) found = true; });
+    return found;
+  })();
+  assert.ok(hasSkeleton, `应显示解析骨架屏，而不是原地不动。实际：${text.slice(0, 160)}`);
+
+  await flush();
+  await flush();
+  assert.match(node('#stage').collectText(), /构建于网页标准之上的轻量框架/, '解析完成后应展示仓库内容');
+});
