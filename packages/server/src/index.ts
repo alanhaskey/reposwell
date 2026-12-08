@@ -6,6 +6,9 @@ import Fastify from 'fastify';
 import { startScheduler } from './scheduler.ts';
 import { readConfig, makeProvider, maskSecret } from './config.ts';
 import { buildRss } from './rss.ts';
+import { buildReportHtml, type PdfMode } from './pdf/template.ts';
+import { htmlToPdf, findChrome } from './pdf/chrome.ts';
+import { prefetchImages } from './pdf/images.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
 import { join, dirname, resolve } from 'node:path';
@@ -28,6 +31,20 @@ export interface ServerOptions {
  * 单用户场景下「双击按钮」是最常见的重复计费来源，用一个 in-flight 表就能挡掉。
  */
 const inFlight = new Map<string, Promise<RepoView>>();
+
+/** 报告模板版本。改了 template.ts 的排版就递增，避免旧 PDF 一直从缓存返回。 */
+const PDF_TEMPLATE_VERSION = 'report-v1';
+/** PDF 缓存很短命：同一份解析结论的导出结果，内存里留着够用就行，不落盘。 */
+const pdfCache = new Map<string, { at: number; pdf: Buffer; hasOutline: boolean; warnings: string[] }>();
+const PDF_CACHE_TTL = 30 * 60 * 1000;
+const PDF_CACHE_MAX = 20;
+
+const PDF_FOOTER = `<div style="width:100%;font-family:Helvetica,Arial,sans-serif;font-size:7pt;color:#999;padding:0 22mm;display:flex;justify-content:space-between;">
+  <span></span><span class="pageNumber"></span><span style="width:24mm;text-align:right"></span>
+</div>`;
+const PDF_HEADER = `<div style="width:100%;font-family:Helvetica,Arial,sans-serif;font-size:7pt;color:#aaa;padding:0 22mm;display:flex;justify-content:space-between;">
+  <span></span><span></span>
+</div>`;
 
 /** 备份目录跟着数据库走：数据放哪，备份就在它旁边的 backups/。 */
 const BACKUP_DIR = join(dirname(resolve(DEFAULT_DB_PATH)), 'backups');
@@ -401,6 +418,96 @@ export function buildServer(opts: ServerOptions = {}) {
       return { ok: true };
     } finally {
       store.close();
+    }
+  });
+
+  // ── 导出 PDF ──────────────────────────────────────────────
+  app.get<{ Querystring: { target?: string; mode?: string } }>('/api/v1/export/pdf', async (req, reply) => {
+    const target = (req.query.target ?? '').trim();
+    if (!target) {
+      reply.status(400).send({ error: { code: 'invalid_target', message: '缺少 target 参数' } });
+      return null;
+    }
+    if (!findChrome()) {
+      reply.status(503).send({
+        error: {
+          code: 'no_chrome',
+          message: '未找到 Chrome / Chromium。可安装 Chrome，或用 GA_CHROME_PATH 指定可执行文件路径',
+        },
+      });
+      return null;
+    }
+
+    const mode: PdfMode = req.query.mode === 'full' ? 'full' : 'concise';
+
+    let view: RepoView;
+    try {
+      view = await load(target, { noCache: false, force: false });
+    } catch (err) {
+      const mapped = classify(err as HttpError);
+      reply.status(mapped.status).send({
+        error: { code: 'export_failed', message: (err as Error).message },
+      });
+      return null;
+    }
+
+    const cacheKey = `${view.profile.subject.fullName}:${view.profile.subject.headSha}:${mode}:${PDF_TEMPLATE_VERSION}`;
+    const hit = pdfCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < PDF_CACHE_TTL) {
+      reply.header('x-pdf-cache', 'hit');
+      reply.header('x-pdf-outline', hit.hasOutline ? '1' : '0');
+      reply.type('application/pdf');
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${view.profile.subject.fullName.replace('/', '-')}-${mode}.pdf"`,
+      );
+      return reply.send(hit.pdf);
+    }
+
+    const warnings: string[] = [...(view.notes ?? [])];
+
+    // 完整版才嵌 README 图片：精简版不含原文，没必要为一堆图片拉长生成时间
+    let imageResolver: ((src: string) => string | null) | undefined;
+    if (mode === 'full' && view.readme) {
+      const { map, warnings: imgWarn } = await prefetchImages(view.readme.images.map((x) => x.src));
+      warnings.push(...imgWarn);
+      if (map.size > 0) imageResolver = (src) => map.get(src) ?? null;
+    }
+
+    const { html } = buildReportHtml(view, {
+      mode,
+      generatedAt: new Date(),
+      ...(imageResolver ? { imageResolver } : {}),
+    });
+
+    try {
+      const rendered = await htmlToPdf(html, {
+        outline: true,
+        headerTemplate: PDF_HEADER,
+        footerTemplate: PDF_FOOTER,
+      });
+      warnings.push(...rendered.warnings);
+
+      if (pdfCache.size >= PDF_CACHE_MAX) {
+        const oldest = [...pdfCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (oldest) pdfCache.delete(oldest[0]);
+      }
+      pdfCache.set(cacheKey, { at: Date.now(), pdf: rendered.pdf, hasOutline: rendered.hasOutline, warnings });
+
+      reply.header('x-pdf-cache', 'miss');
+      reply.header('x-pdf-outline', rendered.hasOutline ? '1' : '0');
+      if (warnings.length > 0) reply.header('x-pdf-warnings', String(warnings.length));
+      reply.type('application/pdf');
+      reply.header(
+        'content-disposition',
+        `attachment; filename="${view.profile.subject.fullName.replace('/', '-')}-${mode}.pdf"`,
+      );
+      return reply.send(rendered.pdf);
+    } catch (err) {
+      reply.status(502).send({
+        error: { code: 'render_failed', message: (err as Error).message },
+      });
+      return null;
     }
   });
 

@@ -53,6 +53,7 @@ const state = {
   compare: null,
   compareLoading: false,
   taste: null,
+  pdfLoading: null,
   recs: null,
   recLoading: false,
   radarQuery: '',
@@ -263,6 +264,20 @@ function renderHero(view) {
       ? plain(`+${health.starsPerDay30}`, 'Star/天')
       : null,
     markBtn,
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      title: '生成可分享的 PDF 报告（判断 + 能力 + 指标 + 导读）',
+      text: state.pdfLoading === 'concise' ? '生成中…' : '导出 PDF',
+      onclick: () => exportPdf('concise'),
+    }),
+    el('button', {
+      class: 'ref',
+      style: 'cursor:pointer',
+      title: '包含 README 原文与图片，页数较多',
+      text: state.pdfLoading === 'full' ? '生成中…' : '完整版',
+      onclick: () => exportPdf('full'),
+    }),
   ));
 
   const meta = [
@@ -1817,6 +1832,46 @@ async function pruneStorage() {
   } catch (err) {
     setStatus('');
     toast(err?.message ?? '清理失败');
+  }
+}
+
+/**
+ * 导出 PDF。生成需要几秒（起 Chrome、拉图片、排版），所以要有明确的状态反馈，
+ * 不能让按钮点下去像没反应。
+ */
+async function exportPdf(mode) {
+  const target = state.view?.profile?.subject?.fullName;
+  if (!target) return;
+  if (state.pdfLoading) return;
+
+  state.pdfLoading = mode;
+  render();
+  try {
+    const res = await fetch(`/api/v1/export/pdf?target=${encodeURIComponent(target)}&mode=${mode}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const filename = `${target.replace('/', '-')}-${mode === 'full' ? 'full' : 'report'}.pdf`;
+
+    // 用 <a download> 触发下载；测试环境没有 URL.createObjectURL，直接跳过
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click?.();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      toast(`已生成 ${filename}`);
+    } else {
+      toast('已生成 PDF');
+    }
+  } catch (err) {
+    toast(err?.message ?? '导出失败');
+  } finally {
+    state.pdfLoading = null;
+    render();
   }
 }
 
