@@ -7,7 +7,7 @@ export { refreshWatch } from './pipeline/watch.ts';
 export { runMaintenance } from './pipeline/maintenance.ts';
 export { backupDatabase, listBackups } from './db/backup.ts';
 export { computeTaste, tastePrompt } from './taste/profile.ts';
-export { buildCandidates, validatePicks, recommendPrompt } from './taste/recommend.ts';
+export { buildCandidates, validatePicks, recommendPrompt, salvagePicks, truncateReadable, MAX_WHY_CHARS } from './taste/recommend.ts';
 export type { Candidate, RecPick, CandidateOptions } from './taste/recommend.ts';
 export { recommend, buildTaste } from './taste/pipeline.ts';
 export { buildComparison, comparePrompt } from './taste/compare.ts';

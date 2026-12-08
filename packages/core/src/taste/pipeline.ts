@@ -13,7 +13,7 @@ import { computeTaste, type Taste } from './profile.ts';
 import {
   buildCandidates,
   recommendPrompt,
-  validatePicks,
+  salvagePicks,
   type Candidate,
   type RecPick,
 } from './recommend.ts';
@@ -147,24 +147,28 @@ export async function recommend(store: Store, opts: RecommendOptions = {}): Prom
     return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
   }
 
-  const issues = validateRecommend(raw);
+  // 先抢救：修得了的格式问题就地修（超长理由、非法枚举、候选外的条目），
+  // 只有一条都救不回来才退回规则排序。
+  const salvaged = salvagePicks(raw, new Set(byName.keys()));
+  for (const r of salvaged.repairs) notes.push(`已自动处理：${r}`);
+
+  if (salvaged.picks.length === 0) {
+    const issues = validateRecommend(raw);
+    notes.push(
+      issues.length > 0
+        ? `模型输出不合契约（${issues[0]}），且没有可抢救的条目，已退回规则排序`
+        : '模型没有挑出可用的条目，已退回规则排序',
+    );
+    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
+  }
+
+  // 抢救产物仍要过一遍契约：保证下发到前端的东西一定是合法的
+  const issues = validateRecommend({ schemaVersion: 'recommend/1', picks: salvaged.picks });
   if (issues.length > 0) {
-    notes.push(`模型输出不合契约（${issues[0]}），已退回规则排序`);
+    notes.push(`修复后的结果仍不合契约（${issues[0]}），已退回规则排序`);
     return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
   }
 
-  const parsed = raw as { picks: RecPick[] };
-  // 结构性闸门：任何不在候选集里的仓库直接丢弃，绝不下发给前端
-  const { valid, rejected } = validatePicks(parsed.picks, new Set(byName.keys()));
-  if (rejected.length > 0) {
-    notes.push(`模型返回了 ${rejected.length} 个不在候选里的仓库，已丢弃：${rejected.join(', ')}`);
-  }
-
-  const picks: Recommendation[] = valid.map((p) => ({ ...p, candidate: byName.get(p.fullName)! }));
-  if (picks.length === 0) {
-    notes.push('模型没有挑出可用的条目，已退回规则排序');
-    return { taste, searched, candidateCount: candidates.length, picks: rulePicks(), source: 'rules', notes };
-  }
-
+  const picks: Recommendation[] = salvaged.picks.map((p) => ({ ...p, candidate: byName.get(p.fullName)! }));
   return { taste, searched, candidateCount: candidates.length, picks, source: 'llm', notes };
 }

@@ -113,6 +113,85 @@ export interface RecPick {
   fit: 'high' | 'medium';
 }
 
+/** 推荐理由的长度上限，与 recommend/1 契约保持一致。 */
+export const MAX_WHY_CHARS = 90;
+
+/**
+ * 按可读边界截断：优先在句末/逗号处切开，避免把一句话砍成半截。
+ * 模型超长一两个字是常见现象，不该因此丢掉整份结果。
+ */
+export function truncateReadable(text: string, max: number): string {
+  const s = text.trim();
+  if (s.length <= max) return s;
+  const head = s.slice(0, max);
+  for (let i = head.length - 1; i >= Math.floor(max * 0.7); i--) {
+    if ('。！？；，、,.!?;'.includes(head[i]!)) return head.slice(0, i + 1);
+  }
+  return head;
+}
+
+/**
+ * 抢救模型输出：能修的修，修不了的丢单条，而不是整份作废。
+ *
+ * 之前的做法是「Schema 校验不过 → 退回规则排序」，
+ * 结果是模型只把某条理由写超一个字符，四条推荐全部被扔，用户体验反而更差。
+ * 长度、枚举这类问题属于格式瑕疵，修一下就能用；只有内容本身不合格才该丢。
+ */
+export function salvagePicks(
+  raw: unknown,
+  allowed: ReadonlySet<string>,
+): { picks: RecPick[]; repairs: string[] } {
+  const repairs: string[] = [];
+  const rawList = (raw as { picks?: unknown } | null)?.picks;
+  if (!Array.isArray(rawList)) return { picks: [], repairs: ['模型没有返回 picks 数组'] };
+
+  const out: RecPick[] = [];
+  const seen = new Set<string>();
+
+  for (const item of rawList) {
+    const o = (item ?? {}) as Record<string, unknown>;
+    const fullName = typeof o['fullName'] === 'string' ? o['fullName'].trim() : '';
+
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(fullName)) {
+      repairs.push(`丢弃格式非法的条目（${JSON.stringify(fullName).slice(0, 40)}）`);
+      continue;
+    }
+    if (!allowed.has(fullName)) {
+      repairs.push(`${fullName} 不在候选列表内，已丢弃`);
+      continue;
+    }
+    if (seen.has(fullName)) continue;
+    seen.add(fullName);
+
+    const rawWhy = typeof o['why'] === 'string' ? o['why'].trim() : '';
+    if (rawWhy.length === 0) {
+      repairs.push(`${fullName} 缺少推荐理由，已丢弃`);
+      continue;
+    }
+
+    let why = rawWhy;
+    if (why.length > MAX_WHY_CHARS) {
+      why = truncateReadable(why, MAX_WHY_CHARS);
+      repairs.push(`${fullName} 的推荐理由超长（${rawWhy.length} 字），已裁剪到 ${why.length} 字`);
+    }
+    if (why.length < 8) {
+      repairs.push(`${fullName} 的推荐理由过短，已丢弃`);
+      continue;
+    }
+
+    let fit: RecPick['fit'] = 'medium';
+    if (o['fit'] === 'high' || o['fit'] === 'medium') {
+      fit = o['fit'];
+    } else if (o['fit'] !== undefined) {
+      repairs.push(`${fullName} 的契合度取值非法（${String(o['fit'])}），按 medium 处理`);
+    }
+
+    out.push({ fullName, why, fit });
+  }
+
+  return { picks: out.slice(0, 6), repairs };
+}
+
 /**
  * 闸门：模型返回的每一条都必须在候选集内。
  * 这是「不编造」的结构性保证——它没有位置凭空写一个仓库名。
