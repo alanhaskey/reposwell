@@ -5,6 +5,8 @@ export { buildTrendingView, buildTopicView } from './pipeline/trending.ts';
 export { syncStars, setStar } from './pipeline/stars.ts';
 export { refreshWatch } from './pipeline/watch.ts';
 export { runMaintenance } from './pipeline/maintenance.ts';
+export { backupDatabase, listBackups } from './db/backup.ts';
+export type { BackupResult } from './db/backup.ts';
 export type { MaintenanceResult, MaintenanceOptions } from './pipeline/maintenance.ts';
 export type { WatchResult, WatchOptions } from './pipeline/watch.ts';
 export type { WatchRepoRow } from './db/store.ts';

@@ -23,6 +23,8 @@ export interface MaintenanceResult {
   fetchCacheDeleted: number;
   notificationsDeleted: number;
   briefsDeleted: number;
+  /** 已不关注却还留着巡检基线的仓库数 */
+  orphanWatchesDeleted: number;
 }
 
 export function runMaintenance(store: Store, opts: MaintenanceOptions = {}): MaintenanceResult {
@@ -39,5 +41,6 @@ export function runMaintenance(store: Store, opts: MaintenanceOptions = {}): Mai
     fetchCacheDeleted: store.pruneExpiredFetchCache(ttl),
     notificationsDeleted: store.pruneOldNotifications(notifyDays),
     briefsDeleted: store.pruneOldBriefs(briefVersions),
+    orphanWatchesDeleted: store.pruneOrphanWatchRepos(),
   };
 }

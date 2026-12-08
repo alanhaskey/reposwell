@@ -37,6 +37,11 @@ export interface HighlightOptions {
   limit?: number;
   /** 「涨幅显著」的阈值（当日新增 star）。默认 200。 */
   minStarsPeriod?: number;
+  /**
+   * 是否推送「涨幅显著」。默认关。
+   * 实测这类通知占全部通知的三分之二，而真正被认真看的是「新进」和「新发布」。
+   */
+  includeSurge?: boolean;
   /** 用于生成去重日期键，便于测试固定时间。 */
   now?: Date;
 }
@@ -55,10 +60,11 @@ export function deriveHighlights(
 ): Highlight[] {
   const limit = opts.limit ?? 4;
   const minStarsPeriod = opts.minStarsPeriod ?? 200;
+  const includeSurge = opts.includeSurge ?? false;
   const key = dayKey(opts.now ?? new Date());
 
   const scored = rows
-    .filter((r) => r.change === 'new' || (r.starsPeriod ?? 0) >= minStarsPeriod)
+    .filter((r) => r.change === 'new' || (includeSurge && (r.starsPeriod ?? 0) >= minStarsPeriod))
     .map((r) => {
       const stars = r.starsPeriod ?? 0;
       const kind: HighlightKind = r.change === 'new' ? 'new_entrant' : 'surge';

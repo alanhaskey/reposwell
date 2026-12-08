@@ -8,8 +8,8 @@ import { readConfig, makeProvider, maskSecret } from './config.ts';
 import { buildRss } from './rss.ts';
 import { postWebhook } from './webhook.ts';
 import fastifyStatic from '@fastify/static';
-import { join } from 'node:path';
-import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection } from '@ga/core';
+import { join, dirname, resolve } from 'node:path';
+import { run, buildTrendingView, buildTopicView, resolveTarget, GhClient, Store, DEFAULT_DB_PATH, syncStars, setStar, ensureTaglines, searchRepos, translateMarkdown, TRANSLATE_PROMPT_VERSION, refreshWatch, runMaintenance, getCuratedTopics, getCollections, getCollection, backupDatabase, listBackups } from '@ga/core';
 import type { LlmProvider, RepoView, RunStage, TrendPeriod } from '@ga/core';
 
 interface HttpError extends Error {
@@ -28,6 +28,20 @@ export interface ServerOptions {
  * 单用户场景下「双击按钮」是最常见的重复计费来源，用一个 in-flight 表就能挡掉。
  */
 const inFlight = new Map<string, Promise<RepoView>>();
+
+/** 备份目录跟着数据库走：数据放哪，备份就在它旁边的 backups/。 */
+const BACKUP_DIR = join(dirname(resolve(DEFAULT_DB_PATH)), 'backups');
+const BACKUP_KEEP = 7;
+
+/** 通知口径：涨幅类默认关（实测占通知总量的三分之二，且很少被认真看）。 */
+function highlightOptions(): { includeSurge: boolean } {
+  const store = new Store(DEFAULT_DB_PATH);
+  try {
+    return { includeSurge: store.getSetting('notify_surge') === '1' };
+  } finally {
+    store.close();
+  }
+}
 
 /** 文件树很短命，放内存即可；不落库是为了避免大仓库的 tree 撑爆 SQLite。 */
 const treeCache = new Map<string, { at: number; value: unknown }>();
@@ -96,6 +110,14 @@ export function buildServer(opts: ServerOptions = {}) {
         origin: cfg.origins.githubToken,
       },
       allowWrite: cfg.allowWrite,
+      notifySurge: (() => {
+        const store = new Store(DEFAULT_DB_PATH);
+        try {
+          return store.getSetting('notify_surge') === '1';
+        } finally {
+          store.close();
+        }
+      })(),
     };
   });
 
@@ -118,6 +140,9 @@ export function buildServer(opts: ServerOptions = {}) {
 
       if (typeof body['allowWrite'] === 'boolean') {
         store.setSetting('allow_write', body['allowWrite'] ? '1' : '');
+      }
+      if (typeof body['notifySurge'] === 'boolean') {
+        store.setSetting('notify_surge', body['notifySurge'] ? '1' : '');
       }
 
       return { ok: true };
@@ -158,6 +183,7 @@ export function buildServer(opts: ServerOptions = {}) {
           refresh: req.query.refresh === '1',
           token: getToken(),
           taglineProvider: getLlm('tagline'),
+          highlight: highlightOptions(),
         });
       } finally {
         store.close();
@@ -223,6 +249,29 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
+  // ── 使用埋点：只记视图名，不记任何内容 ─────────────────────
+  const TRACKABLE = new Set(['repo', 'trending', 'topic', 'explore', 'stars', 'bookmarks', 'settings']);
+  app.post<{ Body: { view?: string } }>('/api/v1/track', async (req) => {
+    const view = req.body?.view;
+    if (typeof view !== 'string' || !TRACKABLE.has(view)) return { ok: false };
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      store.trackView(view);
+      return { ok: true };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.get('/api/v1/views', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      return { items: store.viewStats() };
+    } finally {
+      store.close();
+    }
+  });
+
   // ── 巡检与存储 ────────────────────────────────────────────
   app.post('/api/v1/watch/refresh', async () => {
     const store = new Store(DEFAULT_DB_PATH);
@@ -261,6 +310,8 @@ export function buildServer(opts: ServerOptions = {}) {
       return {
         tables: store.storageStats(),
         lastMaintenanceAt: store.getSetting('maintenance_at'),
+        backups: listBackups(BACKUP_DIR).map((b) => ({ name: b.file.split('/').pop(), sizeBytes: b.sizeBytes, at: b.at })),
+        views: store.viewStats(),
       };
     } finally {
       store.close();
@@ -270,9 +321,21 @@ export function buildServer(opts: ServerOptions = {}) {
   app.post('/api/v1/storage/prune', async () => {
     const store = new Store(DEFAULT_DB_PATH);
     try {
+      // 清理前先备份：清理是不可逆的，留一份当日快照再动手
+      const backup = backupDatabase(store, BACKUP_DIR, BACKUP_KEEP);
       const res = runMaintenance(store);
       store.setSetting('maintenance_at', new Date().toISOString());
-      return res;
+      return { ...res, backup: backup.file.split('/').pop() };
+    } finally {
+      store.close();
+    }
+  });
+
+  app.post('/api/v1/storage/backup', async () => {
+    const store = new Store(DEFAULT_DB_PATH);
+    try {
+      const res = backupDatabase(store, BACKUP_DIR, BACKUP_KEEP);
+      return { file: res.file.split('/').pop(), sizeBytes: res.sizeBytes, deleted: res.deleted.length };
     } finally {
       store.close();
     }
@@ -403,7 +466,10 @@ export function buildServer(opts: ServerOptions = {}) {
         const fullName = `${req.params.owner}/${req.params.name}`;
         try {
           if (on) store.addBookmark(fullName);
-          else store.removeBookmark(fullName);
+          else {
+            store.removeBookmark(fullName);
+            store.dropWatchIfUnwatched(fullName);
+          }
           return { bookmarked: store.isBookmarked(fullName) };
         } finally {
           store.close();
@@ -413,7 +479,8 @@ export function buildServer(opts: ServerOptions = {}) {
   }
 
   // ── 标星（GitHub stars）─────────────────────────────────
-  const allowWrite = () => process.env['GA_ALLOW_WRITE'] === '1';
+  // 必须走运行时配置：设置页里开的开关要能即时生效，不能只看启动时的 env
+  const allowWrite = () => readConfig().allowWrite;
 
   app.get('/api/v1/stars', async (req) => {
     const store = new Store(DEFAULT_DB_PATH);
@@ -501,6 +568,7 @@ export function buildServer(opts: ServerOptions = {}) {
             allowWrite(),
           );
           if (!result.ok) reply.status(403);
+          if (result.ok && !starred) store.dropWatchIfUnwatched(`${req.params.owner}/${req.params.name}`);
           return result;
         } finally {
           store.close();
@@ -750,9 +818,23 @@ if (isMain) {
         return;
       }
       // 调度器跑在请求之外，这里自己读配置（每次调用都重读，设置改了即时生效）
+      // 启动时先做一次备份：程序刚起来是数据最完整、风险最低的时刻
+      try {
+        const store = new Store(DEFAULT_DB_PATH);
+        try {
+          const b = backupDatabase(store, BACKUP_DIR, BACKUP_KEEP);
+          app.log.info(`已备份数据库：${b.file}（${(b.sizeBytes / 1048576).toFixed(1)}MB）`);
+        } finally {
+          store.close();
+        }
+      } catch (err) {
+        app.log.error(`启动备份失败：${(err as Error).message}`);
+      }
+
       startScheduler({
         getProvider: () => makeProvider(readConfig(), 'tagline'),
         getToken: () => readConfig().githubToken,
+        backupDir: BACKUP_DIR,
         log: (m) => app.log.info(m),
       });
     })

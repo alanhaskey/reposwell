@@ -11,7 +11,7 @@ const row = (over: Partial<{ fullName: string; rank: number; starsPeriod: number
   ...over,
 });
 
-test('提醒：新进榜无条件入选，涨幅达阈值也入选', () => {
+test('提醒：新进榜无条件入选，涨幅达阈值也入选（需显式开启涨幅）', () => {
   const now = new Date('2026-11-21T04:00:00Z');
   const hits = deriveHighlights(
     [
@@ -20,7 +20,7 @@ test('提醒：新进榜无条件入选，涨幅达阈值也入选', () => {
       row({ fullName: 'c/quiet', change: 'same', starsPeriod: 20 }),
     ],
     'daily',
-    { now, minStarsPeriod: 200 },
+    { now, minStarsPeriod: 200, includeSurge: true },
   );
   const names = hits.map((h) => h.fullName);
   assert.ok(names.includes('a/new'), '新进榜即使涨幅小也应入选');
@@ -63,4 +63,21 @@ test('提醒：日榜与周榜的去重键互不冲突', () => {
   const daily = deriveHighlights([row()], 'daily', { now })[0]!;
   const weekly = deriveHighlights([row()], 'weekly', { now })[0]!;
   assert.notEqual(daily.dedupeKey, weekly.dedupeKey);
+});
+
+
+test('提醒：涨幅类默认不推送——实测它占了通知总量的三分之二', () => {
+  const now = new Date('2026-11-21T04:00:00Z');
+  const hits = deriveHighlights(
+    [
+      row({ fullName: 'a/new', change: 'new', starsPeriod: 10 }),
+      row({ fullName: 'b/surge', change: 'up', starsPeriod: 9999 }),
+    ],
+    'daily',
+    { now, minStarsPeriod: 200 },
+  );
+
+  const names = hits.map((h) => h.fullName);
+  assert.ok(names.includes('a/new'), '新进榜仍然要推');
+  assert.ok(!names.includes('b/surge'), '默认不该推涨幅，否则通知会被噪音淹没');
 });

@@ -1272,6 +1272,19 @@ function renderSettings() {
       '开启后本工具可以修改你账号的标星状态'),
   ));
 
+  // 通知
+  wrap.append(el('section', { class: 'section settings-block' },
+    el('div', { class: 'section-head' }, el('h2', { text: '通知' })),
+    field('涨幅提醒',
+      el('input', {
+        type: 'checkbox',
+        class: 'field-check',
+        ...(cfg.notifySurge ? { checked: 'checked' } : {}),
+        onchange: (e) => saveSettings({ notifySurge: Boolean(e.target.checked) }),
+      }),
+      '默认关闭：「涨幅显著」曾占全部通知的三分之二，实际很少有人认真看'),
+  ));
+
   // 用量
   wrap.append(el('section', { class: 'section settings-block' },
     el('div', { class: 'section-head' }, el('h2', { text: '用量' })),
@@ -1284,6 +1297,7 @@ function renderSettings() {
       el('h2', { text: '存储与巡检' }),
       el('span', { style: 'flex:1' }),
       el('button', { class: 'ref', style: 'cursor:pointer', text: '立即巡检', onclick: () => refreshWatchNow() }),
+      el('button', { class: 'ref', style: 'cursor:pointer', text: '立即备份', onclick: () => backupNow() }),
       el('button', { class: 'ref', style: 'cursor:pointer', text: '清理', onclick: () => pruneStorage() }),
     ),
     renderStorage(state.storage),
@@ -1292,6 +1306,29 @@ function renderSettings() {
   stage.replaceChildren(wrap);
   meta.replaceChildren(el('span', { text: state.settingsSaving ? '保存中…' : '设置即时生效，无需重启' }));
 }
+
+/** 使用统计：判断哪些视图真的有人用，比看代码猜有用。 */
+function renderViewStats(views) {
+  if (!Array.isArray(views) || views.length === 0) {
+    return el('div', { class: 'field-hint', text: '还没有使用记录' });
+  }
+  const total = views.reduce((a, v) => a + v.count, 0);
+  return el('div', { class: 'storage-grid' }, views.map((v) =>
+    el('div', { class: 'usage-row' },
+      el('span', { class: 'usage-key', text: VIEW_LABEL[v.view] ?? v.view }),
+      el('span', { class: 'usage-val', text: `${v.count} 次 · ${Math.round((v.count / total) * 100)}%` }),
+    )));
+}
+
+const VIEW_LABEL = {
+  repo: '解析',
+  trending: '趋势',
+  topic: '话题',
+  explore: '探索',
+  stars: '标星',
+  bookmarks: '收藏',
+  settings: '设置',
+};
 
 function renderStorage(storage) {
   if (!storage) return el('div', { class: 'empty', text: '读取中…' });
@@ -1311,6 +1348,22 @@ function renderStorage(storage) {
     storage.lastMaintenanceAt
       ? `上次清理 ${relTime(storage.lastMaintenanceAt)} · 榜单明细保 90 天、长期按天聚合，已读通知保 30 天，每仓留最近 3 份解析`
       : '尚未执行过清理'));
+
+  const backups = Array.isArray(storage.backups) ? storage.backups : [];
+  box.append(el('div', { class: 'usage-label', style: 'margin-top:14px', text: '数据库备份' }));
+  box.append(el('div', { class: 'field-hint' },
+    backups.length === 0
+      ? '还没有备份'
+      : `共 ${backups.length} 份，最近一份 ${relTime(backups[0].at)}（${(backups[0].sizeBytes / 1048576).toFixed(1)}MB）· 启动时与每天各备份一次，保留 7 份`));
+  if (backups.length > 0) {
+    box.append(el('div', { class: 'storage-grid' }, backups.slice(0, 7).map((b) =>
+      el('div', { class: 'usage-row' },
+        el('span', { class: 'usage-key mono', text: (b.name ?? '').replace('ga-', '').replace('.db', '') }),
+        el('span', { class: 'usage-val', text: `${(b.sizeBytes / 1048576).toFixed(1)}MB` })))));
+  }
+
+  box.append(el('div', { class: 'usage-label', style: 'margin-top:14px', text: '视图使用次数' }));
+  box.append(renderViewStats(storage.views));
   return box;
 }
 
@@ -1330,13 +1383,28 @@ async function refreshWatchNow() {
   }
 }
 
+async function backupNow() {
+  setStatus('备份中', true);
+  try {
+    const res = await fetch('/api/v1/storage/backup', { method: 'POST' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    toast(`已备份 ${body.file}（${(body.sizeBytes / 1048576).toFixed(1)}MB）`);
+    setStatus('');
+    await loadSettings();
+  } catch (err) {
+    setStatus('');
+    toast(err?.message ?? '备份失败');
+  }
+}
+
 async function pruneStorage() {
   setStatus('清理中', true);
   try {
     const res = await fetch('/api/v1/storage/prune', { method: 'POST' });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    toast(`清理完成：明细 -${body.trendDeleted}，缓存 -${body.fetchCacheDeleted}，通知 -${body.notificationsDeleted}，旧解析 -${body.briefsDeleted}`);
+    toast(`清理完成（已先备份 ${body.backup ?? ''}）：明细 -${body.trendDeleted}，缓存 -${body.fetchCacheDeleted}，通知 -${body.notificationsDeleted}，旧解析 -${body.briefsDeleted}，孤儿基线 -${body.orphanWatchesDeleted}`);
     setStatus('');
     await loadSettings();
   } catch (err) {
@@ -1487,6 +1555,18 @@ function tokensForView(view) {
   return { total, cached, detail: lines.join('\n') };
 }
 
+let lastTrackedView = '';
+/** 只记录「打开了哪个视图」，不记内容、不记仓库名。失败静默，不影响使用。 */
+function trackView(name) {
+  if (!name || name === lastTrackedView) return;
+  lastTrackedView = name;
+  fetch('/api/v1/track', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ view: name }),
+  }).catch(() => {});
+}
+
 function setStatus(text, busy = false) {
   if (!statusEl) return;
   statusEl.textContent = text;
@@ -1509,6 +1589,7 @@ function renderTrendHead(view) {
       onclick: () => {
         if (state.trendMode === key) return;
         state.trendMode = key;
+        trackView(key);
         state.collectionDetail = null;
         state.collectionError = null;
         state.topicView = null;
@@ -1893,6 +1974,7 @@ function setMode(mode) {
   if (!MODES.has(mode)) return;
   if (state.mode === mode) return;
   state.mode = mode;
+  trackView(mode === 'trending' ? state.trendMode : mode);
   updateNav();
   try {
     const u = new URL(location.href);
@@ -2555,6 +2637,7 @@ async function boot() {
 
   if (view === 'settings') {
     state.mode = 'settings';
+    trackView('settings');
     updateNav();
     loadSettings();
     return;

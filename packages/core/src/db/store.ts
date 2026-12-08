@@ -289,6 +289,13 @@ export class Store {
         PRIMARY KEY (kind)
       );
 
+      -- 界面视图使用次数：用于判断哪些功能真的有人用
+      CREATE TABLE IF NOT EXISTS view_stats (
+        view    TEXT PRIMARY KEY,
+        count   INTEGER NOT NULL DEFAULT 0,
+        last_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_notify_created ON notifications(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_snapshots_repo ON snapshots(repo_id, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_briefs_repo    ON briefs(repo_id, created_at DESC);
@@ -814,6 +821,29 @@ export class Store {
     return rows.map((r) => ({ fullName: r.full_name, createdAt: r.created_at, note: r.note }));
   }
 
+  // ── 使用埋点 ───────────────────────────────────────────────
+  trackView(view: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO view_stats (view, count, last_at) VALUES (?, 1, ?)
+         ON CONFLICT(view) DO UPDATE SET count = view_stats.count + 1, last_at = excluded.last_at`,
+      )
+      .run(view, new Date().toISOString());
+  }
+
+  viewStats(): { view: string; count: number; lastAt: string }[] {
+    const rows = this.db
+      .prepare('SELECT view, count, last_at FROM view_stats ORDER BY count DESC')
+      .all() as unknown as { view: string; count: number; last_at: string }[];
+    return rows.map((r) => ({ view: r.view, count: r.count, lastAt: r.last_at }));
+  }
+
+  // ── 备份 ───────────────────────────────────────────────────
+  /** VACUUM INTO 生成一致性快照：比复制文件安全（WAL 模式下直接 cp 可能拿到半写状态）。 */
+  vacuumInto(target: string): void {
+    this.db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  }
+
   // ── 保留策略：降采样 + 清理 ─────────────────────────────────
   /**
    * 榜单明细保 N 天，超出部分先按天聚合再删除。
@@ -850,6 +880,32 @@ export class Store {
       this.db.prepare('DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < ?').run(cutoff)
         .changes ?? 0,
     );
+  }
+
+  /**
+   * 不再关注的仓库，删掉它的巡检基线。
+   * 不删的话：重新关注时会继承一个很旧的基线，可能一口气补发一批过期 release 通知。
+   */
+  dropWatchIfUnwatched(fullName: string): boolean {
+    const still =
+      this.db.prepare('SELECT 1 FROM stars WHERE full_name = ? UNION SELECT 1 FROM bookmarks WHERE full_name = ?').get(fullName, fullName) as
+        | unknown
+        | undefined;
+    if (still) return false;
+    const res = this.db.prepare('DELETE FROM watch_repos WHERE full_name = ?').run(fullName);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  /** 兜底：清理所有已不在关注列表里的基线（历史遗留孤儿）。 */
+  pruneOrphanWatchRepos(): number {
+    const res = this.db
+      .prepare(
+        `DELETE FROM watch_repos WHERE full_name NOT IN (
+           SELECT full_name FROM stars UNION SELECT full_name FROM bookmarks
+         )`,
+      )
+      .run();
+    return Number(res.changes ?? 0);
   }
 
   /** 每仓只保留最近 N 个 prompt 版本的解析结果。 */

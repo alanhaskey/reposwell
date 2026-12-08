@@ -7,7 +7,7 @@
  * 幂等口径：不是"跑过一次就别跑"，而是「当前批次是否足够新」。
  * 这样进程重启、手动刷新、定时触发三种来源不会互相打架。
  */
-import { buildTrendingView, refreshWatch, runMaintenance, GhClient, Store, DEFAULT_DB_PATH } from '@ga/core';
+import { buildTrendingView, refreshWatch, runMaintenance, backupDatabase, GhClient, Store, DEFAULT_DB_PATH } from '@ga/core';
 import type { LlmProvider, TrendPeriod, TrendingView } from '@ga/core';
 import { postWebhook } from './webhook.ts';
 
@@ -29,6 +29,8 @@ export interface SchedulerOptions {
   watchEveryMs?: number;
   /** 维护任务间隔，默认 24 小时。 */
   maintenanceEveryMs?: number;
+  /** 备份目录。 */
+  backupDir?: string;
   log?: (message: string) => void;
 }
 
@@ -128,11 +130,22 @@ export function startScheduler(opts: SchedulerOptions = {}): () => void {
           const last = s.getSetting('maintenance_at');
           const age = last ? Date.now() - Date.parse(last) : Number.POSITIVE_INFINITY;
           if (!Number.isFinite(age) || age > maintenanceEvery) {
+            // 先备份再清理：清理不可逆，且这是唯一一份数据
+            let backupNote = '';
+            if (opts.backupDir) {
+              try {
+                const b = backupDatabase(s, opts.backupDir, 7);
+                backupNote = `，已备份 ${b.file.split('/').pop()}（${(b.sizeBytes / 1048576).toFixed(1)}MB，删旧 ${b.deleted.length}）`;
+              } catch (err) {
+                backupNote = `，备份失败：${(err as Error).message}`;
+              }
+            }
             const res = runMaintenance(s);
             s.setSetting('maintenance_at', new Date().toISOString());
             log(
               `维护完成：榜单明细降采样 ${res.trendRolledUp}、删除 ${res.trendDeleted}；` +
-                `过期缓存 ${res.fetchCacheDeleted}；旧通知 ${res.notificationsDeleted}；旧解析 ${res.briefsDeleted}`,
+                `过期缓存 ${res.fetchCacheDeleted}；旧通知 ${res.notificationsDeleted}；旧解析 ${res.briefsDeleted}；` +
+                `孤儿基线 ${res.orphanWatchesDeleted}${backupNote}`,
             );
           }
         } finally {
