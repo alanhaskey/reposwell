@@ -1,0 +1,6 @@
+## 桌面端迭代
+
+- 桌面端不读取 Web 版数据；针对桌面体验的分析，只查看桌面库的聚合。运行 `./insights.sh`，不读取业务表、搜索内容、标星、仓库名或密钥；尊重暂停。没有足够样本时不推断真实收益。
+- 不在应用内引入 Node 服务、Web 服务端或开发机路径。GitHub 和模型请求、校验与存储放在 Rust，页面只通过 IPC 调用。用临时库及模拟模型测试，不使用用户密钥。
+- 提交可运行版本前执行 `source ./env.sh`、`cargo test --manifest-path src-tauri/Cargo.toml --release --locked` 和 `./build.sh`，检查本机签名。不要覆盖用户已安装的版本，除非用户要求更新。
+- 发版按 `BUILD.md` 操作。版本只在 `src-tauri/Cargo.toml` 声明，同步锁文件和 `CHANGELOG.md`；不要改动固定的应用名、包标识或为每版另拷一份 App。

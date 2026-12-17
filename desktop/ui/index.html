@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RepoSwell · 仓潮</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="reader.css" />
+    <link rel="stylesheet" href="workspace.css" />
+  </head>
+  <body>
+    <aside aria-label="搜索工作区">
+      <div class="brand" data-tauri-drag-region>RepoSwell</div>
+      <div id="finder"></div>
+      <div id="resultHead"></div>
+      <div id="results" aria-label="候选项目"></div>
+      <nav id="nav" aria-label="导航"></nav>
+    </aside>
+    <main>
+      <header data-tauri-drag-region>
+        <div id="toggle"></div>
+        <div id="tabs" role="tablist" aria-label="工作区页签" data-tauri-drag-region></div>
+        <div id="toolbar"></div>
+      </header>
+      <div id="scroll"><div id="content" role="tabpanel"></div></div>
+    </main>
+    <dialog id="dialog"></dialog>
+    <div role="status" id="toast" hidden></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

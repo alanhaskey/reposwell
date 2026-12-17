@@ -1,0 +1,629 @@
+// UI-only fixture: no real IPC, user settings, network or filesystem access.
+(() => {
+  const projects = [
+    ['northlab/Lenskit', '框选屏幕文字，离线识别后直接复制。', 'Swift', 8400],
+    ['foldwork/Papergrid', '批量处理扫描件，保留表格与段落结构。', 'Python', 5200],
+    ['smallbay/TextDock', '菜单栏常驻，自动整理最近识别的文字。', 'Swift', 3100],
+    ['glyphworks/Glyphline', '命令行识别图片，输出纯文本或 JSON。', 'Rust', 2600],
+    ['dawnkit/Snapling', '选区取词，支持中英文对照翻译。', 'Swift', 1900],
+  ].map(([name, description, language, stars]) => ({
+    name,
+    description,
+    language,
+    stars,
+    license: 'MIT',
+    topics: ['ocr', 'macos'],
+    pushed: '2026-12-14',
+    created: '2025-02-17',
+    fetched: 1797385000,
+  }));
+  const cards = new Map(),
+    calls = [],
+    waiting = new Map();
+  let profile;
+  const deferred = (key) => new Promise((resolve) => waiting.set(key, resolve));
+  const quote =
+    'Text recognition runs entirely on your Mac. No images or recognized text are sent to a server.';
+  const copy = 'Press ⌥ Space, drag to select a region and the text is copied to your clipboard.';
+  function data(name) {
+    const item = projects.find((r) => r.name === name) || { ...projects[0], name };
+    const lens = name === projects[0].name;
+    const brief = {
+      model: '示例模型',
+      generated: 1797385000,
+      verdict: 'worth',
+      confidence: 0.88,
+      cached: true,
+      reason: lens ? '只想从截图里复制文字，优先试它。' : item.description,
+      summary: lens
+        ? '识别在 Mac 上完成，截图和文字都不会上传。按下快捷键框选一段文字，识别结果会直接复制到剪贴板，不用再打开一个窗口。'
+        : item.description,
+      notFor: lens
+        ? '要识别整批扫描件或按行列导出表格，逐个框选就很费事。可以先试 Papergrid。'
+        : '不适合只需要临时框选一段文字的人。',
+      capabilities: [
+        {
+          title: '本地识别，不上传截图',
+          detail: '无需联网即可识别选区内容。',
+          line: 24,
+          quote: 'entirely on your Mac',
+        },
+        { title: '快捷键框选并复制', detail: '识别后直接复制到剪贴板。', line: 38, quote: copy },
+      ],
+      alternatives: [],
+      warnings: [],
+      sections: [{ heading: 'Usage', guide: '操作方式' }],
+    };
+    const intro = [
+      '<h1 align="center">Lenskit</h1>',
+      '<p align="center"><strong>Copy text from anywhere on your Mac.</strong><br>Local processing · No account required</p>',
+      '',
+      '## Quick start',
+      '',
+      'Press **⌥ Space** and drag to select text. [Jump to usage](#usage) · [Setup guide](docs/setup.md)',
+      '',
+      '```sh',
+      'brew install --cask lenskit',
+      '```',
+      '',
+      '| Input | Recognition | Output |',
+      '| :--- | :--- | :--- |',
+      '| Screen region | On device | Clipboard |',
+      '| PNG or JPEG | On device | Plain text |',
+      '',
+      '> Screenshots are discarded after recognition.',
+      '',
+      '## Privacy',
+      '',
+      '- [x] Works offline',
+      '- [ ] Cloud sync',
+      '',
+      quote,
+      '',
+      '<details><summary>Keyboard shortcuts</summary>',
+      '',
+      '- **Capture**',
+      '  - Use <kbd>Option</kbd> + <kbd>Space</kbd>',
+      '',
+      '</details>',
+      '',
+      '## Usage',
+      '',
+      '![Preview](./docs/preview.png)',
+      '',
+      '',
+      copy,
+      '',
+      '~~~js',
+      'const example = "<h2>plain code</h2>";',
+      '~~~',
+      '',
+      '<p style="color:orange" id="tabs">Safe text</p>',
+      '',
+      '<script type="text/plain">This is not visible</script>',
+      '',
+      '![Build status](https://example.invalid/badge.svg)',
+      '',
+      '<p align="right">🌐 <b>中文</b> · <a href="README_EN.md"><b>English README →</b></a> · <a href="README_JA.md">日本語</a></p>',
+      '',
+      '<img src="assets/hero.gif" alt="演示动画" />',
+      '',
+      '<video controls src="demo.mp4"></video>',
+      '',
+      '[Watch](https://github.com/user-attachments/assets/demo)',
+      '',
+    ];
+    const readme = [
+      ...intro,
+      ...Array.from({ length: 56 }, (_, i) =>
+        i % 2 ? '' : `Example paragraph ${i} — local documentation for the sample repository.`,
+      ),
+    ].join('\n');
+    return {
+      ...item,
+      brief,
+      readme,
+      branch: 'main',
+      forks: 467,
+      contributors: 35,
+      commits90: 42,
+      watchers: 129,
+      readmePath: 'README.md',
+      blob: 'sample',
+      files: [
+        { name: 'sample.png', path: 'sample.png', size: 441 },
+        { name: 'sample.mp4', path: 'sample.mp4', size: 5000 },
+        { name: 'main.js', path: 'main.js', size: 20 },
+        { name: 'README.md', path: 'README.md', size: 1445 },
+        { name: 'notes.md', path: 'docs/notes.md', size: 99 },
+      ],
+      releases: [
+        {
+          tag: 'v1.0',
+          date: '2026-10-01',
+          title: 'Lenskit 1.0',
+          body: '## 本次更新\n- 新增 **中英文混合识别**，支持离线处理。\n- 修复多显示器下选区偏移的问题。\n- 可在设置中自定义 `⌥ Space` 快捷键。\n\n<script>window.unsafeRelease=1</script>',
+          assets: [
+            {
+              name: 'Lenskit-1.0-arm64.dmg',
+              size: 22110000,
+              id: 42,
+              url: 'https://github.com/northlab/Lenskit/releases/download/v1.0/app.dmg',
+            },
+            {
+              name: 'Lenskit-1.0-x64.dmg',
+              size: 25170000,
+              id: 43,
+              url: 'https://github.com/northlab/Lenskit/releases/download/v1.0/x64.dmg',
+            },
+            {
+              name: 'checksums.txt',
+              size: 264,
+              id: 44,
+              url: 'https://github.com/northlab/Lenskit/releases/download/v1.0/checksums.txt',
+            },
+          ],
+        },
+        { tag: 'v0.9', date: '2026-09-12', body: '', assets: [] },
+        { tag: 'v0.8', date: '2026-09-01', body: 'Support keyboard access.', assets: [] },
+      ],
+    };
+  }
+  const state = (window.fixture = { calls, waiting, delay: false, hasKey: true });
+  const scenario = location.search;
+  if (scenario === '?no-intro-key') state.hasKey = false;
+  if (scenario === '?intro-error') state.introError = true;
+  if (scenario === '?feeds') state.waitIntro = true;
+  state.notices = {
+    options: {
+      enabled: false,
+      system: false,
+      sound: false,
+      background: false,
+      saved: true,
+      stars: true,
+      releases: true,
+      archived: true,
+      pushes: false,
+      hot: true,
+      threshold: 500,
+      hours: 6,
+    },
+    busy: false,
+    unread: 0,
+    items: [],
+    report: { at: 0, checked: 0, total: 0, failed: 0, added: 0, notes: [] },
+  };
+  state.permission = 'undecided';
+  state.noticeClick = location.hash === '#notification-launch';
+  const invoke = async (cmd, params = {}) => {
+    calls.push([cmd, params]);
+    switch (cmd) {
+      case 'notification_state':
+        return structuredClone(state.notices);
+      case 'notification_permission':
+        return state.permission;
+      case 'save_notifications':
+        state.notices.options = structuredClone(params.options);
+        return;
+      case 'test_notification':
+        return;
+      case 'take_notice_open': {
+        const click = !!state.noticeClick;
+        state.noticeClick = false;
+        return click;
+      }
+      case 'check_notifications':
+        state.notices.report.at = 1797436800;
+        return;
+      case 'mark_notices':
+        for (const row of state.notices.items)
+          if (params.id === null || row.id === params.id) row.seen = true;
+        state.notices.unread = state.notices.items.filter((row) => !row.seen).length;
+        return;
+      case 'verify_github': {
+        if (state.waitGithub) await deferred('github-token');
+        if (state.githubError) throw 'GitHub Token 无效';
+        return { login: 'fixture-hub' };
+      }
+      case 'verify_gitee': {
+        if (state.waitToken) await deferred('token');
+        if (state.tokenError) throw 'Gitee Token 无效，请更新或清除';
+        return { login: 'fixture-account' };
+      }
+      case 'verify_candidates': {
+        if (state.waitCandidates) await deferred('verify:' + params.query);
+        if (state.verifyError) throw '暂时无法核验';
+        return {
+          items: params.names
+            .map((name, i) => ({
+              name,
+              license: ['MIT', 'Apache-2.0', null, 'GPL-3.0'][i % 4],
+              pushed: i === 2 ? null : i === 0 ? '2020-01-01' : new Date().toISOString(),
+              archived: i === 3 ? true : i === 2 ? null : false,
+              readme: i !== 2,
+              readmeError: i === 2 ? '文档暂不可用' : null,
+              mirrorOf: i === 1 ? 'outside/source' : null,
+              error: i === 4 ? '获取失败' : null,
+              checks: [
+                ...params.constraints.required.map((label, j) => ({
+                  label,
+                  required: true,
+                  negative: i === 0 && j === 1,
+                  quote:
+                    i === 0 && j === 1
+                      ? 'OCR is not supported'
+                      : i === 1 || (i === 0 && j === 0)
+                        ? 'Offline OCR on macOS'
+                        : null,
+                })),
+                ...params.constraints.preferred.map((label) => ({ label, required: false, quote: null })),
+              ],
+            }))
+            .reverse(),
+        };
+      }
+      case 'external':
+        return;
+      case 'save_settings':
+        if (params.values.giteeToken != null) state.hasGiteeToken = !!params.values.giteeToken;
+        if (params.values.token != null) state.hasToken = !!params.values.token;
+        state.autoMedia = params.values.autoMedia;
+        state.autoIntro = params.values.autoIntro;
+        state.autoRelease = params.values.autoRelease;
+        return invoke('settings');
+      case 'show_about':
+        return;
+      case 'settings':
+        return {
+          version: '91.82.73-test',
+          autoRelease: state.autoRelease ?? true,
+          hasKey: state.hasKey,
+          hasToken: state.hasToken ?? true,
+          autoMedia: state.autoMedia ?? true,
+          autoIntro: state.autoIntro ?? true,
+          hasGiteeToken: !!state.hasGiteeToken,
+          metrics: true,
+          canQueryBalance: true,
+          model: '示例模型',
+          endpoint: 'https://example.invalid',
+        };
+      case 'library':
+        return [...cards.values()].reverse();
+      case 'bookmark':
+        cards.get(params.name).saved = params.saved;
+        return;
+      case 'account_balance':
+        if (state.balanceError) throw Error('模拟查询失败');
+        return {
+          available: true,
+          accounts: [{ currency: 'CNY', total: '42.18', paid: '40.00', grant: '2.18' }],
+        };
+      case 'clear_usage':
+        state.cleared = true;
+        return;
+      case 'usage': {
+        if (state.cleared) return { events: {}, rows: [] };
+        const rows = [
+          {
+            day: '2026-12-17',
+            task: 'brief',
+            model: 'demo-main',
+            n: 6,
+            input: 20820,
+            output: 2260,
+            total: 23080,
+            hit: 8400,
+            miss: 12420,
+            reasoning: 310,
+          },
+          {
+            day: '2026-12-17',
+            task: 'plan',
+            model: 'demo-fast',
+            n: 4,
+            input: 2480,
+            output: 330,
+            total: 2810,
+            hit: 0,
+            miss: 2480,
+            reasoning: 0,
+          },
+          {
+            day: '2026-12-16',
+            task: 'brief',
+            model: 'demo-main',
+            n: 3,
+            input: 11500,
+            output: 950,
+            total: 12450,
+            hit: 3680,
+            miss: 7820,
+            reasoning: 150,
+          },
+          {
+            day: '2026-12-16',
+            task: 'rank',
+            model: 'demo-fast',
+            n: 4,
+            input: 8720,
+            output: 1100,
+            total: 9820,
+            hit: 0,
+            miss: 8720,
+            reasoning: 0,
+          },
+          {
+            day: '2026-12-15',
+            task: 'translate',
+            model: 'demo-main',
+            n: 2,
+            input: 4130,
+            output: 3340,
+            total: 7470,
+            hit: 560,
+            miss: 3570,
+            reasoning: 240,
+          },
+        ];
+        if (params.days === 30)
+          rows.push({ day: '2026-12-01', task: 'translate', model: 'demo-main', n: 1, total: 1234 });
+        if (params.days === 90) await deferred('period');
+        return {
+          events: { front: [3, 0], background: [2, 0], tokens: [19, 55630] },
+          rows: params.days === 1 ? rows.slice(0, 2) : rows,
+        };
+      }
+      case 'project_intros':
+        if (state.waitIntro) await deferred('intro');
+        if (state.introError) throw '简介生成失败';
+        return {
+          items: params.items
+            .map((r) => ({ name: r.name, intro: '可离线识别屏幕文字并自动复制。' }))
+            .reverse(),
+        };
+      case 'trending':
+      case 'recommendations':
+        if (state.longFeed)
+          return {
+            items: Array.from({ length: 42 }, (_, i) => ({
+              ...projects[i % 5],
+              name: `feed/demo-${i}`,
+              description: `sample tool ${i}`,
+            })),
+            topics: [],
+            at: 1797385000,
+          };
+        return {
+          items: projects.map((r, i) => ({
+            ...r,
+            description: i < 2 ? 'Select and copy text on your Mac.' : r.description,
+            intro: i === 0 ? '框选屏幕文字并复制。' : null,
+          })),
+          topics: [],
+          at: 1797385000,
+        };
+      case 'starred':
+        return { items: projects, topics: [], at: 1797385000 };
+      case 'search_more': {
+        if (state.waitMore) await deferred('more');
+        if (state.moreError) throw '模拟分页失败';
+        return {
+          items: [
+            { ...projects[0], name: 'Northlab/LENSKIT' },
+            { ...projects[0], name: 'gitee:northlab/Lenskit' },
+            { ...projects[1], name: 'more/new' },
+          ],
+          next: null,
+          note: '第二页提示',
+        };
+      }
+      case 'search': {
+        if (params.query === '分页' || params.query === '空首页')
+          return {
+            rankedCount: params.query === '分页' ? 2 : 0,
+            items:
+              params.query === '分页'
+                ? projects.map((r, i) => (i < 2 ? { ...r, reason: '适合离线识别', quote: 'offline OCR' } : r))
+                : [],
+            next: [{ term: 'offline', github: 2, gitee: 2 }],
+          };
+        if (params.query === '离线文字识别' && params.source === 'all')
+          return {
+            items: [
+              projects[0],
+              { ...projects[0], name: 'gitee:northlab/Lenskit' },
+              ...projects.slice(1),
+              ...projects.slice(0, 4).map((p, i) => ({ ...p, name: `extra/item-${i}` })),
+            ],
+            constraints: {
+              required: ['离线', '文字识别'],
+              preferred: ['快捷键'],
+              aliases: { 离线: ['offline'], 文字识别: ['OCR'] },
+            },
+          };
+        if (params.source === 'gitee' || params.source === 'all') {
+          const mirror = {
+            ...projects[0],
+            name: 'gitee:northlab/Lenskit',
+            description: '适用于中文环境的离线识别工具。',
+            stars: 1250,
+          };
+          return {
+            items: params.source === 'all' ? [projects[0], mirror, ...projects.slice(1, 3)] : [mirror],
+            note: params.query === '分平台提示' ? '部分平台暂不可用' : null,
+          };
+        }
+        if (params.query === 'fixture background')
+          return { items: [{ ...projects[0], name: 'demo/background' }] };
+        if (params.query === '慢') await deferred('slow');
+        if (params.query === '错误') throw Error('模拟搜索失败');
+        if (params.query === '匹配')
+          return {
+            queries: ['ocr offline', 'screen selection'],
+            items: projects.map((p) => ({
+              ...p,
+              quote: 'recognize text locally',
+              reason: p.description.repeat(4),
+            })),
+          };
+        if (params.query === '空') return { items: [] };
+        if (params.query === '长')
+          return {
+            items: Array.from({ length: 14 }, (_, i) => ({
+              ...projects[i % 5],
+              name: `long-organization-name/very-long-project-name-${i}`,
+              description: '示例描述'.repeat(23),
+            })),
+          };
+        return { items: params.query === '慢' ? projects.slice(0, 1) : projects };
+      }
+      case 'analyze': {
+        const { name, id } = params;
+        if (name === 'demo/error') throw Error('模拟解析失败');
+        const full = data(name);
+        if (name === 'demo/media')
+          full.readme =
+            '# 媒体测试\n\n' +
+            ['zero', 'one', 'one', 'two', 'three', 'four'].map((n) => `![${n}](${n}.png)`).join('\n\n') +
+            '\n\n' +
+            '示例段落\n\n'.repeat(80) +
+            '![far](far.png)';
+        if (name.startsWith('gitee:')) {
+          full.readme =
+            '# Lenskit\n\n[English](README_EN.md) · [使用指南](docs/notes.md)\n\n![演示](assets/example.png)\n\n[更新记录](CHANGELOG.txt)';
+          full.description = '适用于中文环境的离线识别工具。';
+          full.stars = 1250;
+          full.releases = [
+            {
+              tag: 'v1.0',
+              date: '2026-12-16',
+              title: 'Lenskit 1.0',
+              body: '修复多显示器下选区偏移的问题',
+              url: 'https://gitee.com/northlab/Lenskit/releases/tag/v1.0',
+            },
+          ];
+        }
+        if (name.startsWith('long-')) {
+          full.brief.reason =
+            '适合在本地整理多份扫描文档。' + '支持按目录处理图片和 PDF，导出纯文本并保留表格结构。'.repeat(3);
+          full.description = '这是很长的项目简介。'.repeat(24);
+          full.topics = ['topic-one', 'topic-two', 'topic-three', 'topic-four'];
+          full.brief.summary = '先框选要识别的区域，结果会直接进入剪贴板。'.repeat(9);
+        }
+        const base = { ...full, brief: null };
+        cards.set(name, base);
+        profile({ payload: { id, view: base } });
+        if (state.delay) await deferred(name);
+        full.saved = base.saved;
+        cards.set(name, full);
+        return full;
+      }
+      case 'repo_star': {
+        if (state.starError) throw Error('模拟权限不足');
+        if (params.desired != null) state.starred = params.desired;
+        return !!state.starred;
+      }
+      case 'export_pdf':
+        return !state.cancelExport;
+      case 'release_summary':
+        if (state.waitSummary) await deferred('summary');
+        if (state.summaryError) throw Error('模拟摘要失败');
+        return {
+          changes:
+            params.tag === 'v1.0'
+              ? [
+                  { text: '离线识别支持中英文混排，可自定义快捷键。', quote: '中英文混合识别' },
+                  { text: '修复多屏环境下的选区偏移。', quote: '修复多显示器下选区偏移的问题' },
+                ]
+              : [{ text: '支持键盘操作。', quote: 'Support keyboard access.' }],
+        };
+      case 'branches':
+        return {
+          items: (params.page === 1
+            ? ['main', 'develop', 'feature/ocr', 'test/slow', 'test/error']
+            : ['other']
+          ).map((name, i) => ({ name, sha: String(i + 1).repeat(40) })),
+          more: params.page === 1,
+        };
+      case 'branch_snapshot':
+        if (params.branch === 'test/slow') await deferred('branch');
+        if (params.branch === 'test/error') throw Error('模拟分支不存在');
+        return {
+          branch: params.branch,
+          revision: params.sha,
+          readme: '# ' + params.branch + '\n\n[English](README_EN.md)\n\n![sample](sample.png)',
+          readmePath: 'README.md',
+          blob: params.sha,
+          files: [
+            { name: 'Sources', path: 'Sources', kind: 'dir' },
+            { name: 'README.md', path: 'README.md', size: 441 },
+            { name: 'sample.png', path: 'sample.png', size: 441 },
+            { name: 'Package.swift', path: 'Package.swift', size: 1500 },
+          ],
+          brief: null,
+          briefError: null,
+          notes: [],
+          commits90: 8,
+        };
+      case 'branch_brief':
+        return { ...data(params.name).brief, reason: '分支专属解读' };
+      case 'releases':
+        return data(params.name).releases;
+      case 'download_asset': {
+        if (state.downloadError) throw Error('模拟下载中断');
+        state.progress?.({ payload: { job: params.job, received: 500, total: 1000 } });
+        return params.id ? 'Lenskit.dmg' : 'source.zip';
+      }
+      case 'preview_media': {
+        if (state.waitMedia) await deferred(params.url);
+        if (state.failMedia) throw '模拟媒体错误';
+        const movie = params.url.endsWith('.mp4') || params.url.includes('user-attachments');
+        const gif = params.url.endsWith('.gif');
+        const mime = movie ? 'video/mp4' : gif ? 'image/gif' : 'image/png';
+        const bytes = atob(
+          movie
+            ? window.testMovie || 'AAAAIGZ0eXBpc29t'
+            : gif
+              ? 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+              : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        );
+        const payload = new Uint8Array((gif ? 9936198 : bytes.length) + mime.length + 1);
+        payload.set(Uint8Array.from(bytes, (c) => c.charCodeAt(0)));
+        payload.set(new TextEncoder().encode(mime), payload.length - mime.length - 1);
+        payload[payload.length - 1] = mime.length;
+        return payload.buffer;
+      }
+      case 'file':
+        if (params.path === 'Sources')
+          return { files: [{ name: 'Model.swift', path: 'Sources/Model.swift', size: 86 }] };
+        if (params.path === 'Sources/Model.swift') return { text: 'revision:' + params.revision };
+        if (params.revision?.length === 40 && params.path === 'README_EN.md')
+          return { text: '# Development README' };
+        if (params.path === 'README_EN.md') return { text: '# English edition\n\n[中文](README.md)' };
+        if (params.path === 'README_JA.md') return { text: '# 日本語版' };
+        return {
+          text: params.path.endsWith('.md')
+            ? '# Notes\n\n**Nested** [Guide](setup.md)'
+            : 'const sample = true;',
+        };
+      case 'translate':
+        return { text: '## 译文\n示例翻译\n\n|输入|输出|\n|---|---|\n|图片|文字|' };
+      case 'track':
+        return;
+      default:
+        throw Error(`未模拟的 IPC: ${cmd}`);
+    }
+  };
+  window.__TAURI__ = {
+    core: { invoke },
+    event: {
+      listen: async (event, handler) => {
+        if (event === 'repo-profile') profile = handler;
+        else if (event === 'download-progress') state.progress = handler;
+        else if (event === 'workspace-action') state.menu = handler;
+        else state[event] = handler;
+      },
+    },
+  };
+})();

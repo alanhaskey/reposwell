@@ -1,0 +1,46 @@
+# RepoSwell 桌面版构建与测试
+
+[使用指南](README.md) · [更新记录](CHANGELOG.md) · [设计说明](../docs/design.md)
+
+## 从源码构建
+
+需要 Apple Silicon Mac、Xcode 命令行工具、有效的 Apple Development 签名身份、Rust stable 与 npm（仅用于获取构建 CLI）。从 `desktop/` 运行：
+
+```sh
+source ./env.sh
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+./build.sh
+# 可选：联网匿名读取公开 GitHub、Gitee 与联合检索
+# cargo test --manifest-path src-tauri/Cargo.toml --locked --release -- --ignored --nocapture --test-threads=1
+```
+
+本机工作区的 Rust 工具链安装于忽略目录 `.tools/`，不改全局 shell 配置。新环境也可使用自己的 Rust 工具链。构建只更新 `dist/RepoSwell.app` 和 `dist/RepoSwell-macOS-arm64.zip`，不会安装到「应用程序」。发布前需单独处理 Developer ID 和公证。
+
+`./build.sh` 首次构建选择本机唯一有效的 Apple Development 证书，签名验证成功后只在 `.tools/reposwell-signing.sha1` 记录公开证书指纹。存在多个证书或需显式轮换时，运行 `security find-identity -v -p codesigning`，确认所选证书后将其 40 位大写十六进制指纹单独写入该文件。固定证书不可用时构建中止，不自动改签。不要将该文件或开发者证书提交到仓库。
+
+使用 `bash test/signing.sh "前一版.app" "新版.app"` 验证两个不同构建的签名身份能相互匹配（从 0.7.2 起）。测试不启动应用，不读用户凭据；它无法代替用户在系统弹窗里授权。
+
+## 界面回归
+
+在 `desktop/` 下运行 `node test/ui.cjs`（需要开发机上的 Chrome 和可由 `require` 找到的 Playwright，可用 `NODE_PATH` 指向现有安装）。测试只从 `ui/` 读取静态文件，拦截网络并模拟 IPC，不读用户库或钥匙串，不请求模型。可设置 `SNAP_DIR` 输出模拟场景截图，或设置 `TEST_MOVIE` 指向本地小型 MP4 样本以覆盖视频解码。重点回归版本号和关于面板调用、双平台手动验证、搜索分页与去重、自动媒体开关和缩放、中文简介、核验结果乱序、否定与缺失线索、许可及活跃度筛选、双平台搜索、同名仓库隔离、跨页签草稿、文件预览、消息定位与返回、连续搜索的乱序返回、单项后台打开、加载与错误状态、用量明细与手动查余额、阅读位置、证据定位、窄窗与深浅主题、模拟通知授权与拒绝、未读状态和版本跳转。真实体验要等新样本后用 `./insights.sh` 观察搜索后选择、后台首次查看与未读关闭等聚合，不能把模拟耗时或次数当作真实收益。
+
+## 发版检查
+
+1. 在 `src-tauri/Cargo.toml` 更新 `package.version`，用 `cargo check --manifest-path src-tauri/Cargo.toml` 同步 `Cargo.lock`。不要给 `productName` 加版本，也不要在 Tauri 配置、UI 或启动路径重复写版本。更新 [CHANGELOG.md](CHANGELOG.md)。
+2. 运行 Rust 和界面回归，再运行 `./build.sh`。脚本核对签名、应用名、版本和 ZIP，将完整的签名包从 `target` 移入 `dist`，不与旧文件合并。测试包不要放在 `dist`。
+3. 对比已安装版本和新版的签名，检查「关于 RepoSwell」和设置页的版本一致。除了用户明确要求安装的情况，不替换已安装的版本。
+4. 只提交源码、图标、依赖锁文件、测试和文档。不要分发 `.tools`、`target`、`.env`、证书或数据库。`./insights.sh` 只查看本机汇总；模拟回归不代表实际使用收益。
+
+## 代码导航
+
+| 目录或文件 | 职责 |
+| --- | --- |
+| `src-tauri/src/main.rs`、`menu.rs`、`about.m` | Tauri 命令、菜单和原生关于面板 |
+| `provider.rs`、`github.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、仓库数据、账号验证 |
+| `model.rs`、`intros.rs`、`translate.rs`、`evidence.rs`、`taste.rs` | 解读、语义检索、中文简介、分块翻译、核验、推荐 |
+| `store.rs`、`store/notices.rs`、`watch.rs` | 本地设置和凭据、缓存、统计、巡检与消息中心 |
+| `native.rs`、`notifications.m`、`report.rs`、`report.m` | macOS 接口、通知与 PDF 导出 |
+| `ui/` | 内嵌 WebView 界面，只通过 IPC 使用 Rust 服务 |
+| `test/` | 模拟界面、跨构建签名校验 |
+
+图标授权见 `ui/LUCIDE-LICENSE.txt`。Markdown 使用随包内嵌的 markdown-it 15.1.0（npm 发布包 `dist/browser/markdown-it.esm.min.mjs` 原样保存为 `ui/markdownit.js`，许可见 `ui/MARKDOWN-IT-LICENSE.txt`）。解析内容先放入不挂载的 template，仅复制白名单结构和文本，不把原始 HTML 插入页面。

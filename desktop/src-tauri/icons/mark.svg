@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+<defs>
+<linearGradient id="base" x1="0" x2=".8" y1="0" y2="1"><stop stop-color="#68e2f6"/><stop offset=".52" stop-color="#3578ff"/><stop offset="1" stop-color="#5140d9"/></linearGradient>
+<linearGradient id="rim" x1="0" x2=".9" y1="0" y2="1"><stop stop-color="#fff"/><stop offset=".5" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity=".9"/></linearGradient>
+<radialGradient id="light" cx=".95" cy=".18" r=".74"><stop stop-color="#cb8dff"/><stop offset="1" stop-color="#a78afa" stop-opacity="0"/></radialGradient>
+</defs>
+<rect x="15" y="15" width="226" height="226" rx="57" fill="url(#base)"/><rect x="15" y="15" width="226" height="226" rx="57" fill="url(#light)" stroke="url(#rim)" stroke-width="3"/>
+<circle cx="128" cy="128" r="82" fill="#fff" fill-opacity=".15" stroke="url(#rim)" stroke-width="6"/>
+<path d="M71 177l29-76 78-30-28 79z" fill="#102d9f" opacity=".32" transform="translate(2 6)"/>
+<path d="M73 176l29-74 75-29a5 5 0 0 1 6 6l-29 75-75 29a5 5 0 0 1-6-7" fill="url(#rim)"/><path d="M102 102l75-29a5 5 0 0 1 6 6l-29 75z" fill="white"/><circle cx="128" cy="128" r="14" fill="#3665ed"/><circle cx="126" cy="125" r="6" fill="#98daff"/>
+</svg>
