@@ -1,6 +1,6 @@
 # 接入 Agent（MCP）
 
-GA 提供一个 MCP 服务，让 Claude Code、Cursor 这类 agent 直接查询你的技术判断——
+RepoSwell 的 Web 版提供 MCP 服务，让 Claude Code、Cursor 这类 agent 直接查询你的技术判断——
 用的是同一份本地数据库，不存在网页和 agent 两套真相。
 
 ## 配置
@@ -10,33 +10,41 @@ Claude Code / Cursor 的 MCP 配置里加一项（路径换成你的实际路径
 ```json
 {
   "mcpServers": {
-    "github-assistant": {
+    "reposwell": {
       "command": "node",
-      "args": ["/Users/yunnn/CodeProject/github_assistant/packages/mcp/src/index.ts"]
+      "args": ["/path/to/RepoSwell/packages/mcp/src/index.ts"],
+      "env": { "GA_DB_PATH": "/path/to/RepoSwell/data/ga.db" }
     }
   }
 }
 ```
 
 不需要启动网页服务，不需要额外依赖。配置读的是**设置页里的值**（数据库设置 > .env），
-和网页行为一致。
+和网页行为一致。请把 `GA_DB_PATH` 设为网页实际使用的数据库绝对路径，避免工作目录不同时读到另一个库。
 
 ## 工具
 
 | 工具 | 作用 | 说明 |
 |---|---|---|
-| `ga_analyze` | 解析一个仓库，返回中文判断 | 按 head_sha 缓存，重复调用不重复计费 |
-| `ga_search` | 搜 GitHub 仓库 | 支持搜索语法，如 `topic:mcp stars:>500` |
+| `ga_analyze` | 解析一个仓库，返回中文判断 | 默认复用缓存；`force: true` 重新抓取并生成判断和导读 |
+| `ga_search` | 搜 GitHub 仓库 | 默认支持 `topic:mcp stars:>500` 等搜索语法；`semantic: true` 按用途跨语言检索 |
 | `ga_taste` | 查出你的口味画像 | 程序计算，可追溯 |
 | `ga_recommend` | 按口味推荐新项目 | 候选由程序给，模型只挑选和解释 |
 | `ga_compare` | 对比 2–5 个仓库 | 只用已有结论，不重新解析 |
 | `ga_trending` | 趋势榜 | 读本地快照 |
 
+### 语义搜索示例
+
+```json
+{"name":"ga_search","arguments":{"query":"剪视频加字幕，最好能离线用","semantic":true,"limit":5}}
+```
+
+仅 `semantic: true` 会把描述发给模型。返回 `queries`、`items`、`notes` 和 `source`。`semantic` 表示按需求筛过，`items[].reason` 为模型解释，`quote` 可在原始简介或话题中找到；`expanded` / `keyword` 分别表示扩展词或原词结果，不能当作已确认满足需求。
+
 ## 为什么不引官方 SDK
 
 协议本身只有十来种消息，agent 实际用到的只有 `initialize` / `tools/list` / `tools/call`。
-引一个 SDK 会让「运行时依赖只有 ajv + fastify」这条约束破功，而这条约束是这个项目
-零构建、秒启动的基础。协议实现见 `packages/mcp/src/protocol.ts`，约 120 行。
+只实现当前工具需要的协议子集，避免增加运行时依赖。协议实现见 `packages/mcp/src/protocol.ts`，约 120 行。
 
 ## 边界
 

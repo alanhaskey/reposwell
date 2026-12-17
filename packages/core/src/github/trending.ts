@@ -135,7 +135,7 @@ export async function fetchTrending(opts: FetchTrendingOptions = {}): Promise<Tr
     headers: {
       accept: 'text/html,application/xhtml+xml',
       'accept-language': 'en',
-      'user-agent': 'github-assistant/0.1 (+local personal use)',
+      'user-agent': 'reposwell/0.1 (+local personal use)',
       ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
     },
     signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),

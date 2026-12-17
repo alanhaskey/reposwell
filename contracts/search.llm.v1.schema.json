@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github-assistant.local/contracts/search.llm.v1.schema.json",
+  "title": "语义搜索：分条校验，模型只能给检索词或引用候选编号",
+  "$defs": {
+    "query": {
+      "type": "string", "minLength": 2, "maxLength": 80,
+      "pattern": "^(?:topic:[a-z0-9][a-z0-9-]{0,49}|[\\p{L}\\p{N}+#. _-]+)$"
+    },
+    "pick": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "reason", "quote"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string", "minLength": 4, "maxLength": 120, "pattern": "[\\p{Script=Han}]" },
+        "quote": { "type": "string", "minLength": 2, "maxLength": 100 }
+      }
+    }
+  },
+  "oneOf": [{ "$ref": "#/$defs/query" }, { "$ref": "#/$defs/pick" }]
+}

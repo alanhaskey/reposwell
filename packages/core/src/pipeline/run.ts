@@ -27,9 +27,9 @@ export interface RunOptions {
   llm?: LlmProvider | null;
   /** 需要 profile 才能构造的 provider（如离线 mock）。优先于 llm。 */
   llmFactory?: (profile: Profile) => LlmProvider | null;
-  /** 忽略中文 README 跳过规则，强制解析。 */
+  /** 跳过抓取、判断和导读的缓存读取，用新结果更新缓存。 */
   force?: boolean;
-  /** 跳过缓存，强制重新解析。 */
+  /** 兼容旧调用方：等价于 force。 */
   noCache?: boolean;
   /** 抓取结果缓存有效期；0 表示不缓存。默认 30 分钟。 */
   fetchTtlMs?: number;
@@ -58,6 +58,7 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
   const client = new GhClient({ token: opts.token });
   const store = new Store(opts.dbPath ?? DEFAULT_DB_PATH);
 
+  const refresh = opts.force || opts.noCache;
   const ttlMs = opts.fetchTtlMs ?? DEFAULT_FETCH_TTL_MS;
 
   try {
@@ -65,7 +66,7 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
     // 也是日后批量抓 Trending 时不被配额卡死的必要条件。
     const wantedName = `${target.owner}/${target.name}`;
     const knownId = store.repoIdByName(wantedName);
-    const cached = knownId !== null && !opts.noCache ? store.getFetchCache(knownId, ttlMs) : null;
+    const cached = knownId !== null && !refresh ? store.getFetchCache(knownId, ttlMs) : null;
 
     let built: ProfileBuildResult;
     let repoId: number;
@@ -78,7 +79,7 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
       emit('fetch');
       built = await buildProfile(client, target);
       repoId = store.touchRepo(built.profile);
-      if (!opts.noCache) store.putFetchCache(repoId, built.profile.subject.headSha, built);
+      store.putFetchCache(repoId, built.profile.subject.headSha, built);
     }
 
     emit('profile');
@@ -152,11 +153,11 @@ export async function run(input: string, opts: RunOptions = {}): Promise<RepoVie
     // 两份缓存各自独立：brief 只依赖 README 内容，导读只依赖章节结构，
     // 它们可以分别失效、分别命中。
     const cachedBrief =
-      !opts.noCache
+      !refresh
         ? store.findReusableBrief(repoId, profile.subject.headSha, blobSha, PROMPT_VERSION)
         : null;
     const cachedDigest =
-      !opts.noCache && blobSha && readme
+      !refresh && blobSha && readme
         ? store.findReadmeDigest(repoId, blobSha, README_PROMPT_VERSION)
         : null;
 

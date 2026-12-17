@@ -71,9 +71,9 @@ export function handleRequest(
         ok(id, {
           protocolVersion: version,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'github-assistant', version: '0.1.0' },
+          serverInfo: { name: 'reposwell', version: '0.1.0' },
           instructions:
-            'GA 把 GitHub 项目转成中文可用性判断。分析前先看 ga_taste 了解用户口味；' +
+            'RepoSwell 把 GitHub 项目转成中文可用性判断。分析前先看 ga_taste 了解用户口味；' +
             '结论中的客观指标由程序计算，判断由模型生成且已通过证据闸门。',
         }),
       );

@@ -3,8 +3,10 @@
  * 任何业务判断都不许出现在此——否则 CLI 与 agent 就拿不到同样的行为。
  */
 import Fastify from 'fastify';
+import { registerInsights } from './insights.ts';
 import { startScheduler } from './scheduler.ts';
 import { readConfig, makeProvider, maskSecret } from './config.ts';
+import { semanticSearch, MAX_SEARCH_LENGTH } from '@ga/core';
 import { buildRss } from './rss.ts';
 import { buildReportHtml, type PdfMode } from './pdf/template.ts';
 import { htmlToPdf, findChrome } from './pdf/chrome.ts';
@@ -18,6 +20,12 @@ import type { LlmProvider, RepoView, RunStage, TrendPeriod, AnalysisRow } from '
 interface HttpError extends Error {
   statusCode?: number;
   code?: string;
+}
+
+interface RefreshQuery { force?: string; refresh?: string }
+
+function shouldRefresh({ force, refresh }: RefreshQuery): boolean {
+  return [force, refresh].some((v) => v === '1' || v === 'true');
 }
 
 export interface ServerOptions {
@@ -220,6 +228,7 @@ export function buildServer(opts: ServerOptions = {}) {
       llmConfigured: Boolean(cfg.apiKey),
       githubAuthenticated: Boolean(getToken()),
       starWriteEnabled: cfg.allowWrite,
+      metricsEnabled: cfg.metricsEnabled,
     };
   });
 
@@ -446,7 +455,7 @@ export function buildServer(opts: ServerOptions = {}) {
 
     let view: RepoView;
     try {
-      view = await load(target, { noCache: false, force: false });
+      view = await load(target, { force: false });
     } catch (err) {
       const mapped = classify(err as HttpError);
       reply.status(mapped.status).send({
@@ -543,28 +552,7 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
-  // ── 使用埋点：只记视图名，不记任何内容 ─────────────────────
-  const TRACKABLE = new Set(['repo', 'trending', 'topic', 'explore', 'stars', 'bookmarks', 'settings']);
-  app.post<{ Body: { view?: string } }>('/api/v1/track', async (req) => {
-    const view = req.body?.view;
-    if (typeof view !== 'string' || !TRACKABLE.has(view)) return { ok: false };
-    const store = new Store(DEFAULT_DB_PATH);
-    try {
-      store.trackView(view);
-      return { ok: true };
-    } finally {
-      store.close();
-    }
-  });
-
-  app.get('/api/v1/views', async () => {
-    const store = new Store(DEFAULT_DB_PATH);
-    try {
-      return { items: store.viewStats() };
-    } finally {
-      store.close();
-    }
-  });
+  registerInsights(app, DEFAULT_DB_PATH);
 
   // ── 巡检与存储 ────────────────────────────────────────────
   app.post('/api/v1/watch/refresh', async () => {
@@ -636,6 +624,25 @@ export function buildServer(opts: ServerOptions = {}) {
   });
 
   // ── 搜索补全：输入模糊词时给候选，而不是直接判定为非法目标 ──
+  // 描述放在请求体中，不写入 URL；仅显式提交才调用模型。合并重复提交。
+  const searches = new Map<string, ReturnType<typeof semanticSearch>>();
+  app.post<{ Body: { q?: string } }>('/api/v1/search/semantic', async (req, reply) => {
+    const q = typeof req.body?.q === 'string' ? req.body.q.trim() : '';
+    if (!q || q.length > MAX_SEARCH_LENGTH) {
+      return reply.status(400).send({ error: { code: 'invalid_query', message: `请用 1–${MAX_SEARCH_LENGTH} 个字符描述需求` } });
+    }
+    try {
+      let task = searches.get(q);
+      if (!task) {
+        task = semanticSearch(q, { token: getToken(), llm: getLlm('search') }).finally(() => searches.delete(q));
+        searches.set(q, task);
+      }
+      return await task;
+    } catch (err) {
+      return reply.status(502).send({ error: { code: 'search_failed', message: (err as Error).message } });
+    }
+  });
+
   app.get<{ Querystring: { q?: string } }>('/api/v1/search', async (req, reply) => {
     const q = (req.query.q ?? '').trim();
     // 长度门槛由前端决定（中文单字有意义，英文单字母是噪音），服务端只挡空查询
@@ -963,7 +970,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const items = store.listNotifications(60);
       const base = process.env['GA_PUBLIC_URL'] ?? `http://127.0.0.1:${process.env['GA_PORT'] ?? 8787}`;
       const xml = buildRss(items, {
-        title: 'ga · GitHub 热门动态',
+        title: 'RepoSwell · GitHub 热门动态',
         link: base,
         selfUrl: `${base}/api/v1/feed.xml`,
         description: 'GitHub Trending 新进榜与涨幅异常，中文一句话定位',
@@ -985,21 +992,20 @@ export function buildServer(opts: ServerOptions = {}) {
     }
   });
 
-  app.get<{ Params: { owner: string; name: string }; Querystring: { refresh?: string } }>(
+  app.get<{ Params: { owner: string; name: string }; Querystring: RefreshQuery }>(
     '/api/v1/repos/:owner/:name',
     async (req) => {
       const { owner, name } = req.params;
-      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-      return load(`${owner}/${name}`, { noCache: refresh, force: false });
+      return load(`${owner}/${name}`, { force: shouldRefresh(req.query) });
     },
   );
 
-  // 「生成精简介绍」按钮：中文 README 仓库也能强制解析一次
+  // 兼容旧版强制解析入口
   app.post<{ Params: { owner: string; name: string } }>(
     '/api/v1/repos/:owner/:name/brief',
     async (req) => {
       const { owner, name } = req.params;
-      return load(`${owner}/${name}`, { noCache: true, force: true });
+      return load(`${owner}/${name}`, { force: true });
     },
   );
 
@@ -1007,7 +1013,7 @@ export function buildServer(opts: ServerOptions = {}) {
    * SSE 进度流。前端据此显示真实阶段，而不是用定时器假装在做事。
    * 用 query 传 target 而非路径两段，避免把 owner/name 的校验逻辑复制一遍。
    */
-  app.get<{ Querystring: { target?: string; force?: string; refresh?: string } }>(
+  app.get<{ Querystring: { target?: string } & RefreshQuery }>(
     '/api/v1/stream',
     async (req, reply) => {
       const target = (req.query.target ?? '').trim();
@@ -1035,8 +1041,7 @@ export function buildServer(opts: ServerOptions = {}) {
 
       try {
         const view = await load(target, {
-          noCache: req.query.force === '1' || req.query.refresh === '1',
-          force: req.query.force === '1',
+          force: shouldRefresh(req.query),
           onStage: (stage) => send('stage', { stage }),
           onPartial: (partial) => send('profile', partial),
         });
@@ -1052,7 +1057,7 @@ export function buildServer(opts: ServerOptions = {}) {
   );
 
   // 与 SSE 等价的非流式入口：EventSource 不可用时由前端降级调用，也方便 curl/agent。
-  app.get<{ Querystring: { target?: string; force?: string; refresh?: string } }>(
+  app.get<{ Querystring: { target?: string } & RefreshQuery }>(
     '/api/v1/view',
     async (req, reply) => {
       const target = (req.query.target ?? '').trim();
@@ -1061,8 +1066,7 @@ export function buildServer(opts: ServerOptions = {}) {
         return null;
       }
       return load(target, {
-        noCache: req.query.force === '1' || req.query.refresh === '1',
-        force: req.query.force === '1',
+        force: shouldRefresh(req.query),
       });
     },
   );
@@ -1078,31 +1082,28 @@ export function buildServer(opts: ServerOptions = {}) {
   async function load(
     target: string,
     o: {
-      noCache: boolean;
       force: boolean;
       onStage?: (stage: RunStage) => void;
       onPartial?: (partial: RepoView) => void;
     },
   ): Promise<RepoView> {
-    const key = `${target}|${o.force}|${o.noCache}`;
+    const key = `${target}|${o.force}`;
     const existing = inFlight.get(key);
     if (existing) return existing;
 
     const task = run(target, {
       token: getToken(),
       llm: getLlm('analysis'),
-      noCache: o.noCache,
       force: o.force,
       ...(o.onStage ? { onStage: o.onStage } : {}),
       ...(o.onPartial ? { onPartial: o.onPartial } : {}),
     }).then((view) => {
-      // 打开与分析都记进行为流水：这是「懂我」的原料
+      // 后台页签、PDF 和复用缓存不代表读过项目。open 仅由可见详情上报。
       try {
         const store = new Store(DEFAULT_DB_PATH);
         try {
           const fullName = view.profile.subject.fullName;
-          store.recordInteraction(fullName, 'open');
-          if (view.brief && !view.partial) store.recordInteraction(fullName, 'analyze');
+          if (view.brief && !view.brief.provenance.cacheHit && !view.partial) store.recordInteraction(fullName, 'analyze');
           // 记住话题/语言：之后即使取消标星，口味画像仍知道这个仓库属于什么方向
           store.rememberRepoMeta([
             {

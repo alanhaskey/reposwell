@@ -113,7 +113,7 @@ export class GhClient {
     this.headers = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': '2022-11-28',
-      'user-agent': opts.userAgent ?? 'github-assistant/0.1',
+      'user-agent': opts.userAgent ?? 'reposwell/0.1',
       ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
     };
   }

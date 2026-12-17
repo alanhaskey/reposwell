@@ -33,7 +33,7 @@ export async function prefetchImages(
     unique.map(async (url) => {
       try {
         const res = await fetch(url, {
-          headers: { 'user-agent': 'github-assistant/0.1', accept: 'image/*' },
+          headers: { 'user-agent': 'reposwell/0.1', accept: 'image/*' },
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (!res.ok) {

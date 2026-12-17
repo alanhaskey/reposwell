@@ -87,6 +87,11 @@ class FakeNode {
   }
 }
 
+// 每次 import app.js 的测试模拟独立浏览器标签页，不共享 Node 的会话存储。
+Object.defineProperty(globalThis, 'sessionStorage', {
+  configurable: true, value: { getItem: () => null, setItem: () => {} },
+});
+
 const nodes = new Map<string, FakeNode>();
 function node(sel: string): FakeNode {
   let n = nodes.get(sel);
@@ -231,8 +236,9 @@ class FakeEventSource {
   onerror: ((e: unknown) => void) | null = null;
   url: string;
 
-  constructor(url: string) {
+  constructor(url: string, auto = true) {
     this.url = url;
+    if (!auto) return;
     FakeEventSource.all.push(this);
     setTimeout(() => {
       this.emit('stage', { stage: 'fetch' });
@@ -285,7 +291,7 @@ test('前端：首屏为空态，不擅自打开任何仓库', async () => {
   assert.ok(seen.some((u) => u.includes('/recent')), '仍应预取最近查看，供搜索框聚焦时使用');
 });
 
-test('前端：输入非法目标时不发请求，直接给出可读提示', async () => {
+test('前端：仅有关键词时，回车检索但不擅自解析仓库', async () => {
   const before = FakeEventSource.all.length;
   const input = node('#q');
   input.value = 'mac';
@@ -294,6 +300,7 @@ test('前端：输入非法目标时不发请求，直接给出可读提示', as
   await flush();
 
   assert.equal(FakeEventSource.all.length, before, '输入不含 owner/repo 时不应发起解析');
+  assert.ok(seen.some((url) => url.includes('/search?q=mac')));
   assert.match(node('#stage').collectText(), /owner\/repo/);
 });
 
@@ -1213,4 +1220,214 @@ test('前端：从懂我点开推荐，必须切到解析页并显示骨架屏',
   await flush();
   await flush();
   assert.match(node('#stage').collectText(), /构建于网页标准之上的轻量框架/, '解析完成后应展示仓库内容');
+});
+
+test('前端：描述按提交搜索，候选可核对、可返回；输入法与旧请求不误触发', async () => {
+  nodes.clear();
+  (globalThis as Record<string, unknown>)['location'] = { href: 'http://127.0.0.1:8787/' };
+  const requests: string[] = [];
+  let unblock: (() => void) | undefined;
+  const pending = new Promise<void>((resolve) => { unblock = resolve; });
+  (globalThis as Record<string, unknown>)['fetch'] = async (url: string, options?: { body: string }) => {
+    if (url.includes('/search')) {
+      const q = options ? JSON.parse(options.body).q : url;
+      requests.push(q);
+      if (q === '旧查询') await pending;
+      return { ok: true, json: async () => ({ source: 'semantic', queries: ['video editor'], items: [{
+        fullName: 'example/cut', quote: 'desktop video editor', reason: `适合剪视频：${q}`, license: 'MIT', stars: 73,
+      }] }) };
+    }
+    return { ok: true, json: async () => RECENT };
+  };
+  await import(`${new URL('../public/app.js', import.meta.url).href}?semantic=1`);
+  await flush();
+  const input = node('#q');
+  const suggest = node('#suggest');
+  const emit = (el: FakeNode, event: string, key = '') => {
+    for (const fn of el.listeners[event] ?? []) fn({ key, preventDefault() {}, stopPropagation() {} });
+  };
+  const submit = () => emit(node('#search'), 'submit');
+  const before = FakeEventSource.all.length;
+  input.value = '旧查询';
+  emit(input, 'compositionstart');
+  submit();
+  emit(input, 'compositionend');
+  assert.equal(requests.length, 0);
+  submit();
+  assert.match(suggest.collectText(), /语义搜索中/);
+  input.value = '希望能剪视频/加字幕';
+  emit(input, 'input');
+  await new Promise((resolve) => setTimeout(resolve, 310));
+  assert.equal(requests.length, 1);
+  submit();
+  await flush();
+  unblock?.();
+  await flush();
+  assert.match(suggest.collectText(), /语义匹配.*video editor.*example\/cut.*MIT.*加字幕.*desktop video editor/);
+  assert.doesNotMatch(suggest.collectText(), /旧查询/);
+  assert.equal(FakeEventSource.all.length, before);
+  emit(input, 'keydown', 'ArrowDown');
+  submit();
+  assert.match(FakeEventSource.all.at(-1)!.url, /example%2Fcut/);
+  await flush();
+  emit(input, 'focus');
+  assert.match(suggest.collectText(), /返回上次搜索/);
+  emit(suggest.children[0] as FakeNode, 'click');
+  assert.match(suggest.collectText(), /example\/cut/);
+  assert.equal(requests.length, 2);
+  input.value = 'https://github.com/acme/widget';
+  emit(input, 'input');
+  submit();
+  assert.equal(requests.length, 2);
+  assert.match(FakeEventSource.all.at(-1)!.url, /acme%2Fwidget/);
+  await flush();
+});
+
+/** 手动推进每条 SSE，确保不同项目可按任意顺序返回，不靠延时模拟竞态。 */
+async function tabHarness(id: string) {
+  nodes.clear();
+  const streams: FakeEventSource[] = [];
+  class ManualStream extends FakeEventSource {
+    constructor(url: string) {
+      super(url, false);
+      streams.push(this);
+    }
+  }
+  const loc = { href: 'http://127.0.0.1:8787/' };
+  const changeUrl = (_state: unknown, _title: string, url: URL) => { loc.href = url.href; };
+  const trees: string[] = [];
+  const shown: string[] = [];
+  const events: { key: string; ms?: number }[] = [];
+  const names = ['demo/one', 'demo/two', 'demo/three'];
+  Object.assign(globalThis, {
+    location: loc,
+    history: { pushState: changeUrl, replaceState: changeUrl },
+    EventSource: ManualStream,
+    fetch: async (url: string, opts: { body?: string } = {}) => {
+      if (url.endsWith('/interactions')) shown.push(JSON.parse(opts.body!).fullName);
+      if (url.endsWith('/track')) events.push(...JSON.parse(opts.body!).events);
+      if (url.includes('/tree?')) trees.push(url);
+      const body = url.includes('/search/')
+        ? { source: 'semantic', items: names.map(fullName => ({ fullName })) }
+        : { items: [], entries: [], unread: 0 };
+      return { ok: true, json: async () => body };
+    },
+  });
+  await import(`${new URL('../public/app.js', import.meta.url).href}?tabs=${id}`);
+  const input = node('#q');
+  function submit(q: string) {
+    input.value = q;
+    for (const fn of node('#search').listeners['submit'] ?? []) fn({ preventDefault() {} });
+  }
+  const bar = node('#repo-tabs');
+  const buttons = (root: FakeNode, cls: string) => {
+    const hits: FakeNode[] = [];
+    walk(root, n => { if (n?.className?.split(' ').includes(cls)) hits.push(n); });
+    return hits;
+  };
+  const click = (root: FakeNode, cls: string, i: number) => {
+    const fn = buttons(root, cls)[i]?.listeners['click']?.[0];
+    assert.ok(fn, `${cls}[${i}]`);
+    fn({ stopPropagation() {}, preventDefault() {} });
+  };
+  const view = (i: number) => {
+    const data = structuredClone(VIEW);
+    data.profile.subject.fullName = names[i]!;
+    return data;
+  };
+  return { bar, input, streams, trees, loc, names, view, submit, click, events, shown };
+}
+
+test('多页签：后台连开保留搜索结果，乱序进度、半成品和完成事件不抢占当前仓库', async () => {
+  const { bar, input, streams, trees, loc, names, view, submit, click } = await tabHarness('background');
+  const list = node('#suggest');
+  submit('找开源视频编辑器');
+  await flush();
+  click(list, 'sug-open', 0);
+  click(list, 'sug-open', 1);
+  assert.equal(list.hidden, false);
+  assert.equal(input.value, '找开源视频编辑器');
+  assert.equal(bar.children.length, 2);
+  assert.equal(new URL(loc.href).searchParams.get('repo'), null);
+  click(list, 'sug', 2);
+  assert.equal(list.hidden, true);
+  assert.equal(bar.children.length, 3);
+  assert.equal(streams.length, 3);
+  streams[2]!.emit('done', view(2));
+  await flush();
+  streams[1]!.emit('stage', { stage: 'analyze' });
+  streams[0]!.emit('profile', view(0));
+  streams[1]!.emit('done', view(1));
+  await flush();
+  assert.equal(node('#status').textContent, '');
+  assert.match(node('#stage').collectText(), /demo\/three/);
+  assert.equal(new URL(loc.href).searchParams.get('repo'), names[2]);
+  assert.equal(trees.length, 1, '后台页签不提前加载文件树');
+  submit('https://github.com/Demo/One/tree/main');
+  assert.match(node('#stage').collectText(), /demo\/one/);
+  assert.equal(streams.length, 3, '链接、大小写和进行中的请求都复用原页签');
+  streams[0]!.emit('done', view(0));
+  await flush();
+  findButtonByText(node('#meta'), 'JSON')!({});
+  click(bar, 'repo-tab-select', 1);
+  assert.doesNotMatch(node('#stage').collectText(), /schemaVersion/);
+  click(bar, 'repo-tab-select', 0);
+  assert.match(node('#stage').collectText(), /schemaVersion/);
+  assert.equal(streams.length, 3);
+  assert.equal(trees.length, 3, '每个仓库的文件树只加载一次');
+});
+
+test('多页签：关闭在途页签后迟到的事件无效；失败只能在自己的页签中重试', async () => {
+  const { bar, streams, loc, names, view, submit, click } = await tabHarness('close');
+  names.forEach(submit);
+  click(bar, 'repo-tab-close', 1);
+  assert.ok(streams[1]!.closed);
+  streams[1]!.emit('done', view(1));
+  streams[0]!.emit('failed', { message: '项目一暂不可用' });
+  streams[2]!.emit('done', view(2));
+  await flush();
+  assert.equal(bar.children.length, 2);
+  assert.doesNotMatch(bar.collectText(), /demo\/two/);
+  assert.match(node('#stage').collectText(), /demo\/three/);
+  click(bar, 'repo-tab-close', 1);
+  assert.equal(new URL(loc.href).searchParams.get('repo'), names[0]);
+  assert.match(node('#stage').collectText(), /项目一暂不可用/);
+  findButtonByText(node('#stage'), '重试')!({});
+  assert.equal(streams.length, 4);
+  assert.match(streams[3]!.url, /demo%2Fone/);
+  streams[3]!.emit('done', view(0));
+  await flush();
+  assert.match(node('#stage').collectText(), /demo\/one/);
+  click(bar, 'repo-tab-close', 0);
+  assert.equal(bar.hidden, true);
+  assert.equal(new URL(loc.href).searchParams.get('repo'), null);
+  assert.match(node('#stage').collectText(), /owner\/repo/);
+});
+
+test('使用统计：同批多选只记一次，有档案且切到前台才算看过，统计载荷不含业务数据', async () => {
+  // 让前面模拟页面中待发送的批次先完成。
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const { bar, streams, events, shown, view, submit, click } = await tabHarness('insights');
+  submit('一个不应写到统计里的搜索词');
+  await flush();
+  click(node('#suggest'), 'sug-open', 0);
+  click(node('#suggest'), 'sug-open', 1);
+  streams[0]!.emit('done', view(0));
+  streams[1]!.emit('done', view(1));
+  await flush();
+  assert.deepEqual(shown, []);
+  click(bar, 'repo-tab-select', 0);
+  click(bar, 'repo-tab-select', 0);
+  click(bar, 'repo-tab-close', 1);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.deepEqual(shown, ['demo/one']);
+  const count = (key: string) => events.filter(e => e.key === key).length;
+  assert.equal(count('semantic.results'), 1);
+  assert.equal(count('semantic.selected'), 1);
+  assert.equal(count('tab.background'), 2);
+  assert.equal(count('tab.seen'), 1);
+  assert.equal(count('tab.unseen'), 1);
+  assert.equal(count('analysis.fresh'), 2);
+  assert.equal(count('analysis.render'), 1);
+  assert.doesNotMatch(JSON.stringify(events), /demo|搜索词|github\.com|hono/);
 });

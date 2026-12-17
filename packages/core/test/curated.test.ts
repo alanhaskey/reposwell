@@ -44,7 +44,8 @@ test('精选：集合内仓库的星数不会被 SVG 路径数字污染', () => 
   assert.equal(godot?.stars, 120504);
 });
 
-test('精选：缓存命中后不再重复抓取', () => {
+test('精选：缓存命中后不再重复抓取，零有效期在写入当毫秒即失效', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
   const store = new Store(':memory:');
   assert.equal(store.getCurated('topics', 1000), null);
 
@@ -52,7 +53,7 @@ test('精选：缓存命中后不再重复抓取', () => {
   const hit = store.getCurated<{ slug: string }>('topics', 60_000);
   assert.equal(hit?.items[0]?.slug, 'a');
 
-  // 超过 TTL 视为未命中
+  // 固定时间，确保不是恰好跨过毫秒边界才通过
   assert.equal(store.getCurated('topics', 0), null);
   store.close();
 });

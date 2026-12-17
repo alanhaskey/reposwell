@@ -15,15 +15,15 @@ import {
   type RepoView,
 } from '@ga/core';
 
-const USAGE = `ga —— GitHub 中文解析
+const USAGE = `RepoSwell · ga —— GitHub 中文解析
 
 用法：
   ga analyze <owner/repo | github.com URL> [选项]
 
 选项：
   --json        输出完整 RepoView（profile + brief）
-  --force       忽略「自带中文 README 则跳过解析」规则
-  --no-cache    跳过缓存，强制重新解析
+  --force       重新抓取仓库并重新生成判断和导读
+  --no-cache    同 --force，兼容旧命令
   --mock        用离线 mock provider（不调用真实模型，仅联调）
   --db <path>   本地库路径（默认 ${DEFAULT_DB_PATH}）
   -h, --help    显示帮助

@@ -7,6 +7,7 @@
  *   - readme ：head_sha 变了但 README blob 未变 → 复用结论，只刷新客观指标
  * 第二级是最大的省钱杠杆：大量提交只改代码不动 README，而结论 90% 由 README 决定。
  */
+import { recordMetrics, readInsights, pruneMetrics, VIEW_NAMES, type Metric } from './insights.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -309,6 +310,13 @@ export class Store {
         last_at TEXT NOT NULL
       );
 
+      -- 产品统计只存自然日聚合，与按仓库计算的口味行为分开。
+      CREATE TABLE IF NOT EXISTS metrics_daily (
+        day TEXT NOT NULL, event TEXT NOT NULL, n INTEGER NOT NULL,
+        timed INTEGER NOT NULL, total_ms INTEGER NOT NULL, slow INTEGER NOT NULL,
+        PRIMARY KEY (day, event)
+      );
+
       -- 行为流水：口味的原料。只记「对哪个仓库做了什么」，不记停留时长之类的隐性采集
       CREATE TABLE IF NOT EXISTS interactions (
         id        INTEGER PRIMARY KEY,
@@ -423,7 +431,7 @@ export class Store {
       .prepare(
         `SELECT brief_json, status, created_at FROM briefs
          WHERE repo_id = ? AND head_sha = ? AND prompt_version = ? AND status IN ('ok','degraded','insufficient')
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(repoId, headSha, promptVersion) as BriefRow | undefined;
     if (exact) return { brief: JSON.parse(exact.brief_json) as Brief, cacheKey: 'exact' };
@@ -433,7 +441,7 @@ export class Store {
       .prepare(
         `SELECT brief_json, status, created_at FROM briefs
          WHERE repo_id = ? AND readme_blob_sha = ? AND prompt_version = ? AND status IN ('ok','degraded','insufficient')
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(repoId, readmeBlobSha, promptVersion) as BriefRow | undefined;
     if (byReadme) return { brief: JSON.parse(byReadme.brief_json) as Brief, cacheKey: 'readme' };
@@ -476,7 +484,7 @@ export class Store {
       .get(repoId) as { head_sha: string | null; payload_json: string; fetched_at: string } | undefined;
     if (!row) return null;
     const ageMs = Date.now() - Date.parse(row.fetched_at);
-    if (!Number.isFinite(ageMs) || ageMs > maxAgeMs) return null;
+    if (!Number.isFinite(ageMs) || ageMs >= maxAgeMs) return null;
     try {
       const parsed = JSON.parse(row.payload_json) as { v?: number; payload?: unknown };
       // 版本不符视为未命中：宁可多打一次接口，也不能把旧结构当新结构用
@@ -962,13 +970,27 @@ export class Store {
   }
 
   // ── 使用埋点 ───────────────────────────────────────────────
+  metricsEnabled(): boolean {
+    return this.getSetting('metrics_disabled') !== '1';
+  }
+
+  trackMetrics(events: Metric[]): void {
+    if (!this.metricsEnabled()) return;
+    recordMetrics(this.db, events);
+  }
+
+  insights(days: 7 | 30 = 7) {
+    return { enabled: this.metricsEnabled(), ...readInsights(this.db, days) };
+  }
+
+  pruneMetrics() { pruneMetrics(this.db); }
+
+  clearMetrics() {
+    this.db.exec('DELETE FROM metrics_daily; DELETE FROM view_stats;');
+  }
+
   trackView(view: string): void {
-    this.db
-      .prepare(
-        `INSERT INTO view_stats (view, count, last_at) VALUES (?, 1, ?)
-         ON CONFLICT(view) DO UPDATE SET count = view_stats.count + 1, last_at = excluded.last_at`,
-      )
-      .run(view, new Date().toISOString());
+    if (VIEW_NAMES.includes(view)) this.trackMetrics([{ key: `view.${view}` }]);
   }
 
   viewStats(): { view: string; count: number; lastAt: string }[] {
@@ -1141,7 +1163,7 @@ export class Store {
     const tables = [
       'repos', 'briefs', 'readmes', 'readme_digests', 'readme_translations',
       'trend_snapshots', 'trend_daily_rollup', 'notifications', 'stars', 'bookmarks',
-      'watch_repos', 'taglines', 'usage', 'snapshots', 'fetch_cache', 'star_actions',
+      'watch_repos', 'taglines', 'usage', 'snapshots', 'fetch_cache', 'star_actions', 'metrics_daily',
     ];
     return tables.map((table) => {
       try {
@@ -1159,7 +1181,7 @@ export class Store {
       | undefined;
     if (!row) return null;
     const age = Date.now() - Date.parse(row.fetched_at);
-    if (!Number.isFinite(age) || age > maxAgeMs) return null;
+    if (!Number.isFinite(age) || age >= maxAgeMs) return null;
     try {
       return { items: JSON.parse(row.payload_json) as T[], fetchedAt: row.fetched_at };
     } catch {

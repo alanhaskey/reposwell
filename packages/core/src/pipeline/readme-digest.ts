@@ -5,7 +5,7 @@
  * 既省不下上下文（它仍要看原文才能写得准），又多传一层失真。
  *
  * 它回答的是「怎么读这份 README」，而不是「这个项目好不好」——后者是 brief 的职责。
- * 中文 README 同样要走这一步：写得差的中文 README 一样需要导读和质量评估。
+ * 中文 README 同样要走这一步：按章节导航，不评价文档质量。
  */
 import type { LlmProvider } from '../llm/provider.ts';
 import { normalizeReadme } from '../normalize/readme.ts';

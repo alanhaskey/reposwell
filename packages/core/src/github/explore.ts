@@ -122,7 +122,7 @@ export function parseCollectionRepos(html: string): CollectionRepo[] {
   return out;
 }
 
-const UA = { 'user-agent': 'github-assistant/0.1 (+local personal use)', 'accept-language': 'en' };
+const UA = { 'user-agent': 'reposwell/0.1 (+local personal use)', 'accept-language': 'en' };
 
 async function getHtml(url: string, timeoutMs = 20_000): Promise<string> {
   const res = await fetch(url, { headers: UA, signal: AbortSignal.timeout(timeoutMs) });

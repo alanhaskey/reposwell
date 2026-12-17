@@ -21,6 +21,7 @@ const SCHEMA_FILES = [
   'readme.v1.schema.json',
   'taste.v1.schema.json',
   'recommend.v1.schema.json',
+  'search.llm.v1.schema.json',
 ] as const;
 
 function buildAjv() {
@@ -49,6 +50,13 @@ const briefValidator = ajv.getSchema('https://github-assistant.local/contracts/b
 const readmeValidator = ajv.getSchema('https://github-assistant.local/contracts/readme.v1.schema.json')!;
 const tasteValidator = ajv.getSchema('https://github-assistant.local/contracts/taste.v1.schema.json')!;
 const recommendValidator = ajv.getSchema('https://github-assistant.local/contracts/recommend.v1.schema.json')!;
+
+const searchSchema = 'https://github-assistant.local/contracts/search.llm.v1.schema.json#/$defs/';
+export const isSearchQuery = ajv.getSchema<string>(searchSchema + 'query')!;
+const searchPickValidator = ajv.getSchema(searchSchema + 'pick')!;
+export function isSearchPick(value: unknown): value is { id: number; reason: string; quote: string } {
+  return searchPickValidator(value) === true;
+}
 
 export class ContractError extends Error {
   readonly issues: string[];

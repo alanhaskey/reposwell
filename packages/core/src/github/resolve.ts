@@ -24,7 +24,7 @@ export function resolveTarget(raw: string): ResolvedTarget {
   if (pair?.[1] && pair[2]) return assertPair(pair[1], pair[2]);
 
   throw new Error(
-    `无法识别目标：${input}\n支持 owner/repo 或 https://github.com/owner/repo。关键词搜索尚未实现，不做自动猜测。`,
+    `无法识别目标：${input}\n支持 owner/repo 或 https://github.com/owner/repo。请先从搜索结果中选择仓库。`,
   );
 }
 

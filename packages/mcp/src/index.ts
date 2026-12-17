@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * GA 的 MCP 服务：让 Claude Code / Cursor 之类的 agent 直接查这个人的技术判断。
+ * RepoSwell 的 MCP 服务：让 Claude Code / Cursor 之类的 agent 直接查这个人的技术判断。
  *
  * 全部工具直接读本地 SQLite + 调用 core，不经过 HTTP——
  * agent 和网页看的是同一份数据，不存在两套真相。
@@ -14,49 +14,20 @@ import {
   run,
   Store,
   DEFAULT_DB_PATH,
-  DeepSeekProvider,
+  readConfig,
+  makeProvider,
+  semanticSearch,
   searchRepos,
   recommend,
   buildTaste,
   buildComparison,
   buildTrendingView,
 } from '@ga/core';
-import type { LlmProvider } from '@ga/core';
 import {
   handleRequest,
   type JsonRpcRequest,
   type ToolDefinition,
 } from './protocol.ts';
-
-/**
- * 配置优先级与网页一致：数据库设置 > .env。
- * agent 用的是用户在设置页改过的配置，不是启动时的快照。
- */
-function readConfig(): { apiKey: string; baseUrl: string; model: string; githubToken: string } {
-  const store = new Store(DEFAULT_DB_PATH);
-  try {
-    const db = store.allSettings();
-    const pick = (key: string, env: string, fallback = '') => db[key] ?? process.env[env] ?? fallback;
-    return {
-      apiKey: pick('deepseek_api_key', 'DEEPSEEK_API_KEY'),
-      baseUrl: pick('deepseek_base_url', 'DEEPSEEK_BASE_URL', 'https://api.deepseek.com'),
-      model: pick('deepseek_model', 'DEEPSEEK_MODEL', 'deepseek-chat'),
-      githubToken: pick('github_token', 'GITHUB_TOKEN'),
-    };
-  } finally {
-    store.close();
-  }
-}
-
-function makeLlm(task: string): LlmProvider | null {
-  const cfg = readConfig();
-  if (!cfg.apiKey) return null;
-  return new DeepSeekProvider({
-    apiKey: cfg.apiKey,
-    ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-    ...(cfg.model ? { model: cfg.model } : {}),
-  });
-}
 
 function withStore<T>(fn: (store: Store) => Promise<T>): Promise<T> {
   const store = new Store(DEFAULT_DB_PATH);
@@ -88,13 +59,11 @@ tool({
     if (!repo) throw new Error('缺少 repo 参数');
     const cfg = readConfig();
 
-    const view = await withStore((store) =>
-      run(repo, {
-        token: cfg.githubToken,
-        llm: makeLlm('analysis'),
-        force: Boolean(args['force']),
-      }),
-    );
+    const view = await run(repo, {
+      token: cfg.githubToken,
+      llm: makeProvider(cfg, 'analysis'),
+      force: args['force'] === true,
+    });
 
     if (!view.brief) {
       return {
@@ -139,12 +108,13 @@ tool({
 
 tool({
   name: 'ga_search',
-  description: '在 GitHub 上搜索仓库，返回仓库名、描述、语言、star 数、话题。用于在解析前先找候选。',
+  description: '在 GitHub 上搜索仓库，返回仓库名、描述、语言、star 数、话题。默认关键词搜索；semantic=true 时用模型理解自然语言需求、跨语言检索并解释匹配点。',
   inputSchema: {
     type: 'object',
     properties: {
       query: { type: 'string', description: '搜索词，支持 GitHub 搜索语法，如 "topic:mcp stars:>500"' },
       limit: { type: 'number', description: '返回条数，默认 8，最多 20' },
+      semantic: { type: 'boolean', description: '按自然语言描述找公开仓库（会调用模型），默认 false' },
     },
     required: ['query'],
   },
@@ -152,6 +122,11 @@ tool({
     const query = String(args['query'] ?? '').trim();
     if (!query) throw new Error('缺少 query 参数');
     const cfg = readConfig();
+    if (args['semantic'] === true) {
+      return semanticSearch(query, {
+        token: cfg.githubToken, llm: makeProvider(cfg, 'search'), limit: Number(args['limit'] ?? 8),
+      });
+    }
     const items = await searchRepos(query, {
       ...(cfg.githubToken ? { token: cfg.githubToken } : {}),
       limit: Number(args['limit'] ?? 8),
@@ -184,7 +159,7 @@ tool({
     return withStore(async (store) =>
       recommend(store, {
         token: cfg.githubToken,
-        llm: makeLlm('recommend'),
+        llm: makeProvider(cfg, 'recommend'),
       }),
     );
   },

@@ -5,6 +5,10 @@
  * 用户拿到的就是一份语气笃定、依据为零的介绍。
  */
 import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { run } from '../src/pipeline/run.ts';
 import assert from 'node:assert/strict';
 import { analyze } from '../src/pipeline/analyze.ts';
 import { MockProvider } from '../src/llm/mock.ts';
@@ -103,4 +107,41 @@ test('管线：完全没有 README 时不产出 brief，也不编造结论', asy
 
   assert.equal(outcome.brief, null);
   assert.ok(outcome.issues.some((i) => i.includes('没有 README')));
+});
+
+test('强制解析绕过抓取、判断、导读三层缓存，普通访问复用更新后的结果', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ga-refresh-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let fetches = 0, briefs = 0, digests = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/widget')) return Response.json({
+      full_name: 'acme/widget', name: 'widget', owner: { login: 'acme' }, default_branch: 'main',
+      stargazers_count: ++fetches, forks_count: 0, open_issues_count: 0, archived: false, fork: false,
+      html_url: 'https://github.com/acme/widget', pushed_at: null, created_at: null,
+    });
+    if (path.endsWith('/readme')) return Response.json({
+      path: 'README.md', sha: 'b'.repeat(40), content: Buffer.from(STUB_README).toString('base64'), encoding: 'base64',
+    });
+    if (path.endsWith('/commits/main')) return Response.json({ sha: 'a'.repeat(40) });
+    return Response.json([]);
+  });
+  const llm = new MockProvider(({ system, user }) => {
+    if (system.includes('章节目录')) {
+      digests++;
+      return { schemaVersion: 'readme/1', sections: [{ heading: 'Install', digest: '如何安装这个工具', important: true }] };
+    }
+    briefs++;
+    return confidentStub(refContaining(user, 'npm i widget'));
+  });
+  const analyzeRepo = (opts = {}) => run('acme/widget', { dbPath: join(dir, 'db'), llm, ...opts });
+  for (const [i, opts] of [{}, { force: true }, { noCache: true }].entries()) {
+    const fresh = await analyzeRepo(opts);
+    assert.ok(fresh.brief && fresh.readme?.digest, fresh.notes.join(';'));
+    assert.ok(!fresh.brief.provenance.cacheHit);
+    const hit = await analyzeRepo();
+    assert.ok(hit.brief?.provenance.cacheHit && hit.readme?.digest);
+    assert.equal(hit.profile.health.stars, i + 1);
+    assert.deepEqual([fetches, briefs, digests], [i + 1, i + 1, i + 1]);
+  }
 });

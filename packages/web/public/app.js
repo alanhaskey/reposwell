@@ -8,8 +8,12 @@
  *   3. 每个状态都有出口（错误可重试、空态有数据可点）
  */
 
+import { createMetrics } from './insights.js';
+import { newTab, repoName, restoreTabs, saveTabs } from './repo-tabs.js';
 import { renderMarkdown } from './markdown.js';
 
+const metrics = createMetrics();
+const { track } = metrics;
 const $ = (sel) => document.querySelector(sel);
 const stage = $('#stage');
 const meta = $('#meta');
@@ -23,19 +27,14 @@ const inboxEl = $('#inbox');
 const suggestEl = $('#suggest');
 const settingsBtn = $('#settings-btn');
 
-/** 已看过的仓库在本地留住，二次点击立刻出结果，再后台静默刷新。 */
-const viewCache = new Map();
-const VIEW_CACHE_TTL = 5 * 60 * 1000;
+const tabBar = $('#repo-tabs');
+const tabs = restoreTabs();
+let activeTab = null;
+let mountedTab = null;
 
 const state = {
-  view: null,
-  raw: false,
-  loading: false,
-  stage: null,
-  /** 仅用于首屏自动打开最近一条；不再有侧栏列表 */
+  /** 空输入聚焦时展示，不自动打开。 */
   recent: undefined,
-  active: null,
-  error: null,
   mode: 'repo',
   trending: null,
   trendLoading: false,
@@ -44,25 +43,21 @@ const state = {
   trendRefresh: false,
   inbox: null,
   inboxOpen: false,
-  tree: null,
-  treeOpen: new Set(),
   settings: null,
   storage: null,
+  insights: null,
+  insightDays: 7,
   radar: null,
   radarSelected: new Set(),
   compare: null,
   compareLoading: false,
   taste: null,
-  pdfLoading: null,
   recs: null,
   recLoading: false,
   radarQuery: '',
   radarLabel: '',
   settingsSaving: false,
   usage: null,
-  readmeZh: new Map(),
-  readmeShowZh: false,
-  translateLoading: false,
   trendMode: 'trending',
   curatedTopics: null,
   collections: null,
@@ -79,6 +74,9 @@ const state = {
   suggestMode: 'recent',
   suggestActive: -1,
   suggestError: null,
+  searchResult: null,
+  searchPicked: false,
+  searchReused: false,
   lastQuery: '',
   suggestLoading: false,
   bookmarks: null,
@@ -90,7 +88,7 @@ const state = {
   writeEnabled: false,
 };
 
-const SEARCH_PLACEHOLDER = '搜索项目，或输入 owner/repo';
+const SEARCH_PLACEHOLDER = '描述需求、搜关键词或输入 owner/repo';
 
 /**
  * 当前仓库放进占位符，而不是写进输入框。
@@ -98,7 +96,6 @@ const SEARCH_PLACEHOLDER = '搜索项目，或输入 owner/repo';
  */
 function setCurrentTarget(repo) {
   if (!input) return;
-  input.value = '';
   const name = typeof repo === 'string' && repo ? repo : null;
   input.placeholder = name ?? SEARCH_PLACEHOLDER;
 }
@@ -226,7 +223,7 @@ function renderHero(view) {
   const hero = el('header', { class: 'hero' });
 
   const top = el('div', { class: 'hero-top' },
-    el('a', { class: 'repo-name', href: subject.htmlUrl, target: '_blank', rel: 'noreferrer', text: subject.fullName }),
+    el('a', { class: 'repo-name', href: subject.htmlUrl, onclick: () => track('repo.github'), target: '_blank', rel: 'noreferrer', text: subject.fullName }),
   );
   if (subject.archived) top.append(el('span', { class: 'mini-badge', text: '已归档' }));
   if (subject.isFork) top.append(el('span', { class: 'mini-badge', text: 'fork' }));
@@ -268,14 +265,14 @@ function renderHero(view) {
       class: 'ref',
       style: 'cursor:pointer',
       title: '生成可分享的 PDF 报告（判断 + 能力 + 指标 + 导读）',
-      text: state.pdfLoading === 'concise' ? '生成中…' : '导出 PDF',
+      text: activeTab.pdfLoading === 'concise' ? '生成中…' : '导出 PDF',
       onclick: () => exportPdf('concise'),
     }),
     el('button', {
       class: 'ref',
       style: 'cursor:pointer',
       title: '包含 README 原文与图片，页数较多',
-      text: state.pdfLoading === 'full' ? '生成中…' : '完整版',
+      text: activeTab.pdfLoading === 'full' ? '生成中…' : '完整版',
       onclick: () => exportPdf('full'),
     }),
   ));
@@ -392,7 +389,7 @@ function renderAlternatives(brief) {
         title: a.repo ? `分析 ${a.repo}` : `在 GitHub 上搜索 ${a.name}`,
         onclick: () => {
           if (a.repo) {
-            setMode('repo');
+            track('repo.alternative');
             load(a.repo);
           } else {
             // 模型没给出确定的 owner/repo 时，退回站内搜索，绝不猜一个链接
@@ -439,24 +436,28 @@ let treeListEl = null;
 let readmeMdEl = null;
 let readmeDetailsEl = null;
 
-async function loadTree(target) {
-  state.tree = { loading: true, entries: [], error: null, truncated: false };
+async function loadTree(tab) {
+  const target = tab.view.profile.subject.fullName;
+  const tree = { loading: true, entries: [], error: null, truncated: false };
+  tab.tree = tree;
   paintTree();
   try {
     const res = await fetch(`/api/v1/tree?target=${encodeURIComponent(target)}`);
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    state.tree = { loading: false, entries: body.entries ?? [], error: null, truncated: body.truncated };
+    if (tab.tree !== tree) return;
+    tab.tree = { loading: false, entries: body.entries ?? [], error: null, truncated: body.truncated };
     // 默认只展开顶层目录：仓库大时全展开会瞬间刷出上千行
-    state.treeOpen = new Set(
+    tab.treeOpen = new Set(
       (body.entries ?? [])
         .filter((e) => e.type === 'dir' && !e.path.includes('/'))
         .map((e) => e.path),
     );
   } catch (err) {
-    state.tree = { loading: false, entries: [], error: err?.message ?? '加载失败', truncated: false };
+    if (tab.tree !== tree) return;
+    tab.tree = { loading: false, entries: [], error: err?.message ?? '加载失败', truncated: false };
   }
-  paintTree();
+  if (isVisible(tab)) paintTree();
 }
 
 /** 把扁平的路径列表还原成目录树。 */
@@ -498,7 +499,7 @@ function paintNode(node, depth, container) {
     a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1);
 
   for (const kid of kids) {
-    const open = state.treeOpen.has(kid.path);
+    const open = activeTab.treeOpen.has(kid.path);
     const indent = 6 + depth * 14;
 
     container.append(el('button', {
@@ -506,11 +507,12 @@ function paintNode(node, depth, container) {
       style: `padding-left:${indent}px`,
       onclick: () => {
         if (!kid.isDir) {
-          openFile(state.active, kid.path);
+          track('repo.file');
+          openFile(activeTab.name, kid.path);
           return;
         }
-        if (open) state.treeOpen.delete(kid.path);
-        else state.treeOpen.add(kid.path);
+        if (open) activeTab.treeOpen.delete(kid.path);
+        else activeTab.treeOpen.add(kid.path);
         paintTree();
       },
     },
@@ -528,7 +530,7 @@ function paintNode(node, depth, container) {
 function paintTree() {
   if (!treeListEl) return;
   treeListEl.replaceChildren();
-  const t = state.tree;
+  const t = activeTab.tree;
 
   if (!t || t.loading) {
     treeListEl.append(el('div', { class: 'skeleton', style: 'padding:8px' },
@@ -562,7 +564,7 @@ function formatSize(bytes) {
   return `${round(mb / 1024)} GB`;
 }
 
-function renderTreeSection(profile) {
+function renderTreeSection() {
   treeListEl = el('div', { class: 'tree-list' });
   const section = el('section', { class: 'section' },
     el('div', { class: 'section-head' },
@@ -570,7 +572,8 @@ function renderTreeSection(profile) {
       el('span', { class: 'count', text: '点击查看内容' })),
     treeListEl,
   );
-  loadTree(profile.subject.fullName);
+  if (!activeTab.tree) void loadTree(activeTab);
+  else paintTree();
   return section;
 }
 
@@ -659,44 +662,40 @@ function renderReleases(profile) {
 
 // ── README ──────────────────────────────────────────────────
 
-async function ensureTranslation(target) {
-  if (state.readmeZh.has(target)) return true;
-  state.translateLoading = true;
+async function toggleTranslation(target) {
+  const tab = activeTab;
+  if (tab.translating) return;
+  if (tab.translation) {
+    tab.showZh = !tab.showZh;
+    render();
+    return;
+  }
+  const sha = tab.view.profile.subject.readmeBlobSha;
+  const started = performance.now();
+  tab.translating = true;
   render();
   try {
     const res = await fetch(`/api/v1/translate?target=${encodeURIComponent(target)}`, { method: 'POST' });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
-    state.readmeZh.set(target, body.text);
-    toast(body.cached ? '已载入译文' : '翻译完成');
-    return true;
+    if (tab.view.profile.subject.readmeBlobSha !== sha) return;
+    track('repo.translate', performance.now() - started);
+    tab.translation = body.text;
+    tab.showZh = true;
+    if (isVisible(tab)) toast(body.cached ? '已载入译文' : '翻译完成');
   } catch (err) {
-    toast(err?.message ?? '翻译失败');
-    return false;
+    track('repo.translateFailed');
+    if (isVisible(tab)) toast(err?.message ?? '翻译失败');
   } finally {
-    state.translateLoading = false;
-    render();
+    tab.translating = false;
+    if (isVisible(tab)) render();
   }
-}
-
-function toggleTranslation(target) {
-  if (state.readmeZh.has(target)) {
-    state.readmeShowZh = !state.readmeShowZh;
-    render();
-    return;
-  }
-  void ensureTranslation(target).then((ok) => {
-    if (!ok) return;
-    state.readmeShowZh = true;
-    render();
-  });
 }
 
 function renderReadmeSection(readme, subject) {
   const d = readme.digest;
   const target = subject.fullName;
-  const hasZh = state.readmeZh.has(target);
-  const showZh = state.readmeShowZh && hasZh;
+  const showZh = activeTab.showZh && activeTab.translation;
 
   const section = el('section', { class: 'section readme-section' },
     el('div', { class: 'section-head' },
@@ -709,7 +708,7 @@ function renderReadmeSection(readme, subject) {
     ? null
     : el('button', {
         class: 'ref translate-btn',
-        text: state.translateLoading ? '翻译中…' : (showZh ? '看原文' : '译成中文'),
+        text: activeTab.translating ? '翻译中…' : (showZh ? '看原文' : '译成中文'),
         onclick: (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -748,7 +747,7 @@ function renderReadmeSection(readme, subject) {
   // 译文与原文共用同一套渲染：翻译 prompt 要求保留 markdown 结构。
   // 标题会被翻译，所以按顺序建立「译文标题 → 原文标题」的映射，
   // 否则目录里存的英文标题在译文里找不到对应节点，点击就跳不动了。
-  const bodyText = showZh ? state.readmeZh.get(target) : readme.text;
+  const bodyText = showZh ? activeTab.translation : readme.text;
   const alias = showZh ? buildHeadingAlias(readme.text, bodyText) : null;
   readmeMdEl = el('div', { class: 'md' }, renderMarkdown(bodyText, alias ? { headingAlias: alias } : {}));
   // 正文里的图也能点开
@@ -760,6 +759,7 @@ function renderReadmeSection(readme, subject) {
   readmeDetailsEl = el('details', { class: 'md-wrap' },
     el('summary', {}, translateBtn, el('span', { class: 'summary-label', text: showZh ? '中文译文' : '原文' })),
     readmeMdEl);
+  readmeDetailsEl.open = activeTab.readmeOpen;
   section.append(readmeDetailsEl);
 
   return section;
@@ -789,6 +789,7 @@ function buildHeadingAlias(original, translated) {
 
 function scrollToHeading(heading) {
   if (!readmeMdEl) return;
+  track('repo.toc');
   if (readmeDetailsEl) readmeDetailsEl.open = true;
 
   const target = readmeMdEl.querySelector?.(`[data-heading="${cssEscape(heading)}"]`);
@@ -851,7 +852,7 @@ function renderDetail(view) {
   }
 
   wrap.append(el('div', { class: 'two-col' },
-    renderTreeSection(profile),
+    renderTreeSection(),
     el('div', { class: 'col-stack' }, renderReleases(profile))));
 
   if (view.readme) {
@@ -900,7 +901,7 @@ function renderBookmarks() {
     wrap.append(el('div', { class: 'srow' },
       el('button', {
         class: 'srow-main',
-        onclick: () => { setMode('repo'); load(it.fullName); },
+        onclick: () => load(it.fullName),
       },
         el('div', { class: 'tname', text: it.fullName }),
         el('div', { class: 'ttag', text: it.tagline ?? it.description ?? '（还没有信息，点巡检获取）' }),
@@ -990,7 +991,7 @@ function renderStars() {
     wrap.append(el('div', { class: 'srow' },
       el('button', {
         class: 'srow-main',
-        onclick: () => { setMode('repo'); load(it.fullName); },
+        onclick: () => load(it.fullName),
       },
         el('div', { class: 'tname', text: it.fullName }),
         el('div', { class: 'ttag', text: it.tagline ?? it.description ?? '' }),
@@ -1089,8 +1090,10 @@ async function toggleBookmark(fullName, on) {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    if (body.bookmarked) track('repo.bookmark');
     toast(on ? '已加入收藏' : '已移出收藏');
-    if (state.view) state.view.bookmarked = body.bookmarked;
+    const tab = findTab(fullName);
+    if (tab?.view) tab.view.bookmarked = body.bookmarked;
     state.bookmarks = null;
     render();
   } catch (err) {
@@ -1111,14 +1114,17 @@ async function toggleStar(fullName, starred) {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    if (body.starred) track('repo.star');
     toast(starred ? '已标星' : '已取消标星');
 
-    if (state.view) {
-      state.view.starred = body.starred;
+    const tab = findTab(fullName);
+    if (tab?.view) {
+      const changed = Boolean(tab.view.starred) !== body.starred;
+      tab.view.starred = body.starred;
       // 星数要当场 ±1：只翻转徽标不改数字，用户会以为操作没生效而反复点击
       // （这正是「取消 star 但数字还是 1」的直接原因）
-      const h = state.view.profile?.health;
-      if (h && typeof h.stars === 'number') {
+      const h = tab.view.profile?.health;
+      if (changed && h && typeof h.stars === 'number') {
         h.stars = Math.max(0, h.stars + (body.starred ? 1 : -1));
       }
       render();
@@ -1150,7 +1156,9 @@ async function loadTaste(forceRec = false) {
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
       state.recs = body;
+      if (body.picks?.length) track('recommend.batch');
     } catch (err) {
+      track('recommend.failed');
       state.recs = { error: err?.message ?? '推荐失败', picks: [] };
     } finally {
       state.recLoading = false;
@@ -1211,7 +1219,7 @@ function renderTaste() {
       class: 'ref',
       style: 'cursor:pointer',
       text: state.recLoading ? '换一批中…' : '换一批',
-      onclick: () => { state.recs = null; loadTaste(true); },
+      onclick: () => { track('recommend.refresh'); state.recs = null; loadTaste(true); },
     }));
   wrap.append(head);
 
@@ -1247,12 +1255,13 @@ function renderTaste() {
 }
 
 function renderRecCard(p) {
+  const open = () => { track('recommend.open'); load(p.fullName); };
   const c = p.candidate;
   const card = el('div', {
     class: `rec-card fit-${p.fit}`,
     style: 'cursor:pointer',
     // 整张卡片可点：之前只有标题和「打开」可点，点说明文字没反应
-    onclick: () => load(p.fullName),
+    onclick: open,
   });
 
   card.append(el('div', { class: 'rec-top' },
@@ -1260,7 +1269,7 @@ function renderRecCard(p) {
       class: 'rec-name',
       href: '#',
       text: p.fullName,
-      onclick: (e) => { e.preventDefault(); e.stopPropagation?.(); load(p.fullName); },
+      onclick: (e) => { e.preventDefault(); e.stopPropagation?.(); open(); },
     }),
     el('span', { class: 'rec-stats', text: `★${fmtNum(c.stars)} · ${c.language ?? '未知语言'}` }),
   ));
@@ -1270,7 +1279,7 @@ function renderRecCard(p) {
   const foot = el('div', { class: 'rec-foot' },
     el('span', { class: 'rec-reasons', text: `匹配：${c.reasons.join(' · ')}` }),
     el('span', { style: 'flex:1' }),
-    el('button', { class: 'ref', style: 'cursor:pointer', text: '打开', onclick: (e) => { e?.stopPropagation?.(); load(p.fullName); } }),
+    el('button', { class: 'ref', style: 'cursor:pointer', text: '打开', onclick: (e) => { e?.stopPropagation?.(); open(); } }),
     el('button', {
       class: 'ref',
       style: 'cursor:pointer',
@@ -1289,6 +1298,7 @@ function renderRecCard(p) {
 }
 
 async function dismissRec(fullName) {
+  track('recommend.dismiss');
   state.recs = { ...state.recs, picks: state.recs.picks.filter((p) => p.fullName !== fullName) };
   render();
   try {
@@ -1308,6 +1318,10 @@ async function bookmarkFromRec(fullName) {
     const [owner, name] = fullName.split('/');
     const res = await fetch(`/api/v1/bookmarks/${owner}/${name}`, { method: 'PUT' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const tab = findTab(fullName);
+    track('recommend.save');
+    if (tab?.view) tab.view.bookmarked = true;
+    state.bookmarks = null;
     state.recs = { ...state.recs, picks: state.recs.picks.filter((p) => p.fullName !== fullName) };
     render();
     toast('已收藏');
@@ -1457,6 +1471,7 @@ async function runCompare() {
     toast('至少选 2 个仓库');
     return;
   }
+  const started = performance.now();
   state.compareLoading = true;
   render();
   try {
@@ -1468,7 +1483,9 @@ async function runCompare() {
     const body = await res.json();
     if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     state.compare = body;
+    track('compare.done', performance.now() - started);
   } catch (err) {
+    track('compare.failed');
     toast(err?.message ?? '对比失败');
   } finally {
     state.compareLoading = false;
@@ -1548,11 +1565,19 @@ function field(label, input, hint) {
 
 async function loadSettings() {
   try {
-    const [s, u, st] = await Promise.all([
+    const days = state.insightDays;
+    const report = metrics.flush().then(() => fetch(`/api/v1/insights?days=${days}`))
+      .then(r => r.ok ? r.json() : null).catch(() => null);
+    const [s, u, st, insights] = await Promise.all([
       fetch('/api/v1/settings').then((r) => r.json()),
       fetch('/api/v1/usage?days=30').then((r) => r.json()),
       fetch('/api/v1/storage').then((r) => r.json()),
+      report,
     ]);
+    if (days !== state.insightDays) return;
+    state.insights = insights?.current && insights.previous ? insights : null;
+    if (state.insights) metrics.setEnabled(insights.enabled);
+    state.settingsSaving = false;
     state.settings = s;
     state.usage = u;
     state.storage = st;
@@ -1575,6 +1600,8 @@ async function saveSettings(patch) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     }
+    lastSemantic = null;
+    unpickedQuery = null;
     toast('已保存');
     await loadSettings();
   } catch (err) {
@@ -1657,7 +1684,73 @@ function renderUsage(usage) {
   return box;
 }
 
-const TASK_LABEL = { analysis: '解析', tagline: '中文一句话', translate: 'README 翻译' };
+const TASK_LABEL = { search: '语义搜索', recommend: '个性化推荐', compare: '项目对比', analysis: '解析', tagline: '中文一句话', translate: 'README 翻译' };
+
+async function updateMetrics(enabled) {
+  const clear = enabled === null;
+  if (clear && !confirm('清空本机的使用统计和视图计数？不会删除历史备份、口味画像、解析、标星或收藏。')) return;
+  try {
+    await metrics.flush();
+    const res = await fetch('/api/v1/insights', clear ? { method: 'DELETE' } : {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) throw new Error();
+    unpickedQuery = null;
+    if (!clear) metrics.setEnabled(enabled);
+    toast(clear ? '已清空本机使用统计' : enabled ? '已开启本机统计' : '已暂停本机统计');
+  } catch {
+    toast('统计设置未更改，请重试');
+  }
+  await loadSettings();
+}
+
+function renderInsights({ current, previous, enabled }) {
+  const section = el('section', { class: 'section settings-block' });
+  section.append(el('div', { class: 'section-head' },
+    el('h2', { text: '使用统计' }),
+    el('div', { class: 'seg' }, [7, 30].map(days => el('button', {
+      class: state.insightDays === days ? 'active' : '', text: `${days} 天`,
+      onclick: () => { state.insightDays = days; void loadSettings(); },
+    }))),
+    el('span', { style: 'flex:1' }),
+    el('button', { class: 'ref', text: '清空统计', onclick: () => updateMetrics(null) }),
+  ));
+  section.append(field('仅本机统计', el('input', {
+    type: 'checkbox', class: 'field-check', checked: enabled,
+    onchange: e => updateMetrics(e.target.checked),
+  }), '按天汇总操作次数与耗时，保留 90 天。不记录搜索词、项目名或正文。此开关也控制视图计数，不影响「懂我」和模型用量。'));
+
+  const box = el('div', { class: 'usage' });
+  const count = key => current.metrics[key]?.count ?? 0;
+  const duration = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} 秒`;
+  const row = (label, value) => el('div', { class: 'usage-row' },
+    el('span', { class: 'usage-key' }, label), el('span', { class: 'usage-val' }, value));
+  box.append(el('div', { class: 'usage-label' }, `${current.from} 至 ${current.until} · ${current.activeDays} 天有记录`));
+  if (!current.activeDays) box.append(el('div', { class: 'field-hint' }, '此期间还没有统计样本。'));
+  for (const [key, name] of [['semantic', '语义搜索'], ['keyword', '关键词补全']]) {
+    const results = count(`${key}.results`), empty = count(`${key}.empty`), failed = count(`${key}.failed`);
+    if (results + empty + failed) box.append(row(name, `有结果 ${results} · 有选择 ${count(`${key}.selected`)} · 空 ${empty} · 失败 ${failed}`));
+  }
+  if (count('tab.background') + count('tab.seen') + count('tab.unseen')) {
+    box.append(row('后台项目', `新开 ${count('tab.background')} · 首次查看 ${count('tab.seen')} · 未看即关 ${count('tab.unseen')}`));
+  }
+  for (const key of ['analysis.profile', 'analysis.fresh', 'analysis.model', 'analysis.cached', 'analysis.render']) {
+    const m = current.metrics[key];
+    if (m?.samples) box.append(row(m.label, `平均 ${duration(m.avgMs)} · ${m.samples} 次${m.slow ? ` · ≥10 秒 ${m.slow} 次` : ''}`));
+  }
+  const keys = new Set([...Object.keys(current.metrics), ...Object.keys(previous.metrics)]);
+  if (keys.size) box.append(el('details', { class: 'metric-detail' },
+    el('summary', {}, `全部统计 · 本期与上期（${previous.from} 至 ${previous.until}）`),
+    el('div', { class: 'field-hint' }, '按操作发生日计数。每批新搜索结果只计首次选择，后台打开也算选择。无记录显示 —。各阶段样本可能不同，耗时不能相加。'),
+    ...[...keys].sort().map(key => {
+      const now = current.metrics[key], prev = previous.metrics[key];
+      const value = m => !m ? '—' : `${m.count} 次${m.samples ? ` / ${duration(m.avgMs)}` : ''}`;
+      return row((now ?? prev).label, `${value(now)}　对比　${value(prev)}`);
+    }),
+  ));
+  section.append(box);
+  return section;
+}
 
 function renderSettings() {
   const cfg = state.settings;
@@ -1686,7 +1779,7 @@ function renderSettings() {
       llm.origins.apiKey === 'env' ? '当前来自 .env，保存后以界面为准' : '仅存本机数据库'),
     field('接口地址', el('input', { class: 'field-input', value: llm.baseUrl, onchange: (e) => saveSettings({ deepseekBaseUrl: e.target.value }) }), '兼容 OpenAI 协议的地址'),
     field('主模型', el('input', { class: 'field-input', value: llm.model, onchange: (e) => saveSettings({ deepseekModel: e.target.value }) }), '判断、能力、导读用它'),
-    field('快模型', el('input', { class: 'field-input', value: llm.modelFast, onchange: (e) => saveSettings({ deepseekModelFast: e.target.value }) }), '趋势/话题的中文一句话用它'),
+    field('快模型', el('input', { class: 'field-input', value: llm.modelFast, onchange: (e) => saveSettings({ deepseekModelFast: e.target.value }) }), '用于语义搜索和中文一句话'),
   ));
 
   // GitHub
@@ -1723,6 +1816,8 @@ function renderSettings() {
     renderUsage(state.usage),
   ));
 
+  if (state.insights) wrap.append(renderInsights(state.insights));
+
   // 存储与巡检
   wrap.append(el('section', { class: 'section settings-block' },
     el('div', { class: 'section-head' },
@@ -1754,6 +1849,8 @@ function renderViewStats(views) {
 
 const VIEW_LABEL = {
   repo: '解析',
+  taste: '懂我',
+  radar: '雷达',
   trending: '趋势',
   topic: '话题',
   explore: '探索',
@@ -1850,11 +1947,13 @@ async function pruneStorage() {
  * 不能让按钮点下去像没反应。
  */
 async function exportPdf(mode) {
-  const target = state.view?.profile?.subject?.fullName;
+  const tab = activeTab;
+  const target = tab?.view?.profile?.subject?.fullName;
   if (!target) return;
-  if (state.pdfLoading) return;
+  if (tab.pdfLoading) return;
 
-  state.pdfLoading = mode;
+  const started = performance.now();
+  tab.pdfLoading = mode;
   render();
   try {
     const res = await fetch(`/api/v1/export/pdf?target=${encodeURIComponent(target)}&mode=${mode}`);
@@ -1863,6 +1962,7 @@ async function exportPdf(mode) {
       throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
     }
     const blob = await res.blob();
+    track('repo.pdf', performance.now() - started);
     const filename = `${target.replace('/', '-')}-${mode === 'full' ? 'full' : 'report'}.pdf`;
 
     // 用 <a download> 触发下载；测试环境没有 URL.createObjectURL，直接跳过
@@ -1878,10 +1978,11 @@ async function exportPdf(mode) {
       toast('已生成 PDF');
     }
   } catch (err) {
+    track('repo.pdfFailed');
     toast(err?.message ?? '导出失败');
   } finally {
-    state.pdfLoading = null;
-    render();
+    tab.pdfLoading = null;
+    if (isVisible(tab)) render();
   }
 }
 
@@ -1903,13 +2004,13 @@ function renderEmpty() {
   return el('div', { class: 'empty' },
     '输入 ',
     el('code', { text: 'owner/repo' }),
-    '，或直接搜关键词',
+    '，或描述你想找的工具，例如「能剪视频、加字幕，最好能离线用」',
   );
 }
 
 function renderError() {
   return el('div', {},
-    el('div', { class: 'notice', text: state.error }),
+    el('div', { class: 'notice', text: activeTab.error }),
     el('div', { style: 'margin-top:10px' },
       el('button', { class: 'ref', style: 'cursor:pointer', onclick: () => reload(), text: '重试' }),
     ),
@@ -1919,6 +2020,22 @@ function renderError() {
 // ── 总渲染 ──────────────────────────────────────────────────
 
 function render() {
+  if (mountedTab) {
+    mountedTab.scrollY = globalThis.scrollY ?? 0;
+    if (readmeDetailsEl) {
+      mountedTab.readmeOpen = readmeDetailsEl.open;
+      if (readmeDetailsEl.open) mountedTab.readmeScroll = readmeMdEl.scrollTop;
+    }
+    if (treeListEl) mountedTab.treeScroll = treeListEl.scrollTop;
+  }
+  readmeMdEl = readmeDetailsEl = treeListEl = null;
+  mountedTab = state.mode === 'repo' ? activeTab : null;
+  renderTabs();
+  if (state.mode === 'repo') {
+    trackView('repo');
+    if (activeTab) updateProgress(activeTab);
+    else setStatus('');
+  }
   if (state.mode === 'trending') {
     renderTrending();
     return;
@@ -1944,43 +2061,51 @@ function render() {
     return;
   }
 
-  if (state.error && !state.loading) {
+  if (activeTab?.error && !activeTab.loading) {
     stage.replaceChildren(renderError());
     meta.replaceChildren();
     return;
   }
 
-  if (state.loading && !state.view) {
+  if (activeTab?.loading && !activeTab.view) {
     stage.replaceChildren(renderSkeleton());
     meta.replaceChildren();
     return;
   }
 
-  if (!state.view) {
+  if (!activeTab?.view) {
     stage.replaceChildren(renderEmpty());
     meta.replaceChildren();
     return;
   }
 
-  if (state.raw) {
+  if (activeTab.raw) {
     stage.replaceChildren(el('pre', {
       style: 'font-family:var(--mono);font-size:11.5px;line-height:1.55;color:var(--dim);white-space:pre-wrap;word-break:break-word;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;overflow:auto',
-      text: JSON.stringify(state.view, null, 2),
+      text: JSON.stringify(activeTab.view, null, 2),
     }));
   } else {
     const wrapper = el('div', {});
-    if (state.loading) wrapper.append(el('div', { class: 'progress' }, el('i', {})));
-    wrapper.append(renderDetail(state.view));
+    if (activeTab.loading) wrapper.append(el('div', { class: 'progress' }, el('i', {})));
+    const started = performance.now();
+    wrapper.append(renderDetail(activeTab.view));
     stage.replaceChildren(wrapper);
+    if (!activeTab.loading && activeTab.rendered !== activeTab.view) {
+      track('analysis.render', performance.now() - started);
+      activeTab.rendered = activeTab.view;
+    }
+    if (treeListEl) treeListEl.scrollTop = activeTab.treeScroll;
+    if (readmeMdEl && activeTab.readmeOpen) readmeMdEl.scrollTop = activeTab.readmeScroll;
   }
 
   renderMeta();
+  recordShown();
 }
 
 function renderMeta() {
   if (!meta) return;
   meta.replaceChildren();
-  const view = state.view;
+  const view = activeTab.view;
   if (!view) return;
 
   const subject = view.profile.subject;
@@ -1994,7 +2119,7 @@ function renderMeta() {
     }));
   }
   meta.append(el('button', { text: '复制', onclick: copyMarkdown }));
-  meta.append(el('button', { class: state.raw ? 'on' : '', text: 'JSON', onclick: toggleRaw }));
+  meta.append(el('button', { class: activeTab.raw ? 'on' : '', text: 'JSON', onclick: toggleRaw }));
   meta.append(el('button', { text: '重新解析', onclick: () => load(subject.fullName, { force: true }) }));
   meta.append(el('span', { class: 'spacer' }));
 
@@ -2036,16 +2161,25 @@ function tokensForView(view) {
 }
 
 let lastTrackedView = '';
-/** 只记录「打开了哪个视图」，不记内容、不记仓库名。失败静默，不影响使用。 */
 function trackView(name) {
   if (!name || name === lastTrackedView) return;
   lastTrackedView = name;
-  fetch('/api/v1/track', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ view: name }),
+  track(`view.${name}`);
+}
+
+// 打开信号属于已有的「懂我」，不与匿名统计混存。只算实际可见、已有档案的一次展示。
+function recordShown() {
+  const tab = activeTab;
+  if (!tab?.view || tab.error || !isVisible(tab) || tab.shown || document.hidden) return;
+  tab.shown = true;
+  track('repo.shown');
+  if (tab.background) track('tab.seen');
+  fetch('/api/v1/interactions', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fullName: tab.view.profile.subject.fullName, kind: 'open' }),
   }).catch(() => {});
 }
+document.addEventListener?.('visibilitychange', recordShown);
 
 function setStatus(text, busy = false) {
   if (!statusEl) return;
@@ -2135,10 +2269,7 @@ function renderRowList(items) {
   return items.map((item) => el('button', {
     class: 'trow',
     title: item.description ?? '',
-    onclick: () => {
-      setMode('repo');
-      load(item.fullName);
-    },
+    onclick: () => load(item.fullName),
   },
     el('span', { class: 'trank', text: String(item.rank) }),
     el('span', { class: `tchange ${item.change}`, text: CHANGE_LABEL[item.change] ?? '' }),
@@ -2450,25 +2581,20 @@ async function loadTrending(refresh = false) {
 
 const MODES = new Set(['repo', 'taste', 'trending', 'radar', 'stars', 'bookmarks', 'settings']);
 
-function setMode(mode) {
+function setMode(mode, push = true) {
   if (!MODES.has(mode)) return;
-  if (state.mode === mode) return;
+  if (state.mode === mode && !(mode === 'repo' && !activeTab && tabs.length)) return;
+  if (mode === 'repo' && (activeTab || tabs.length)) {
+    return load((activeTab ?? tabs[0]).name, { push });
+  }
   state.mode = mode;
+  closeSuggest();
+  setStatus('');
   trackView(mode === 'trending' ? state.trendMode : mode);
   updateNav();
-  try {
-    const u = new URL(location.href);
-    if (mode === 'repo') {
-      u.searchParams.delete('view');
-    } else {
-      u.searchParams.delete('repo');
-      u.searchParams.set('view', mode);
-    }
-    history.pushState({ mode }, '', u);
-  } catch {
-    // 非浏览器环境
-  }
+  if (push) writeRoute();
   render();
+  globalThis.scrollTo?.(0, 0);
   if (mode === 'trending' && !state.trending) loadTrending();
   if (mode === 'stars' && !state.stars) loadStars();
   if (mode === 'bookmarks' && !state.bookmarks) loadBookmarks();
@@ -2523,7 +2649,7 @@ function renderInbox() {
       onclick: () => {
         state.inboxOpen = false;
         renderInbox();
-        setMode('repo');
+        track('inbox.pick');
         load(item.full_name);
       },
     },
@@ -2548,6 +2674,7 @@ async function refreshHealth() {
     const res = await fetch('/api/v1/health');
     if (!res.ok) return;
     const body = await res.json();
+    if (body.metricsEnabled === false) metrics.setEnabled(false);
     state.writeEnabled = Boolean(body.starWriteEnabled) || state.writeEnabled;
   } catch {
     // 健康检查失败不影响主流程
@@ -2629,8 +2756,8 @@ function toMarkdown(view) {
 }
 
 async function copyMarkdown() {
-  if (!state.view) return;
-  const md = toMarkdown(state.view);
+  if (!activeTab?.view) return;
+  const md = toMarkdown(activeTab.view);
   try {
     await navigator.clipboard.writeText(md);
     toast('已复制 Markdown');
@@ -2650,7 +2777,7 @@ async function copyMarkdown() {
 }
 
 function toggleRaw() {
-  state.raw = !state.raw;
+  activeTab.raw = !activeTab.raw;
   render();
 }
 
@@ -2658,155 +2785,194 @@ function toggleRaw() {
 
 let searchTimer = null;
 let searchSeq = 0;
+let composing = false;
+
+// 只在当前页面保留上次结果。打开一个候选后还能回来选另一个，不重新计费。
+let lastSemantic = null;
+// 只在页面内关联前后两次提交；不上传内容，未选结果后改写才计数。
+let unpickedQuery = null;
+const SEARCH_TTL = 5 * 60 * 1000;
 
 function closeSuggest() {
+  if (state.suggestLoading && state.suggestMode === 'semantic') track('semantic.abandoned');
+  clearTimeout(searchTimer);
+  searchSeq++; // 输入、清空、Esc 和外部点击都应立即废弃旧响应，不能等下一次防抖。
   state.suggest = [];
   state.suggestActive = -1;
   state.suggestLoading = false;
   state.suggestError = null;
+  state.searchResult = null;
   if (suggestEl) suggestEl.hidden = true;
+}
+
+function prefersSemantic(q) {
+  if (/\b[\w-]+:\S/.test(q)) return false; // 保留 GitHub 原生限定符
+  return /\p{Script=Han}/u.test(q) || q.split(/\s+/).length >= 3;
 }
 
 function renderSuggest() {
   if (!suggestEl) return;
-
-  // 请求还没回来就先给反馈：否则网络慢的几秒里用户以为「输入没反应」
-  if (state.suggestLoading) {
-    suggestEl.hidden = false;
+  const semantic = state.suggestMode === 'semantic';
+  const recent = state.suggestMode === 'recent';
+  const result = state.searchResult;
+  suggestEl.hidden = false;
+  if (state.suggestLoading || state.suggestError) {
     suggestEl.replaceChildren(
-      el('div', { class: 'sug-head' }, '搜索中'),
+      el('div', { class: 'sug-head' }, state.suggestError ? '搜索失败' : semantic ? '语义搜索中' : '搜索中'),
       el('div', { class: 'sug-loading' },
-        el('span', { class: 'spinner' }),
-        el('span', { text: `正在检索「${state.lastQuery}」` }),
+        state.suggestLoading ? el('span', { class: 'spinner' }) : null,
+        state.suggestError || (semantic ? '正在理解需求、检索公开仓库并核对匹配点…' : `正在检索「${state.lastQuery}」`),
       ),
     );
     return;
   }
 
-  if (state.suggestError) {
-    suggestEl.hidden = false;
-    suggestEl.replaceChildren(
-      el('div', { class: 'sug-head' }, '搜索失败'),
-      el('div', { class: 'sug-loading' }, el('span', { text: state.suggestError })),
-    );
-    return;
+  const header = [];
+  if (recent && lastSemantic && Date.now() - lastSemantic.at < SEARCH_TTL) {
+    header.push(el('button', { type: 'button', class: 'sug return-search', onclick: (e) => {
+      e.stopPropagation();
+      input.value = lastSemantic.query;
+      input.focus();
+      void updateSuggest(input.value, true);
+    } }, `返回上次搜索 · ${lastSemantic.query}`));
   }
-
-  if (state.suggest.length === 0) {
-    // 搜过了但没结果，也要说一声，而不是悄悄收起
-    if (state.suggestMode === 'search' && state.lastQuery !== '') {
-      suggestEl.hidden = false;
-      suggestEl.replaceChildren(
-        el('div', { class: 'sug-head' }, '搜索结果'),
-        el('div', { class: 'sug-loading' }, el('span', { text: '没有匹配的项目' })),
-      );
-      return;
-    }
-    suggestEl.hidden = true;
-    suggestEl.replaceChildren();
-    return;
+  const label = { semantic: '语义匹配', expanded: '扩展关键词', keyword: '关键词结果' }[result?.source];
+  if (!recent || state.suggest.length) header.push(el('div', { class: 'sug-head' },
+    recent ? '最近查看' : label || '搜索结果',
+    semantic && result?.queries?.length ? el('span', { class: 'sug-terms' }, result.queries.join(' · ')) : null,
+  ));
+  for (const note of result?.notes ?? []) header.push(el('div', { class: 'sug-hint' }, note));
+  if (!recent && !state.suggest.length) {
+    header.push(el('div', { class: 'sug-loading' }, semantic
+      ? '没有找到明确匹配的项目。试试只保留最重要的用途。' : '没有匹配的项目'));
   }
-  suggestEl.hidden = false;
-
-  const head = el('div', { class: 'sug-head' },
-    state.suggestMode === 'recent' ? '最近查看' : '搜索结果');
-
-  const rows = state.suggest.map((item, i) =>
-    el('button', {
-      class: `sug${i === state.suggestActive ? ' active' : ''}`,
+  const rows = state.suggest.map((item, i) => {
+    const main = el('button', {
+      type: 'button', class: `sug${i === state.suggestActive ? ' active' : ''}`,
       onclick: () => pickSuggest(i),
     },
       el('div', { class: 'sug-row' },
-        item.verdict
-          ? el('span', { class: `sug-dot ${VERDICT[item.verdict]?.[2] ?? ''}` })
-          : null,
+        item.verdict ? el('span', { class: `sug-dot ${VERDICT[item.verdict]?.[2] ?? ''}` }) : null,
         el('span', { class: 'sug-name', text: item.fullName }),
-        el('span', {
-          class: 'sug-meta',
-          text: [item.language, item.stars !== null && item.stars !== undefined ? `★${fmtNum(item.stars)}` : null]
-            .filter(Boolean).join(' · '),
-        }),
+        el('span', { class: 'sug-meta' },
+          [item.language, item.stars != null ? `★${fmtNum(item.stars)}` : null,
+            semantic ? item.license || '许可未确认' : null].filter(Boolean).join(' · ')),
       ),
-      el('div', { class: 'sug-desc', text: item.description ?? '' }),
-    ));
-
-  suggestEl.replaceChildren(head, ...rows);
+      item.reason ? el('div', { class: 'sug-reason' }, item.reason) : null,
+      el('div', { class: 'sug-desc', title: item.description }, item.quote ? `依据：${item.quote}` : item.description ?? ''),
+    );
+    if (recent) return main;
+    const existing = findTab(item.fullName);
+    const opened = Boolean(existing && (existing.view || existing.loading || existing.error));
+    const extra = el('button', {
+      type: 'button', class: 'sug-open', disabled: opened,
+      title: opened ? '点击项目名切换到此页签' : '在新页签开始解析，保留当前搜索结果',
+      'aria-label': `${opened ? '已打开' : '后台打开'} ${item.fullName}`,
+      text: opened ? '已打开' : '后台打开',
+      onclick: (e) => {
+        e.stopPropagation();
+        recordPick(i);
+        load(item.fullName, { background: true });
+        extra.disabled = true;
+        extra.textContent = '已打开';
+        extra.title = '点击项目名切换到此页签';
+        extra.setAttribute('aria-label', `已打开 ${item.fullName}`);
+        input.focus({ preventScroll: true });
+      },
+    });
+    return el('div', { class: 'sug-entry' }, main, extra);
+  });
+  suggestEl.hidden = !header.length && !rows.length;
+  suggestEl.replaceChildren(...header, ...rows);
+  if (state.suggestActive > 0) rows[state.suggestActive]?.scrollIntoView?.({ block: 'nearest' });
+  else suggestEl.scrollTop = 0;
 }
 
-/** 聚焦空输入时展示最近查看——搜索框本身就是「上次看到哪」的入口。 */
 function showRecentInSuggest() {
-  const items = (state.recent ?? []).map((r) => ({
-    fullName: r.fullName,
-    description: r.oneLiner ?? '',
-    language: null,
-    stars: null,
-    verdict: r.verdict ?? null,
+  closeSuggest();
+  state.suggest = (state.recent ?? []).map((r) => ({
+    fullName: r.fullName, description: r.oneLiner ?? '', verdict: r.verdict ?? null,
   }));
-  if (items.length === 0) {
-    closeSuggest();
-    return;
-  }
-  state.suggest = items;
   state.suggestMode = 'recent';
-  state.suggestActive = 0;
+  state.suggestActive = state.suggest.length ? 0 : -1;
   renderSuggest();
 }
 
-async function updateSuggest(raw) {
+async function updateSuggest(raw, semantic = false) {
   const q = raw.trim();
-  // 中文单字往往就是完整词（「图」「云」），按长度卡掉会让人以为搜索坏了；
-  // 英文单字母则噪音太大，仍然要求 2 个字符。
-  const minLength = /[^\x00-\x7F]/.test(q) ? 1 : 2;
-
-  // 已经是 owner/repo 形态时不搜，直接按目标解析
-  if (q.length < minLength || q.includes('/')) {
-    closeSuggest();
-    return;
-  }
-
-  const seq = ++searchSeq;
+  const mode = semantic ? 'semantic' : 'search';
+  if (state.suggestLoading && state.suggestMode === mode && state.lastQuery === q) return;
+  closeSuggest();
+  const seq = searchSeq;
+  const started = performance.now();
+  const prefix = semantic ? 'semantic' : 'keyword';
+  state.searchPicked = false;
+  state.searchReused = false;
   state.lastQuery = q;
-  state.suggestMode = 'search';
+  state.suggestMode = mode;
   state.suggestLoading = true;
-  state.suggestError = null;
-  state.suggest = [];
-  state.suggestActive = -1;
-  renderSuggest(); // 立刻进入加载态
-
+  renderSuggest();
   try {
-    const res = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`);
-    const body = await res.json();
-    if (seq !== searchSeq) return; // 丢弃过期响应，避免旧结果盖掉新结果
-    if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    let body;
+    if (semantic && lastSemantic?.query === q && Date.now() - lastSemantic.at < SEARCH_TTL) {
+      state.searchReused = true;
+      track('semantic.reuse');
+      body = lastSemantic.body;
+    } else {
+      if (semantic) {
+        if (unpickedQuery && started - unpickedQuery.at < SEARCH_TTL && q !== unpickedQuery.query) track('semantic.reformulate');
+        unpickedQuery = null;
+      }
+      const res = semantic
+        ? await fetch('/api/v1/search/semantic', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q }),
+          })
+        : await fetch(`/api/v1/search?q=${encodeURIComponent(q)}`);
+      body = await res.json();
+      if (seq !== searchSeq) return;
+      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      if (semantic && body.source === 'semantic' && body.items.length && !body.notes?.length) {
+        lastSemantic = { query: q, body, at: Date.now() };
+      }
+    }
     state.suggest = body.items ?? [];
+    state.searchResult = body;
+    if (!state.searchReused) {
+      track(`${prefix}.${state.suggest.length ? 'results' : 'empty'}`, performance.now() - started);
+      if (semantic) {
+        unpickedQuery = { query: q, at: performance.now() };
+        if (body.source !== 'semantic') track('semantic.fallback');
+      }
+    }
   } catch (err) {
     if (seq !== searchSeq) return;
-    state.suggest = [];
+    track(`${prefix}.failed`, performance.now() - started);
     state.suggestError = err?.message ?? '搜索失败';
   } finally {
     if (seq === searchSeq) {
       state.suggestLoading = false;
-      state.suggestActive = state.suggest.length > 0 ? 0 : -1;
+      state.suggestActive = state.suggest.length && !semantic ? 0 : -1;
       renderSuggest();
     }
   }
 }
 
+function recordPick(index) {
+  unpickedQuery = null;
+  if (state.suggestMode === 'recent' || state.searchPicked || state.searchReused) return;
+  state.searchPicked = true;
+  track(state.suggestMode === 'semantic' ? 'semantic.selected' : 'keyword.selected');
+  track(index < 3 ? 'pick.top3' : 'pick.other');
+}
+
 function pickSuggest(index) {
   const item = state.suggest[index];
   if (!item) return;
-  closeSuggest();
-  setMode('repo');
+  recordPick(index);
   load(item.fullName);
 }
 
 // ── 数据加载 ────────────────────────────────────────────────
-
-function normalizeInput(raw) {
-  const v = raw.trim();
-  if (!v) return null;
-  return v.includes('/') ? v : null;
-}
 
 async function refreshRecent() {
   try {
@@ -2819,10 +2985,10 @@ async function refreshRecent() {
 }
 
 /** 走 SSE 拿真实阶段进度；EventSource 不可用时退回一次性请求。 */
-function loadView(repo, force, onPartial) {
+function loadView(repo, force, signal, onStage, onPartial) {
   if (typeof EventSource === 'undefined') {
     const url = `/api/v1/view?target=${encodeURIComponent(repo)}${force ? '&force=1' : ''}`;
-    return fetch(url).then(async (res) => {
+    return fetch(url, { signal }).then(async (res) => {
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
       return body;
@@ -2841,6 +3007,8 @@ function loadView(repo, force, onPartial) {
       fn(arg);
     };
 
+    signal.addEventListener('abort', () => finish(reject, signal.reason), { once: true });
+
     // 抓取完成即先交付一版：用户不必对着骨架屏等模型跑完
     es.addEventListener('profile', (e) => {
       if (settled) return;
@@ -2852,9 +3020,7 @@ function loadView(repo, force, onPartial) {
     });
 
     es.addEventListener('stage', (e) => {
-      state.stage = JSON.parse(e.data).stage;
-      const label = STAGE_LABEL[state.stage];
-      if (label) setStatus(label, true);
+      if (!settled) onStage(JSON.parse(e.data).stage);
     });
     es.addEventListener('done', (e) => finish(resolve, JSON.parse(e.data)));
     es.addEventListener('failed', (e) => {
@@ -2865,88 +3031,175 @@ function loadView(repo, force, onPartial) {
   });
 }
 
-async function load(repo, opts = {}) {
-  // 立刻腾空输入框：用户点了候选项就该能马上输入下一个关键词，
-  // 不必等解析完成（占位符会在成功后被替换成新仓库名）。
-  if (input) input.value = '';
-  state.readmeShowZh = false;
+// ── 解析工作区 ───────────────────────────────────────────────
 
-  // 必须先进「解析」模式：这里如果只设 loading 不切模式，
-  // render() 仍按 state.mode 渲染，用户会停在原页面看不到任何加载反馈。
-  // 雷达、懂我、对比表都是直接调 load() 的，跨页跳转全靠这一行。
-  if (state.mode !== 'repo') {
-    state.mode = 'repo';
-    updateNav();
-  }
+function findTab(name) {
+  return tabs.find(t => t.name.toLowerCase() === name.toLowerCase());
+}
 
-  // 切换到「另一个仓库」时必须先清屏走骨架屏：
-  // 保留上一个仓库的内容会让人以为新仓库已经解析完了（同仓库刷新才保留）
-  const currentName = state.view?.profile?.subject?.fullName;
-  if (state.view && currentName && currentName.toLowerCase() !== repo.toLowerCase()) {
-    state.view = null;
-    state.raw = false;
-  }
+function isVisible(tab) {
+  return state.mode === 'repo' && activeTab === tab;
+}
 
-  const hit = opts.force ? null : viewCache.get(repo);
-  if (hit && Date.now() - hit.at < VIEW_CACHE_TTL) {
-    state.view = hit.view;
-    state.active = hit.view.profile.subject.fullName;
-    state.error = null;
-    state.loading = false;
-    state.mode = 'repo';
-    setCurrentTarget(hit.view.profile.subject.fullName);
-    setStatus('');
-    render();
-    revalidate(repo);
-    return;
-  }
-
-  state.loading = true;
-  state.error = null;
-  state.raw = false;
-  state.stage = 'resolve';
-  state.active = repo;
-  setStatus('解析中', true);
-  render();
-
-  try {
-    const view = await loadView(repo, Boolean(opts.force), (partial) => {
-      // 保持 state.loading = true：顶部进度条继续，提示模型结果还在路上
-      state.view = partial;
-      render();
-    });
-    state.view = view;
-    state.active = view.profile.subject.fullName;
-    viewCache.set(repo, { view, at: Date.now() });
-    viewCache.set(view.profile.subject.fullName, { view, at: Date.now() });
-    if (opts.push !== false) pushRoute(view.profile.subject.fullName);
-    setCurrentTarget(view.profile.subject.fullName);
-    setStatus('');
-  } catch (err) {
-    state.error = err?.message ?? '请求失败';
-    setStatus('');
-    toast(state.error);
-  } finally {
-    state.loading = false;
-    state.stage = null;
-    render();
-    refreshRecent();
+// 后台任务完成只更新对应按钮，不替换其余按钮（键盘焦点和横向滚动不丢）。
+function renderTabs() {
+  const buttons = tabs.map(tab => {
+    if (!tab.chip) {
+      const select = el('button', { class: 'repo-tab-select', onclick: () => load(tab.name, { switchTab: true }) });
+      const close = el('button', { class: 'repo-tab-close', text: '×', onclick: () => closeTab(tab) });
+      tab.chip = el('div', {}, select, close);
+    }
+    const [select, close] = tab.chip.children;
+    const current = isVisible(tab);
+    tab.chip.className = `repo-tab${current ? ' current' : ''}`;
+    select.setAttribute('aria-current', current ? 'page' : 'false');
+    const status = tab.loading ? STAGE_LABEL[tab.stage] ?? '解析中' : tab.error ? '解析失败' : '';
+    const label = status ? `${tab.name} · ${status}` : tab.name;
+    if (tab.label !== label) {
+      tab.label = label;
+      select.setAttribute('title', label);
+      select.setAttribute('aria-label', label);
+      close.setAttribute('title', `关闭 ${tab.name}`);
+      close.setAttribute('aria-label', `关闭 ${tab.name}`);
+      const text = el('span', { class: 'repo-tab-name', text: tab.name });
+      if (tab.loading) select.replaceChildren(el('span', { class: 'spinner' }), text);
+      else if (tab.error) select.replaceChildren(el('span', { class: 'repo-tab-error', text: '!' }), text);
+      else select.replaceChildren(text);
+    }
+    return tab.chip;
+  });
+  tabBar.hidden = !tabs.length;
+  if (tabBar.children.length !== buttons.length || buttons.some((button, i) => tabBar.children[i] !== button)) {
+    tabBar.replaceChildren(...buttons);
   }
 }
 
-/** 后台静默刷新：命中本地缓存后仍去要一次，内容变了才替换，不打断阅读。 */
-async function revalidate(repo) {
+function closeTab(tab) {
+  const index = tabs.indexOf(tab);
+  if (index < 0) return;
+  track('tab.close');
+  if (tab.loading) track('tab.pending');
+  if (tab.background && !tab.shown) track('tab.unseen');
+  tabs.splice(index, 1);
+  tab.request?.abort();
+  saveTabs(tabs);
+  if (tab === activeTab) {
+    const next = tabs[index] ?? tabs[index - 1] ?? null;
+    if (state.mode === 'repo') {
+      if (next) return load(next.name, { replace: true });
+      activeTab = null;
+      setCurrentTarget(null);
+      writeRoute(true);
+      render();
+      globalThis.scrollTo?.(0, 0);
+      return;
+    }
+    activeTab = next;
+    setCurrentTarget(next?.name);
+  }
+  renderTabs();
+}
+
+function updateProgress(tab) {
+  if (isVisible(tab)) setStatus(tab.loading ? STAGE_LABEL[tab.stage] ?? '解析中' : '', tab.loading);
+}
+
+// 请求隶属于创建它的页签，而不是响应到达时恰好选中的页签。
+async function analyzeTab(tab, force) {
+  const started = performance.now();
+  if (force) track('analysis.force');
+  const request = new AbortController();
+  tab.request = request;
+  tab.loading = true;
+  tab.stage = 'resolve';
+  tab.error = null;
+  if (isVisible(tab)) render();
+  else renderTabs();
   try {
-    const fresh = await loadView(repo, false);
-    const before = JSON.stringify(state.view?.brief?.content ?? null);
-    const after = JSON.stringify(fresh?.brief?.content ?? null);
-    viewCache.set(repo, { view: fresh, at: Date.now() });
-    if (before === after) return;
-    if (state.active !== fresh.profile.subject.fullName) return;
-    state.view = fresh;
+    const view = await loadView(tab.name, force, request.signal, stage => {
+      tab.stage = stage;
+      renderTabs();
+      updateProgress(tab);
+    }, partial => {
+      track('analysis.profile', performance.now() - started);
+      if (tab.view || request.signal.aborted) return; // 刷新保留已有完整内容
+      tab.view = partial;
+      if (isVisible(tab)) render();
+    });
+    if (request.signal.aborted) return;
+    const provenance = view.brief?.provenance;
+    track(!provenance ? 'analysis.noBrief' : provenance.cacheHit ? 'analysis.cached' : 'analysis.fresh', performance.now() - started);
+    if (provenance && !provenance.cacheHit) track('analysis.model', provenance.latencyMs);
+    if (tab.view && tab.view.profile.subject.headSha !== view.profile.subject.headSha) {
+      tab.tree = null;
+      tab.treeOpen.clear();
+    }
+    if (tab.view?.profile.subject.readmeBlobSha !== view.profile.subject.readmeBlobSha) {
+      tab.translation = null;
+      tab.showZh = false;
+    }
+    // SSE 的完成帧携带抓取时的收藏和标星；不要覆盖用户在半成品上刚做的操作。
+    if (tab.view?.partial) {
+      view.bookmarked = tab.view.bookmarked;
+      view.starred = tab.view.starred;
+      view.profile.health.stars = tab.view.profile.health.stars;
+    }
+    tab.view = view;
+    const canonical = view.profile.subject.fullName;
+    if (tab.name !== canonical) {
+      tab.name = canonical;
+      if (isVisible(tab)) writeRoute(true);
+    }
+    saveTabs(tabs);
+    refreshRecent();
+  } catch (err) {
+    if (request.signal.aborted) return;
+    track('analysis.failed', performance.now() - started);
+    tab.error = err?.message ?? '请求失败';
+  } finally {
+    if (!request.signal.aborted) {
+      tab.request = null;
+      tab.loading = false;
+      tab.stage = null;
+      if (isVisible(tab)) {
+        setCurrentTarget(tab.name);
+        render();
+      } else renderTabs();
+    }
+  }
+}
+
+function load(repo, opts = {}) {
+  const name = repoName(repo);
+  if (!name) return toast('需要 owner/repo 或 GitHub 仓库地址');
+  let tab = findTab(name);
+  if (!tab) {
+    tab = newTab(name);
+    tab.background = Boolean(opts.background);
+    track(tab.background ? 'tab.background' : 'tab.front');
+    tabs.push(tab);
+    saveTabs(tabs);
+  }
+  const switching = !isVisible(tab);
+  if (opts.retry) track('analysis.retry');
+  if (opts.switchTab && switching) track('tab.switch');
+  if (!opts.background) {
+    closeSuggest();
+    if (input) input.value = '';
+    state.mode = 'repo';
+    activeTab = tab;
+    updateNav();
+    setCurrentTarget(tab.name);
+    if (opts.push !== false && switching) writeRoute(opts.replace);
+  }
+  if (!tab.loading && (opts.force || opts.retry || (!tab.view && !tab.error))) {
+    void analyzeTab(tab, Boolean(opts.force));
+  } else if (!opts.background) {
     render();
-  } catch {
-    // 静默失败：旧内容仍然可用
+  }
+  if (!opts.background && switching) {
+    tab.chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    globalThis.scrollTo?.(0, tab.scrollY);
   }
 }
 
@@ -2965,99 +3218,123 @@ async function prefetchTrending() {
 }
 
 function reload() {
-  if (state.active) load(state.active, { push: false });
+  if (activeTab) load(activeTab.name, { retry: true });
 }
 
 // ── 路由 ────────────────────────────────────────────────────
 
-function pushRoute(repo) {
-  try {
-    const u = new URL(location.href);
-    u.searchParams.set('repo', repo);
-    // 必须清掉 view：否则从「懂我」点进来会留下 ?view=taste&repo=x，
-    // 刷新后又回到懂我页，与当前看到的内容不一致。
-    u.searchParams.delete('view');
-    history.pushState({ repo }, '', u);
-  } catch {
-    // 非浏览器环境（测试）直接跳过
-  }
+function writeRoute(replace = false) {
+  const u = new URL(location.href);
+  u.searchParams.delete('view');
+  u.searchParams.delete('repo');
+  if (state.mode !== 'repo') u.searchParams.set('view', state.mode);
+  else if (activeTab) u.searchParams.set('repo', activeTab.name);
+  if (replace) history.replaceState(null, '', u);
+  else history.pushState(null, '', u);
+}
+
+function readRoute() {
+  closeSuggest();
+  const params = new URL(location.href).searchParams;
+  const mode = params.get('view');
+  const repo = params.get('repo');
+  if (mode && MODES.has(mode) && mode !== 'repo') return setMode(mode, false);
+  if (repo && repoName(repo)) return load(repo, { push: false });
+  activeTab = null;
+  setCurrentTarget(null);
+  state.mode = 'repo';
+  updateNav();
+  render();
+  globalThis.scrollTo?.(0, 0);
 }
 
 if (typeof window !== 'undefined' && window.addEventListener) {
-  window.addEventListener('popstate', () => {
-    const repo = new URL(location.href).searchParams.get('repo');
-    if (repo) {
-      load(repo, { push: false });
-    } else {
-      state.view = null;
-      state.error = null;
-      render();
-    }
-  });
+  history.scrollRestoration = 'manual';
+  window.addEventListener('popstate', readRoute);
 }
 
 // ── 事件绑定 ────────────────────────────────────────────────
 
-input?.addEventListener('focus', () => {
-  const value = input.value.trim();
-  if (value === '') showRecentInSuggest();
-  else void updateSuggest(value);
-});
-
-input?.addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  const value = input.value;
-
-  // 清空输入后回到「最近查看」，而不是留一片空白
-  if (value.trim() === '') {
-    showRecentInSuggest();
+function suggestInput() {
+  closeSuggest();
+  const q = input.value.trim();
+  if (!q) return showRecentInSuggest();
+  if (repoName(q)) return;
+  if (lastSemantic?.query === q && Date.now() - lastSemantic.at < SEARCH_TTL) return void updateSuggest(q, true);
+  // 完整描述不逐字发给 GitHub。只有回车或点按钮才会付费调用模型。
+  if (prefersSemantic(q) && q.length > 1) {
+    suggestEl.hidden = false;
+    suggestEl.replaceChildren(el('div', { class: 'sug-hint' },
+      '按回车，用模型理解需求并跨语言搜索。',
+      el('button', { class: 'keyword-btn', type: 'button', onclick: (e) => {
+        e.stopPropagation();
+        void updateSuggest(q);
+      } }, '仅搜原词'),
+    ));
     return;
   }
-  searchTimer = setTimeout(() => void updateSuggest(value), 260);
+  if (q.length < 2 && /^[\x00-\x7f]$/.test(q)) return;
+  searchTimer = setTimeout(() => void updateSuggest(q), 260);
   searchTimer?.unref?.();
+}
+
+input?.addEventListener('focus', () => {
+  if (!input.value.trim() || suggestEl.hidden) suggestInput();
 });
+input?.addEventListener('input', (e) => {
+  if (composing || e.isComposing) closeSuggest();
+  else suggestInput();
+});
+input?.addEventListener('compositionstart', () => { composing = true; closeSuggest(); });
+input?.addEventListener('compositionend', () => { composing = false; suggestInput(); });
 
 input?.addEventListener('keydown', (e) => {
-  if (state.suggest.length === 0) return;
-  if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    state.suggestActive = (state.suggestActive + 1) % state.suggest.length;
-    renderSuggest();
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    state.suggestActive = (state.suggestActive - 1 + state.suggest.length) % state.suggest.length;
-    renderSuggest();
-  } else if (e.key === 'Escape') {
+  if (composing || e.isComposing) return;
+  if (e.key === 'Escape') {
     closeSuggest();
-    input?.blur?.();
+    input.blur?.();
+    return;
   }
+  if (!state.suggest.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  e.preventDefault();
+  const n = state.suggest.length;
+  state.suggestActive = e.key === 'ArrowDown' ? (state.suggestActive + 1) % n
+    : state.suggestActive <= 0 ? n - 1 : state.suggestActive - 1;
+  renderSuggest();
 });
 
-form?.addEventListener('submit', (e) => {
-  e.preventDefault();
+function submitSearch(explicitSemantic) {
+  if (composing) return;
   const raw = input.value.trim();
-
-  // owner/repo 直接定位；否则走搜索结果的第一条
-  const target = normalizeInput(raw);
+  const target = repoName(raw);
   if (target) {
-    closeSuggest();
     load(target);
     return;
   }
-  if (state.suggest.length > 0) {
-    pickSuggest(Math.max(0, state.suggestActive));
+  const same = state.suggestMode === 'recent' ? !raw : state.lastQuery === raw;
+  if (!explicitSemantic && same && state.suggest.length) {
+    if (state.suggestActive >= 0) pickSuggest(state.suggestActive);
     return;
   }
-  if (raw === '') return;
-  state.view = null;
-  state.error = '需要 owner/repo，或输入关键词后从候选中选择';
-  render();
-  toast('没有可解析的目标');
+  if (!raw) {
+    input.focus();
+    return;
+  }
+  void updateSuggest(raw, explicitSemantic || prefersSemantic(raw));
+}
+
+$('#semantic-search')?.addEventListener('click', () => {
+  input.focus();
+  submitSearch(true);
+});
+form?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitSearch(false);
 });
 
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('click', (e) => {
-    if (!suggestEl || suggestEl.hidden) return;
+    if (!suggestEl) return;
     if (suggestEl.contains?.(e.target) || form?.contains?.(e.target)) return;
     closeSuggest();
   });
@@ -3106,10 +3383,8 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 
 // ── 启动 ────────────────────────────────────────────────────
 
-async function boot() {
+function boot() {
   const params = new URL(location.href).searchParams;
-  const initial = params.get('repo');
-  const view = params.get('view');
   const period = params.get('period');
 
   for (const btn of document.querySelectorAll?.('.nav-item') ?? []) {
@@ -3126,49 +3401,9 @@ async function boot() {
   inboxTimer?.unref?.();
   setTimeout(prefetchTrending, 400);
 
-  await refreshRecent();
-
-  if (view === 'taste') {
-    state.mode = 'taste';
-    trackView('taste');
-    updateNav();
-    loadTaste();
-    return;
-  }
-
-  if (view === 'radar') {
-    state.mode = 'radar';
-    trackView('radar');
-    updateNav();
-    loadRadar();
-    return;
-  }
-
-  if (view === 'settings') {
-    state.mode = 'settings';
-    trackView('settings');
-    updateNav();
-    loadSettings();
-    return;
-  }
-
-  if (view === 'trending') {
-    state.mode = 'trending';
-    if (period === 'weekly' || period === 'monthly') state.period = period;
-    updateNav();
-    loadTrending();
-    return;
-  }
-
-  if (initial) {
-    setCurrentTarget(initial);
-    load(initial, { push: false });
-    return;
-  }
-
-  // 不自动打开任何仓库：首屏给空态 + 搜索入口即可。
-  // 「最近查看」在聚焦搜索框时出现，看哪个由用户决定，不替用户做主。
-  render();
+  void refreshRecent();
+  if (period === 'weekly' || period === 'monthly') state.period = period;
+  readRoute();
 }
 
 

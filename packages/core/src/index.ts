@@ -1,3 +1,6 @@
+export { validBatch, VIEW_NAMES, readInsights } from './db/insights.ts';
+export { readConfig, makeProvider, type RuntimeConfig, type ConfigField, type ResolvedConfig } from './runtime.ts';
+export { semanticSearch, MAX_SEARCH_LENGTH, type SemanticResult } from './pipeline/search.ts';
 export { run } from './pipeline/run.ts';
 export type { RunOptions, RunStage } from './pipeline/run.ts';
 export { buildProfile } from './pipeline/profile.ts';
