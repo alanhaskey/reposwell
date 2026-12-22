@@ -127,8 +127,8 @@
 
 ## 存储与兼容性
 
-RepoSwell 沿用原 Preview 的应用标识与页签会话，以及已有桌面数据库、钥匙串和统计偏好。请先退出旧版再启动新版。与 Web 版隔离的桌面库位于 `~/Library/Application Support/local.ga.github-assistant/desktop.sqlite3`。不迁移 Web 数据、不加载项目 `.env`。抓取缓存 30 分钟；模型结果键包括模型、接口、版本和 README 内容等，「刷新项目资料」绕过档案缓存，解读仍可复用；「重新生成解读」才强制请求模型。语义检索区分模型精选和其他候选，支持继续翻页。并发上限为 3 个仓库、2 个模型请求。每日统计保留 90 天，启动时清理。
+RepoSwell 沿用原 Preview 的应用标识与页签会话，以及已有桌面数据库、钥匙串和统计偏好。请先退出旧版再启动新版。桌面库位于 `~/Library/Application Support/local.ga.github-assistant/desktop.sqlite3`。抓取缓存 30 分钟；模型结果键包括模型、接口、版本和 README 内容等，「刷新项目资料」绕过档案缓存，解读仍可复用；「重新生成解读」才强制请求模型。语义检索区分模型精选和其他候选，支持继续翻页。并发上限为 3 个仓库、2 个模型请求。每日统计保留 90 天，启动时清理。
 
-桌面版目前没有 Web 版的趋势历史差分、精选集合、图集、完整报告模板及 MCP 服务。两个版本可独立运行。
+仓库只维护本桌面端。
 
-[构建与测试](BUILD.md) · [设计说明](../docs/design.md) · [Web 版、CLI 与 MCP](../README.md)
+[构建与测试](BUILD.md) · [设计说明](../docs/design.md) · [项目首页](../README.md)

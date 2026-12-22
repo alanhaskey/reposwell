@@ -103,7 +103,7 @@ fn intro_default_upgrades_old_settings_and_respects_new_opt_out() {
 }
 #[test]
 fn fixture_trending() {
-    let html = include_str!("../../../packages/core/test/fixtures/trending.html");
+    let html = include_str!("../../test/fixtures/trending.html");
     let rows = github::parse_trending(html);
     assert!(!rows.is_empty());
     assert!(rows[0]["stars"].as_u64().unwrap() < 1000000000);
