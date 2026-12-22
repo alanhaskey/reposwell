@@ -68,8 +68,6 @@ export function collectionPage({
   openRepo,
   track,
   refresh,
-  chosen,
-  toggleCompare,
   saveRepo,
 }) {
   const saved = kind === 'saved';
@@ -115,7 +113,6 @@ export function collectionPage({
     shown = 0,
     lastLibrary,
     lastItems,
-    lastCompared,
     pending = false,
     terms = [],
     query = '',
@@ -204,20 +201,9 @@ export function collectionPage({
       'collection-actions',
       small('Plus', '后台打开', () => pick(entry, true)),
     );
-    // Only a library record can be compared or bookmarked. Neither action writes a GitHub Star.
-    if (card) {
-      const selected = chosen.has(card.name);
-      const compare = small(
-        'Scale',
-        selected ? '移出对比' : '加入对比',
-        () => toggleCompare(card.name),
-        `icon ${selected ? 'active' : ''}`,
-      );
-      compare.setAttribute('aria-pressed', String(selected));
-      actions.append(compare);
-      if (saved)
-        actions.append(small('BookMarked', '移出收藏', () => saveRepo(card.name), 'icon saved-bookmark'));
-    }
+    // Only a local library record can be bookmarked. This does not write a GitHub Star.
+    if (card && saved)
+      actions.append(small('BookMarked', '移出收藏', () => saveRepo(card.name), 'icon saved-bookmark'));
     const node = div('row collection-row', avatar(row.name), body, actions);
     node.dataset.repo = row.name;
     return node;
@@ -317,12 +303,11 @@ export function collectionPage({
       lastLibrary = library;
       lastItems = items;
       index = indexFor(saved, library, items);
-    } else if (lastCompared === [...chosen].join(',')) {
+    } else {
       // Sync progress/errors only change the header. Keep focused rows mounted.
       restore();
       return;
     }
-    lastCompared = [...chosen].join(',');
     filter(false);
     restore();
   }

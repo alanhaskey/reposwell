@@ -665,14 +665,6 @@
 #results .result-body .line b {
   min-width: 0;
 }
-.tablewrap th .inline {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.tablewrap th .inline span:not(.platform) {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .external-file {
   display: inline-flex;
   gap: 3px;
@@ -1049,7 +1041,6 @@
   color: var(--accent);
   background: transparent;
 }
-.repo-head .compare-repo,
 .repo-head .share-repo {
   width: 32px;
   height: 32px;

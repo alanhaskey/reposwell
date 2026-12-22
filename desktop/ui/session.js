@@ -41,7 +41,6 @@ function describe(t) {
 export function sessionManager({
   tabs,
   active,
-  chosen,
   makeTab,
   feature,
   makeFile,
@@ -61,7 +60,6 @@ export function sessionManager({
       tabs: all.map(key),
       current: active() ? key(active()) : null,
       folded: document.body.classList.contains('folded'),
-      chosen: [...chosen],
       views: Object.fromEntries(all.map((t) => [key(t), describe(t)])),
     };
     try {
@@ -137,8 +135,6 @@ export function sessionManager({
     } catch {}
     if (!Array.isArray(session?.tabs)) return;
     if (session.folded) fold(true);
-    for (const name of Array.isArray(session.chosen) ? session.chosen.slice(0, 5) : [])
-      if (validRepo(name)) chosen.add(name);
     for (const id of session.tabs) {
       if (find(id)) continue;
       const t = create(id, session.views?.[id]);

@@ -772,9 +772,6 @@ header {
   margin: 0 auto;
   overflow-wrap: anywhere;
 }
-#content:has(.tablewrap) {
-  max-width: 1350px;
-}
 .repository,
 .read,
 .panel,
@@ -1067,22 +1064,6 @@ summary {
   border-color: var(--border);
   box-shadow: 0 3px 9px var(--shade);
 }
-.tablewrap .avatar {
-  --s: 24px;
-}
-.tablewrap th .inline {
-  font-size: 15px;
-  font-weight: 600;
-  min-width: 0;
-  padding-left: 0;
-}
-.tablewrap th .inline span {
-  overflow-wrap: anywhere;
-}
-.tablewrap th {
-  background: var(--sheet);
-}
-
 .tile p {
   margin: 12px 0 15px;
   min-height: 43px;
@@ -1163,8 +1144,7 @@ summary {
 .notice button {
   color: var(--accent);
 }
-.bar .action,
-.tablewrap button {
+.bar .action {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -1259,9 +1239,6 @@ pre {
   color: var(--dim);
   font-size: 13px;
 }
-.tablewrap {
-  overflow: auto;
-}
 table {
   border-collapse: collapse;
   min-width: 100%;
@@ -1333,36 +1310,6 @@ th button {
 }
 .filter {
   max-width: 50%;
-}
-.tablewrap {
-  margin: 20px 0;
-}
-.tablewrap table {
-  border-spacing: 0;
-  border-collapse: separate;
-  font-size: 15px;
-}
-.tablewrap td,
-.tablewrap th {
-  min-width: 206px;
-  padding: 15px 11px;
-  max-width: 340px;
-  overflow-wrap: anywhere;
-}
-.tablewrap :is(td, th):first-child {
-  position: sticky;
-  left: 0;
-  background: var(--sheet);
-  width: 100px;
-  min-width: 100px;
-  font-size: 14px;
-  z-index: 1;
-}
-.tablewrap th {
-  background: var(--sheet);
-}
-.tablewrap th .inline {
-  max-width: calc(100% - 36px);
 }
 #dialog {
   border: 1px solid var(--line);

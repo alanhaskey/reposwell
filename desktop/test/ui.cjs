@@ -67,11 +67,9 @@ const fs = require('node:fs');
     await snap('home');
     assert.equal(await find('#resultHead').isVisible(), false);
     assert.equal(await find('#toolbar .ask-toggle').innerText(), '');
-    assert.equal(await find('#toolbar .compare').innerText(), '');
-    assert.equal(await find('#toolbar .compare .count').count(), 0);
-    assert.equal(await find('#toolbar .compare svg').count(), 1);
+    assert.equal(await find('#toolbar .compare').count(), 0);
     assert.equal(await find('#toolbar .ask-toggle').getAttribute('aria-label'), '问项目');
-    assert.equal(await find('#toolbar .compare').getAttribute('aria-label'), '项目对比');
+    assert.doesNotMatch(await find('body').innerText(), /项目对比|加入对比|移出对比/);
     assert.equal(await find('button[title^=新搜索]').count(), 0);
     assert.equal(
       await find('#nav summary')
@@ -101,11 +99,9 @@ const fs = require('node:fs');
     await click('[title="下一次搜索"]');
     await click('.result-body');
     await find('.proof').first().waitFor();
-    await click('.repo-head .action');
     await find('.result-action').nth(1).click();
     assert.equal(await current(), 'Lenskit');
     await find('.result-body').nth(1).click();
-    await click('.repo-head .action');
     await click('.tabbar[data-kind=repo] .switch');
     await find('.result-action').nth(2).click();
     assert.ok(
@@ -253,11 +249,11 @@ const fs = require('node:fs');
     await find('.result-action').nth(4).click();
     assert.equal(await find('.tabbar[data-kind=repo]').count(), 5);
     assert.equal(await y('#scroll'), 630);
-    await click('.compare');
-    await find('table').waitFor();
-    await snap('compare');
+    assert.equal(await find('#toolbar .compare').count(), 0);
+    assert.equal(await find('.compare-repo').count(), 0);
+    await find('.repo-head h1').waitFor();
+    await snap('repo-after-search');
     await fits();
-    await click('td .inline');
     await click('[title="切换深浅色"]');
     await setY('#scroll', 0);
     await snap('dark');
@@ -973,7 +969,6 @@ const fs = require('node:fs');
       'GitHub',
     ]);
     await click('.result-body');
-    await click('.repo-head .action');
     await find('.result-action').nth(1).click();
     await find('#tabs [data-source=gitee] .switch').click();
     assert.equal(await find('.repo-owner .platform').innerText(), 'Gitee');
@@ -1001,13 +996,10 @@ const fs = require('node:fs');
     assert.doesNotMatch(await find('body').innerText(), /gitee:/i);
     await fits();
     await snap('platforms');
-    await click('.repo-head .action');
     await click('.repo-head .icon');
     await find('.repo-head .icon.active').waitFor();
     assert.equal((await calls('bookmark')).at(-1).name, mirror);
-    await click('.compare');
-    assert.deepEqual(await find('.tablewrap th .platform').allTextContents(), ['GitHub', 'Gitee']);
-    assert.doesNotMatch(await find('#content').innerText(), /gitee:/i);
+    assert.equal(await find('.compare-repo').count(), 0);
     await fits();
     await click('#nav [data-page=history]');
     assert.equal(await find('.row .platform').count(), 2);
@@ -1496,10 +1488,9 @@ const fs = require('node:fs');
     await bookmarks.fill('LASTlab   swift  索引 archive-index multilingual');
     assert.deepEqual(await collectionIDs(), ['LASTLAB/DeepFinder']);
     assert.equal(await collectionCount.innerText(), '1 / 1019');
-    await click('.collection-actions [title="加入对比"]');
-    assert.equal(await find('.collection-actions [title="移出对比"]').count(), 1);
-    await click('.collection-actions [title="移出对比"]');
-    assert.equal(await find('.collection-actions [title="加入对比"]').count(), 1);
+    assert.equal(await find('.collection-actions [title="加入对比"]').count(), 0);
+    assert.equal(await find('.collection-actions [title="移出对比"]').count(), 0);
+    assert.equal(await find('.collection-actions [title="后台打开"]').count(), 1);
     await click('.collection-actions [title="后台打开"]');
     assert.equal(await find('.tabbar.on').getAttribute('data-kind'), 'saved');
     assert.equal(await events('saved_search'), 1);
@@ -2049,7 +2040,6 @@ const fs = require('node:fs');
     assert.equal(await find('.parallel-source').count(), 0);
     await click('[title="译成中文"]');
     await click('[title="双语对照"]');
-    await click('.compare-repo');
     await find('.tabbar.on').click({ button: 'right' });
     await click('[title="固定页签"]');
     await press('Meta+b');
@@ -2075,11 +2065,10 @@ const fs = require('node:fs');
     assert.equal(await countCalls('ask_project'), 0);
     assert.equal(await y('#scroll'), 680);
     assert.ok(await find('.tabbar.on.pinned').isVisible());
-    assert.equal(await find('#toolbar .compare .count').count(), 0);
-    assert.equal(await find('#toolbar .compare').innerText(), '');
-    await click('#toolbar .compare');
-    assert.match(await find('.surface').innerText(), /已选择 1 个项目/);
-    assert.ok(await find('aside').isHidden());
+    assert.equal(await find('#toolbar .compare').count(), 0);
+    assert.equal(await find('.compare-repo').count(), 0);
+    assert.equal(await find('#tabs [data-kind=compare]').count(), 0);
+    assert.doesNotMatch(await page.evaluate(() => localStorage.session), /"chosen"|@compare/);
     await click('#tabs .tabbar[data-kind=repo].pinned .switch');
     await page.goto('https://desktop.invalid/index.html?reader-miss');
     await find('.translation-progress').waitFor();
@@ -2147,10 +2136,29 @@ const fs = require('node:fs');
     await find('.inbox-page').waitFor();
     assert.equal((await calls('analyze')).length, 0);
     assert.equal((await calls('notification_permission')).length, 0);
+    await page.evaluate(() =>
+      localStorage.setItem(
+        'session',
+        JSON.stringify({
+          tabs: ['@compare', 'northlab/Lenskit'],
+          current: '@compare',
+          chosen: ['northlab/Lenskit'],
+        }),
+      ),
+    );
+    await page.goto('https://desktop.invalid/index.html?removed-compare');
+    await find('#tabs [data-kind=discover]').waitFor();
+    assert.equal(await find('#tabs [data-kind=compare]').count(), 0);
+    assert.equal(await find('#toolbar .compare').count(), 0);
+    assert.equal(await find('.compare-repo').count(), 0);
+    assert.equal(await find('#tabs [data-kind=repo]').count(), 1);
+    const cleanedSession = await page.evaluate(() => JSON.parse(localStorage.session));
+    assert.equal('chosen' in cleanedSession, false);
+    assert.deepEqual(cleanedSession.tabs, ['northlab/Lenskit', '@discover']);
     await fits();
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, compare, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

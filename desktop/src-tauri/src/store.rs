@@ -62,6 +62,8 @@ impl Store {
  -- Older desktop builds share this database and only clear/prune stats.
  CREATE TRIGGER IF NOT EXISTS clear_token_day AFTER DELETE ON stats WHEN OLD.event='tokens'
  BEGIN DELETE FROM token_daily WHERE day=OLD.day; END;")?;
+        // The comparison view is gone; discard its old aggregate event.
+        c.execute("DELETE FROM stats WHERE event='compare'", [])?;
         notices::migrate(&c)?;
         samples::migrate(&c)?;
         Ok(Self(Mutex::new(c), Mutex::new(0)))

@@ -50,6 +50,19 @@ fn collection_search_metrics_only_accept_fixed_event_names() {
     assert_eq!(db.stats(1).unwrap(), events);
 }
 #[test]
+fn removed_comparison_event_is_rejected_and_legacy_total_is_cleaned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("compare.sqlite3");
+    {
+        let db = Store::open(&path).unwrap();
+        db.stat("compare", 0);
+        assert_eq!(db.stats(7).unwrap()["compare"], json!([1, 0]));
+    }
+    let db = Store::open(&path).unwrap();
+    assert!(!allowed_event("compare"));
+    assert!(db.stats(7).unwrap().get("compare").is_none());
+}
+#[test]
 fn version_matches_package_and_cannot_be_overridden_by_settings() {
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     assert_eq!(config["productName"], "RepoSwell");

@@ -194,7 +194,6 @@ fn allowed_event(key: &str) -> bool {
             | "closed_pending"
             | "switch"
             | "picked"
-            | "compare"
             | "file"
             | "readme"
             | "github"

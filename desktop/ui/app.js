@@ -58,7 +58,6 @@ const navItems = {
   settings: ['Settings', '设置'],
   saved: ['Bookmark', '我的收藏'],
   stars: ['Star', '我的标星'],
-  compare: ['Scale', '项目对比'],
   author: ['Users', '作者仓库'],
 };
 function external(url) {
@@ -77,8 +76,7 @@ let page = 'discover',
   theme = localStorage.getItem('theme') || 'system';
 let finder;
 const intros = createIntros(invoke, () => cfg);
-const trends = {},
-  chosen = new Set();
+const trends = {};
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   document.documentElement.dataset.theme =
@@ -106,7 +104,6 @@ const nextId = () => ++serial;
 const session = sessionManager({
   tabs: () => tabs,
   active: () => active,
-  chosen,
   makeTab,
   feature: (kind, detail) =>
     kind === 'author' ? feature(kind, detail) : Object.hasOwn(navItems, kind) ? feature(kind) : null,
@@ -134,8 +131,6 @@ function rememberPosition() {
   if (active.restore || (page === 'repo' && !active.data) || (page === 'file' && active.busy)) return;
   if (page === 'repo') active.positions[viewKey(active)] = scroll.scrollTop;
   else active.y = scroll.scrollTop;
-  const table = $('.tablewrap');
-  if (table) active.x = table.scrollLeft;
 }
 function markDirty(t, section, dirty) {
   if (!tabs.includes(t)) return;
@@ -220,7 +215,6 @@ function selectTab(t) {
         b.disabled = !!(t.data?.revision ? t.data.briefBusy : t.busy);
     }
     scroll.scrollTop = page === 'repo' ? t.positions[viewKey(t)] || 0 : t.y || 0;
-    if ($('.tablewrap')) $('.tablewrap').scrollLeft = t.x || 0;
     t.view.resume?.();
     if (mounted) syncMedia(cfg.autoMedia !== false);
     if (mounted) void intros.resume();
@@ -350,8 +344,6 @@ function setupChrome() {
     research.toggle,
     notices.bell,
     clones.toggle,
-    div('separator'),
-    btn('compare icon', '项目对比', () => go('compare'), icon('Scale', 17)),
   );
 }
 function chrome() {
@@ -361,7 +353,6 @@ function chrome() {
     item.setAttribute('aria-current', on ? 'page' : 'false');
   }
   notices.bell.classList.toggle('active', page === 'inbox');
-  $('#toolbar .compare').classList.toggle('active', page === 'compare');
   drawTabs();
   finder?.update();
 }
@@ -789,7 +780,7 @@ function receive({ id, view, stage }) {
     void refreshLibrary()
       .then(() => {
         if (active === t)
-          for (const b of content.querySelectorAll('.save-repo,.compare-repo'))
+          for (const b of content.querySelectorAll('.save-repo'))
             b.disabled = !findCard(t.name);
       })
       .catch(toast);
@@ -857,7 +848,7 @@ async function analyze(t, force, regenerate = false) {
         else {
           for (const b of content.querySelectorAll('.refresh-repo,.regenerate'))
             b.disabled = !!t.data?.briefBusy;
-          for (const b of content.querySelectorAll('.save-repo,.compare-repo'))
+          for (const b of content.querySelectorAll('.save-repo'))
             b.disabled = !findCard(t.name);
         }
         if (t.toProofs) {
@@ -878,7 +869,6 @@ async function refreshLibrary() {
   changed('history');
   changed('saved');
   changed('stars');
-  changed('compare');
 }
 async function saveRepo(name) {
   const saved = !findCard(name)?.saved;
@@ -927,14 +917,7 @@ function row(r, index, source = '') {
   );
   const actions = div('actions');
   if (source === 'library') {
-    const selected = chosen.has(r.name);
     actions.append(
-      small(
-        'Scale',
-        selected ? '移出对比' : '加入对比',
-        () => toggleCompare(r.name),
-        `icon ${selected ? 'active' : ''}`,
-      ),
       small(
         'Bookmark',
         r.saved ? '移出收藏' : '收藏',
@@ -1136,21 +1119,8 @@ function collection() {
     openRepo,
     track,
     refresh: getStars,
-    chosen,
-    toggleCompare,
     saveRepo,
   });
-}
-function toggleCompare(name) {
-  if (chosen.has(name)) chosen.delete(name);
-  else {
-    if (chosen.size === 5) return toast('最多同时对比 5 个项目');
-    chosen.add(name);
-  }
-  chrome();
-  saveSession();
-  for (const kind of ['compare', 'saved', 'stars', 'history']) changed(kind);
-  invalidate(findTab(name));
 }
 function archive() {
   const input = el('input', 'filter');
@@ -1198,89 +1168,6 @@ function archive() {
     if (next) scroll.scrollTop += next.getBoundingClientRect().top - offset;
   };
   return root;
-}
-function compare() {
-  const p = div('surface', head('项目对比'));
-  const cols = [...chosen].map(findCard).filter(Boolean);
-  if (cols.length < 2) p.append(empty(`已选择 ${cols.length} 个项目，至少选择 2 个。`, null, 'Scale'));
-  else {
-    const table = el('table', '');
-    table.append(
-      el(
-        'tr',
-        '',
-        el('th', '', '项目'),
-        cols.map((r) =>
-          el(
-            'th',
-            '',
-            btn(
-              'inline',
-              repoLabel(r.name),
-              () => openRepo(r.name),
-              avatar(r.name),
-              el('span', '', slug(r.name)),
-              badge(r.name),
-            ),
-            small('X', '移出对比', () => toggleCompare(r.name)),
-          ),
-        ),
-      ),
-    );
-    for (const [k, f] of [
-      ['解读', (r) => verdicts[r.brief?.verdict] || '暂无判断'],
-      ['判断理由', (r) => r.brief?.reason],
-      ['不适合', (r) => r.brief?.notFor],
-      [
-        '原文证据',
-        (r) =>
-          r.brief?.capabilities?.length
-            ? btn('inline', '核对 ' + r.brief.capabilities.length + ' 处', () => {
-                openRepo(r.name);
-                if (active.pane !== 'summary') changePane(active, 'summary');
-                if ($('.proofs')) $('.proofs').scrollIntoView({ block: 'start' });
-                else active.toProofs = active.busy;
-              })
-            : '—',
-      ],
-      ['主要语言', (r) => r.language],
-      ['Star', (r) => fmt(r.stars)],
-      ['Fork', (r) => fmt(r.forks)],
-      ['贡献者', (r) => fmt(r.contributors)],
-      ['90 天提交', commits],
-      ['最近推送', (r) => date(r.pushed)],
-      ['许可证', license],
-    ])
-      table.append(
-        el(
-          'tr',
-          '',
-          el('td', '', k),
-          cols.map((r) => el('td', '', f(r) || '—')),
-        ),
-      );
-    p.append(div('tablewrap', table));
-  }
-  p.append(
-    box(
-      'Scale',
-      '选择项目',
-      div(
-        'bar',
-        library.map((r) =>
-          btn(
-            chosen.has(r.name) ? 'action active' : 'action',
-            repoLabel(r.name),
-            () => toggleCompare(r.name),
-            icon(chosen.has(r.name) ? 'Check' : 'Plus', 14),
-            slug(r.name),
-            badge(r.name),
-          ),
-        ),
-      ),
-    ),
-  );
-  return p;
 }
 function license(r) {
   return r.license && r.license !== 'NOASSERTION' ? r.license : '许可未确认';
@@ -1756,19 +1643,8 @@ function renderRepo(t) {
     () => saveRepo(r.name),
     saved ? 'icon active' : 'icon',
   );
-  const selected = chosen.has(r.name);
-  const compare = small(
-    selected ? 'Check' : 'Scale',
-    selected ? '移出对比' : '加入对比',
-    () => toggleCompare(r.name),
-    `action ${selected ? 'active' : ''} compare-repo`,
-  );
-  compare.title = selected ? '移出对比' : '加入对比';
-  compare.setAttribute('aria-label', compare.title);
-  compare.setAttribute('aria-pressed', String(selected));
-  save.disabled = compare.disabled = !findCard(r.name);
+  save.disabled = !findCard(r.name);
   save.classList.add('save-repo');
-  compare.classList.add('compare-repo');
   const analyzing = r.revision ? r.briefBusy : t.busy;
   const refresh = act(
     'RefreshCw',
@@ -1810,7 +1686,6 @@ function renderRepo(t) {
         el('h1', '', name),
       ),
       space(),
-      compare,
       save,
       small(
         'Copy',
@@ -2489,7 +2364,6 @@ dialog.addEventListener('close', () => {
 function draw() {
   pauseMedia(content);
   const pos = scroll.scrollTop;
-  const x = active.view?.querySelector('.tablewrap')?.scrollLeft ?? active.x ?? 0;
   const render = {
     discover: home,
     repo: () => renderRepo(active),
@@ -2499,7 +2373,6 @@ function draw() {
     saved: collection,
     stars: collection,
     author: () => authorPage({ tab: active, invoke, openRepo }),
-    compare,
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),
     settings,
@@ -2511,7 +2384,6 @@ function draw() {
   research.sync();
   syncMedia(cfg.autoMedia !== false);
   scroll.scrollTop = pos;
-  if ($('.tablewrap')) $('.tablewrap').scrollLeft = x;
 }
 document.addEventListener('keydown', (e) => {
   if (e.isComposing || document.querySelector('dialog[open]')) return;

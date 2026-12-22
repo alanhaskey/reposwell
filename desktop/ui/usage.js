@@ -22,7 +22,6 @@ const metricLabels = {
   closed_pending: '解析中关闭',
   switch: '切换页签',
   picked: '搜索后有选择',
-  compare: '进入对比',
   file: '查看文件',
   download: '下载发布文件',
   download_start: '开始下载',
