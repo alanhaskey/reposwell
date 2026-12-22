@@ -307,6 +307,14 @@
   };
   state.permission = 'undecided';
   state.noticeClick = location.hash === '#notification-launch';
+  state.storage = {
+    databaseBytes: 4800000,
+    cacheEntries: 12,
+    cacheBytes: 2300000,
+    backupKeep: 7,
+    backupDir: '/Users/fixture/Library/Application Support/local.ga.github-assistant/backups',
+    backups: [],
+  };
   const invoke = async (cmd, params = {}) => {
     calls.push([cmd, params]);
     switch (cmd) {
@@ -507,6 +515,28 @@
           rows: params.days === 1 ? rows.slice(0, 2) : rows,
         };
       }
+      case 'storage_overview':
+        if (state.storageError) throw '无法读取存储信息';
+        return structuredClone(state.storage);
+      case 'clear_cache':
+        if (state.clearCacheError) throw '无法清空缓存';
+        state.clearedCache = true;
+        state.storage.cacheEntries = 0;
+        state.storage.cacheBytes = 0;
+        return structuredClone(state.storage);
+      case 'backup_now': {
+        if (state.backupError) throw '模拟备份失败';
+        state.backupSeq = (state.backupSeq || 0) + 1;
+        const file = `RepoSwell-20261222-215500-${String(state.backupSeq).padStart(3, '0')}.sqlite3`;
+        state.storage.backups.unshift({ name: file, bytes: 4800000, at: 1797390000 + state.backupSeq });
+        state.storage.backups = state.storage.backups.slice(0, state.storage.backupKeep);
+        return { ...structuredClone(state.storage), file };
+      }
+      case 'restore_backup':
+        if (state.restoreError) throw '模拟恢复失败';
+        state.restoredBackup = params.file;
+        sessionStorage.setItem('fixture-restored', params.file);
+        return structuredClone(state.storage);
       case 'project_intros':
         if (state.waitIntro) await deferred('intro');
         if (state.introError) throw '简介生成失败';

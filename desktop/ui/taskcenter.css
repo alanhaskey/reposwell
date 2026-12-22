@@ -1,0 +1,227 @@
+.maintenance .task-count {
+  margin-left: 5px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.task-row > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.task-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.task-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.task-title strong {
+  font-weight: 610;
+  overflow-wrap: anywhere;
+}
+.task-title > .muted {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.task-state {
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.task-state.paused {
+  color: var(--warn);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.task-message {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.task-progress-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.task-progress-line > .muted {
+  flex: none;
+  font-size: 12px;
+  min-width: 3.5em;
+  text-align: right;
+}
+.task-progress {
+  flex: 1;
+  height: 5px;
+  min-width: 30px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.task-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.15s ease;
+}
+.task-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 42%;
+}
+.task-action {
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+.task-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 4px;
+  color: var(--soft);
+}
+.task-empty > svg {
+  color: var(--green);
+}
+.storage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.storage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.storage-card > .muted {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.storage-card > strong {
+  font-size: 21px;
+  font-weight: 620;
+  line-height: 1.25;
+}
+.storage-error:empty {
+  display: none;
+}
+.storage-error {
+  color: var(--warn);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 0 18px;
+}
+.confirming {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.backup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+  margin-top: 4px;
+}
+.backup-head > .muted {
+  font-size: 12.5px;
+}
+.backup-list {
+  margin-top: 6px;
+}
+.backup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.backup-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.backup-main strong {
+  font: 13px/1.4 var(--mono);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.backup-main .muted {
+  font-size: 12.5px;
+}
+.backup-empty {
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+.backup-restore {
+  flex: none;
+}
+.backup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  margin-top: 12px;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.backup-foot > .muted {
+  flex: 1 1 320px;
+  font-size: 12px;
+}
+.backup-dir {
+  max-width: 100%;
+  color: var(--soft);
+  font: 11px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-progress > i {
+    transition: none;
+  }
+}

@@ -40,6 +40,9 @@ impl Cache {
             .unwrap()
             .retain(|(_, at, _)| at.elapsed() < TTL);
     }
+    pub(crate) fn clear(&self) {
+        self.entries.lock().unwrap().clear();
+    }
     fn get(&self, key: &str) -> Option<Arc<Index>> {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(_, at, _)| at.elapsed() < TTL);

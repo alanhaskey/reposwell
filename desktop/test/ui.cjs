@@ -55,7 +55,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-grid,.backup-row',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -2155,10 +2155,151 @@ const fs = require('node:fs');
     const cleanedSession = await page.evaluate(() => JSON.parse(localStorage.session));
     assert.equal('chosen' in cleanedSession, false);
     assert.deepEqual(cleanedSession.tabs, ['northlab/Lenskit', '@discover']);
+
+    // 0.8.5: the same task is visible and controllable from the task center.
+    await page.evaluate(() => {
+      localStorage.removeItem('session');
+      localStorage.setItem('theme', 'light');
+      sessionStorage.clear();
+    });
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await page.goto('https://desktop.invalid/index.html?reader-maintenance');
+    await find('.tile').first().waitFor();
+    assert.ok(await find('#nav [data-page=tasks]').isVisible());
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    await click('.detailnav [title=README]');
+    await page.evaluate(() => (fixture.holdTranslation = true));
+    await click('[title="译成中文"]');
+    await page.waitForFunction(() =>
+      document.querySelector('.translation-progress')?.innerText.includes('3 / 4'),
+    );
+    const taskTrans = (await calls('translate')).at(-1);
+    await click('#nav [data-page=tasks]');
+    await find('.maintenance').waitFor();
+    await find('.task-row[data-kind=translate]').waitFor();
+    let task = find('.task-row[data-kind=translate]');
+    assert.match(await task.innerText(), /翻译 README/);
+    assert.match(await task.innerText(), /northlab\/Lenskit/);
+    assert.match(await task.innerText(), /75%/);
+    assert.equal(await find('#nav [data-page=tasks]').getAttribute('aria-current'), 'page');
+    await click('.task-list [title="暂停翻译"]');
+    await find('.task-list [title="继续翻译"]').waitFor();
+    assert.equal((await calls('translation_control')).at(-1).action, 'pause');
+    assert.match(await task.innerText(), /已暂停/);
+    await click('.task-list [title="继续翻译"]');
+    await find('.task-list [title="暂停翻译"]').waitFor();
+    assert.equal((await calls('translation_control')).at(-1).action, 'resume');
+    await click('.task-list [title="取消翻译"]');
+    await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=translate]'));
+    assert.equal((await calls('translation_control')).at(-1).action, 'cancel');
+    await page.evaluate((id) => fixture.waiting.get('translate-' + id)(), taskTrans.id);
+
+    await click('#tabs [data-kind=repo] .switch');
+    await page.evaluate(() => (fixture.holdQuestion = true));
+    await click('.ask-toggle');
+    const taskAskInput = find('#research textarea');
+    await taskAskInput.fill('从哪里开始？');
+    await taskAskInput.press('Enter');
+    await page.waitForFunction(() => fixture.calls.some(([cmd]) => cmd === 'ask_project'));
+    const taskAsk = (await calls('ask_project')).at(-1);
+    await click('#tabs [data-kind=tasks] .switch');
+    await find('.task-row[data-kind=research]').waitFor();
+    const researchTask = find('.task-row[data-kind=research]');
+    assert.match(await researchTask.innerText(), /问项目/);
+    await click('.task-list [title="停止研究"]');
+    await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=research]'));
+    assert.equal((await calls('cancel_research')).at(-1).id, taskAsk.id);
+    await page.evaluate((id) => fixture.waiting.get('ask-' + id)(), taskAsk.id);
+
+    await click('#tabs [data-kind=repo] .switch');
+    await click('.detailnav [title="发布"]');
+    await page.evaluate(() => (fixture.holdDownload = true));
+    await click('.asset-action');
+    await page.waitForFunction(() => fixture.calls.some(([cmd]) => cmd === 'download_asset'));
+    const taskDownload = (await calls('download_asset')).at(-1);
+    await page.evaluate(
+      (payload) => fixture.progress({ payload }),
+      { job: taskDownload.job, received: 50, total: 100 },
+    );
+    await click('#tabs [data-kind=tasks] .switch');
+    await find('.task-row[data-kind=download]').waitFor();
+    const downloadTask = find('.task-row[data-kind=download]');
+    assert.match(await downloadTask.innerText(), /下载 Lenskit-1\.0-arm64\.dmg/);
+    assert.match(await downloadTask.innerText(), /50%/);
+    await click('.task-list [title="取消下载"]');
+    await page.waitForFunction(
+      () => document.querySelector('.task-row[data-kind=download]')?.dataset.state === 'cancelling',
+    );
+    await page.evaluate(
+      (job) => fixture.waiting.get('download-' + job)({ error: '下载已取消' }),
+      taskDownload.job,
+    );
+    await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=download]'));
+
+    await click('#tabs [data-kind=repo] .switch');
+    await page.evaluate(() => {
+      fixture.cancelPick = false;
+      fixture.holdPick = fixture.holdClone = true;
+    });
+    await click('.clone-action');
+    await page.waitForFunction(() => fixture.waiting.has('pick-clone'));
+    await page.evaluate(() => {
+      fixture.holdPick = false;
+      fixture.waiting.get('pick-clone')('/Users/fixture/Downloads/Repositories');
+    });
+    await page.waitForFunction(() => fixture.calls.some(([cmd]) => cmd === 'clone_repo'));
+    const taskClone = (await calls('clone_repo')).at(-1);
+    await click('#tabs [data-kind=tasks] .switch');
+    await find('.task-row[data-kind=clone]').waitFor();
+    assert.match(
+      await find('.task-row[data-kind=clone]').innerText(),
+      /克隆 GitHub · northlab\/Lenskit/,
+    );
+    await click('.task-list [title="取消克隆"]');
+    await page.waitForFunction(
+      () => document.querySelector('.task-row[data-kind=clone]')?.dataset.state === 'cancelling',
+    );
+    await page.evaluate(
+      (job) => fixture.waiting.get('clone-' + job)({ error: '克隆已取消' }),
+      taskClone.job,
+    );
+    await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=clone]'));
+    await find('.task-empty').waitFor();
+
+    await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('12 项'));
+    assert.match(await find('.storage-grid').innerText(), /可重建缓存.*12 项.*2\.2 MB/s);
+    assert.equal(await find('.backup-row').count(), 0);
+    await snap('task-center');
+    await page.setViewportSize({ width: 880, height: 580 });
+    await fits();
+    await snap('task-center-narrow');
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await click('[title="清空可重建缓存"]');
+    assert.equal(await countCalls('clear_cache'), 0);
+    assert.equal(await find('[title="确认清空缓存"]').count(), 1);
+    await click('[title="确认清空缓存"]');
+    await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('0 项'));
+    assert.equal(await countCalls('clear_cache'), 1);
+    assert.match(await find('.storage-grid').innerText(), /0 项.*0 B/s);
+    await click('[title="立即备份"]');
+    await find('.backup-row').waitFor();
+    assert.equal(await countCalls('backup_now'), 1);
+    assert.match(await find('.backup-row').innerText(), /RepoSwell-20261222-215500-001\.sqlite3/);
+    assert.equal(await page.evaluate(() => fixture.storage.backups.length), 1);
+    await click('.backup-restore');
+    assert.equal(await countCalls('restore_backup'), 0);
+    assert.equal(await find('.backup-restore').getAttribute('title'), '确认恢复');
+    await Promise.all([page.waitForEvent('load'), click('.backup-restore')]);
+    await find('.maintenance').waitFor();
+    assert.equal(
+      await page.evaluate(() => sessionStorage.getItem('fixture-restored')),
+      'RepoSwell-20261222-215500-001.sqlite3',
+    );
     await fits();
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

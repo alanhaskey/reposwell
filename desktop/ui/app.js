@@ -9,6 +9,7 @@ import { createIntros } from './intros.js';
 import { connection } from './verification.js';
 import { isGitee, platform, provider, slug, repoLabel, badge, treeUrl, fileUrl, target } from './platform.js';
 import { mediaPath, rawUrl, decodeMedia, isReadme, languageName, createReleases } from './resources.js';
+import { createTaskCenter, taskCenterPage } from './maintenance.js';
 import {
   icon,
   el,
@@ -58,6 +59,7 @@ const navItems = {
   settings: ['Settings', '设置'],
   saved: ['Bookmark', '我的收藏'],
   stars: ['Star', '我的标星'],
+  tasks: ['Activity', '任务中心'],
   author: ['Users', '作者仓库'],
 };
 function external(url) {
@@ -123,9 +125,11 @@ const workspace = {
   configure: () => go('settings').view.section('general'),
   save: session.later,
 };
-const research = createResearch({ ...workspace, external, resize: preserve });
-const reading = createReading({ ...workspace, ask: research.open, redraw: refreshReadme });
-const clones = createClones({ invoke, nextId, listen: window.__TAURI__.event.listen });
+const taskCenter = createTaskCenter();
+const research = createResearch({ ...workspace, external, resize: preserve, taskCenter });
+const reading = createReading({ ...workspace, ask: research.open, redraw: refreshReadme, taskCenter });
+const clones = createClones({ invoke, nextId, listen: window.__TAURI__.event.listen, taskCenter });
+taskCenter.subscribe(() => changed('tasks'));
 function rememberPosition() {
   if (!active) return;
   if (active.restore || (page === 'repo' && !active.data) || (page === 'file' && active.busy)) return;
@@ -331,6 +335,7 @@ function setupChrome() {
     shortcut('saved'),
     shortcut('stars'),
     shortcut('history'),
+    shortcut('tasks'),
     space(),
     shortcut('usage'),
     small('SunMoon', '切换深浅色', toggleTheme),
@@ -1182,6 +1187,7 @@ const releases = createReleases({
   track,
   settings: () => cfg,
   external,
+  taskCenter,
   renderNotes: (t, source) =>
     renderMarkdown(source, {
       repo: t.data,
@@ -2372,6 +2378,7 @@ function draw() {
     history: archive,
     saved: collection,
     stars: collection,
+    tasks: () => taskCenterPage({ hub: taskCenter, invoke }),
     author: () => authorPage({ tab: active, invoke, openRepo }),
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),

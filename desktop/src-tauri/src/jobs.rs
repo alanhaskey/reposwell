@@ -25,6 +25,9 @@ pub struct Job<'a> {
     rx: watch::Receiver<Status>,
 }
 impl Jobs {
+    pub fn active(&self) -> bool {
+        !self.0.lock().unwrap().is_empty()
+    }
     pub fn start(&self, kind: Kind, id: u64) -> Result<Job<'_>, String> {
         let key = (kind, id);
         let mut map = self.0.lock().unwrap();

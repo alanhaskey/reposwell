@@ -15,6 +15,7 @@ mod opening;
 mod provider;
 mod report;
 mod research;
+mod storage;
 mod store;
 mod taste;
 mod translate;
@@ -338,6 +339,10 @@ fn main() {
             evidence::verify_candidates,
             usage,
             clear_usage,
+            storage::storage_overview,
+            storage::clear_cache,
+            storage::backup_now,
+            storage::restore_backup,
             track,
             external
         ])

@@ -1,12 +1,30 @@
 import { act, btn, div, el, icon, muted, small, space, toast } from './elements.js';
-import { platform, slug } from './platform.js';
+import { platform, repoLabel, slug } from './platform.js';
 
 // A file preview and the matching repository share a conversation, never a
 // selection from a different document. Only Rust can save an explicitly selected turn.
-export function createResearch({ invoke, nextId, active, settings, configure, external, resize, save }) {
+export function createResearch({ invoke, nextId, active, settings, configure, external, resize, save, taskCenter }) {
   const panel = document.querySelector('#research');
   const threads = new Map();
   const jobs = new Map();
+  taskCenter.register('research', () =>
+    [...jobs.values()].flatMap((thread) => {
+      const job = thread.job;
+      if (!job) return [];
+      return [
+        {
+          id: `research:${job.id}`,
+          title: '问项目',
+          detail: repoLabel(job.request.name),
+          icon: 'ScanSearch',
+          state: 'running',
+          message: job.message,
+          progress: null,
+          actions: [{ action: 'cancel', label: '停止研究', run: () => cancel(thread) }],
+        },
+      ];
+    }),
+  );
   const context = (t) => {
     const r = t?.kind === 'repo' ? t.data : t?.fileRepo;
     if (!r?.branch) return null;
@@ -417,6 +435,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       thread.job = { id, request, question, message: '正在定位相关源码…' };
       jobs.set(id, thread);
       render();
+      taskCenter.changed();
       try {
         const result = await invoke('ask_project', { ...request, id });
         if (thread.job?.id !== id) return;
@@ -430,6 +449,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
           thread.job = null;
           render();
         }
+        taskCenter.changed();
       }
     }
     thread.render = render;
@@ -446,6 +466,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         thread.job = null;
         thread.failure = { request: job.request, error: '已停止研究' };
         thread.render();
+        taskCenter.changed();
       }
     } catch (e) {
       if (thread.job === job) toast(String(e));
@@ -490,6 +511,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     if (thread?.job?.id === id) {
       thread.job.message = message;
       thread.update();
+      taskCenter.changed();
     }
   }
   function release(t, tabs) {

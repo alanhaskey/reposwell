@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const SERVICE: &str = "local.ga.github-assistant";
@@ -46,7 +46,7 @@ pub struct Config {
 }
 
 // The in-memory generation cancels pagination on account changes, without rereading Keychain.
-pub struct Store(Mutex<Connection>, Mutex<u64>);
+pub struct Store(Mutex<Connection>, Mutex<u64>, PathBuf);
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(path)?;
@@ -66,7 +66,45 @@ impl Store {
         c.execute("DELETE FROM stats WHERE event='compare'", [])?;
         notices::migrate(&c)?;
         samples::migrate(&c)?;
-        Ok(Self(Mutex::new(c), Mutex::new(0)))
+        Ok(Self(Mutex::new(c), Mutex::new(0), path.to_path_buf()))
+    }
+    pub fn database_path(&self) -> &Path {
+        &self.2
+    }
+    pub fn cache_summary(&self) -> Result<(i64, i64), String> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(response AS BLOB))),0) FROM cache",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(sql)
+    }
+    pub fn clear_cache(&self) -> Result<usize, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM cache", [])
+            .map_err(sql)
+    }
+    pub fn backup_to(&self, path: &Path) -> Result<(), String> {
+        let c = self.0.lock().unwrap();
+        c.backup(rusqlite::DatabaseName::Main, path, None)
+            .map_err(|_| "无法创建本地备份".into())
+    }
+    pub fn restore_from(&self, path: &Path) -> Result<(), String> {
+        let mut c = self.0.lock().unwrap();
+        c.restore(
+            rusqlite::DatabaseName::Main,
+            path,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .map_err(|_| "无法恢复本地备份".to_string())?;
+        c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000;")
+            .map_err(sql)?;
+        Ok(())
     }
     fn pref(&self, key: &str, default: &str) -> String {
         self.0

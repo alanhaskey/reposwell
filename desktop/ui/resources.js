@@ -1,4 +1,4 @@
-import { isGitee, repoUrl, fileUrl } from './platform.js';
+import { isGitee, repoLabel, repoUrl, fileUrl } from './platform.js';
 import { btn, el, div, icon, space, muted, small, toast, notice } from './elements.js';
 
 export const mediaPath = /\.(?:png|jpe?g|gif|webp|avif|mp4|mov|m4v|webm|mp3|m4a|wav|ogg|flac)$/i;
@@ -55,7 +55,7 @@ function size(n) {
   if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
   return `${(n / 1073741824).toFixed(1)} GB`;
 }
-export function createReleases({ nextId, invoke, date, track, settings, renderNotes, external }) {
+export function createReleases({ nextId, invoke, date, track, settings, renderNotes, external, taskCenter }) {
   // A file is identified by its repository, release and asset (0 = source ZIP).
   // A transfer attempt has its own window-wide ID, including after cancellation.
   const jobs = new Map();
@@ -69,6 +69,33 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
     done: '已下载',
     error: '重试',
   };
+  taskCenter.register('download', () =>
+    [...jobs.values()]
+      .filter((state) => state.busy)
+      .map((state) => ({
+        id: `download:${state.id}`,
+        title: `下载 ${state.asset || '附件'}`,
+        detail: `${repoLabel(state.repo)} · ${state.tag}`,
+        icon: 'ArrowDownToLine',
+        state: state.cancel ? 'cancelling' : state.phase === 'saving' ? 'saving' : 'running',
+        message:
+          state.message ||
+          (state.phase === 'verifying'
+            ? '校验文件…'
+            : state.phase === 'saving'
+              ? '正在保存…'
+              : state.connected
+                ? state.total > 0
+                  ? `${size(state.received)} / ${size(state.total)}`
+                  : `已接收 ${size(state.received)}`
+                : '正在连接…'),
+        progress: state.total > 0 ? Math.min(100, Math.floor((state.received * 100) / state.total)) : null,
+        actions:
+          !state.cancel && state.phase !== 'saving'
+            ? [{ action: 'cancel', label: '取消下载', run: () => cancel(state) }]
+            : [],
+      })),
+  );
   function actionMode(state) {
     if (state?.done) return 'done';
     if (state?.error) return 'error';
@@ -186,11 +213,22 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
         }
         bar.setAttribute('aria-valuetext', value);
       }
+      taskCenter.changed();
     }
     async function start() {
       const previous = jobs.get(key);
       if (previous?.busy) return cancel(previous);
-      const state = { id: nextId(), busy: true, phase: 'downloading', received: 0, total: 0, paint };
+      const state = {
+        id: nextId(),
+        busy: true,
+        phase: 'downloading',
+        received: 0,
+        total: 0,
+        asset: a.name,
+        repo: name,
+        tag: v.tag,
+        paint,
+      };
       jobs.set(key, state);
       running.set(state.id, state);
       paint();

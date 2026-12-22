@@ -46,6 +46,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 | `provider.rs`（作者公开仓库与克隆来源）、`github.rs`、`github/stars.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、标星同步、仓库数据、账号验证 |
 | `model.rs`、`intros.rs`、`translate.rs`、`evidence.rs`、`taste.rs` | 解读、语义检索、中文简介、分块翻译、核验、推荐 |
 | `store.rs`、`store/notices.rs`、`store/samples.rs`、`watch.rs` | 本地设置和凭据、缓存、统计、巡检与消息中心 |
+| `storage.rs`、`ui/maintenance.js`、`ui/taskcenter.css` | 缓存概览与清理、SQLite 备份恢复、后台任务中心 |
 | `native.rs`、`notifications.m`、`report.rs`、`report.m` | macOS 接口、通知与 PDF 导出 |
 | `ui/` | 内嵌 WebView 界面，只通过 IPC 使用 Rust 服务 |
 | `test/` | 模拟界面、跨构建签名校验 |

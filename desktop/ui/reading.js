@@ -1,4 +1,5 @@
 import { act, btn, div, el, icon, muted, small, space, toast } from './elements.js';
+import { repoLabel } from './platform.js';
 
 const scroll = document.querySelector('#scroll');
 const toolbarObserver = new ResizeObserver(([entry]) => {
@@ -77,10 +78,39 @@ export function parallelText(root, original) {
     if (text && text !== n.textContent.trim()) n.append(el('span', 'parallel-source', text));
   }
 }
-export function createReading({ invoke, nextId, active, settings, configure, ask, redraw, save }) {
+export function createReading({ invoke, nextId, active, settings, configure, ask, redraw, save, taskCenter }) {
   const jobs = new Map();
   const visible = (t) => t === active() && t.pane === 'readme' && !t.language;
+  taskCenter.register('translate', () =>
+    [...jobs].flatMap(([id, t]) => {
+      const job = t.translating;
+      if (!job || job.cachedOnly) return [];
+      const total = job.total || 0;
+      return [
+        {
+          id: `translate:${id}`,
+          title: '翻译 README',
+          detail: repoLabel(t.name),
+          icon: 'Languages',
+          state: job.paused ? 'paused' : 'running',
+          message: total
+            ? `${job.done} / ${total} 段${job.failed ? ` · ${job.failed} 段保留原文` : ''}`
+            : '准备翻译…',
+          progress: total ? Math.min(100, Math.floor((job.done * 100) / total)) : null,
+          actions: [
+            {
+              action: job.paused ? 'resume' : 'pause',
+              label: job.paused ? '继续翻译' : '暂停翻译',
+              run: () => control(t, job.paused ? 'resume' : 'pause'),
+            },
+            { action: 'cancel', label: '取消翻译', run: () => control(t, 'cancel') },
+          ],
+        },
+      ];
+    }),
+  );
   function paint(t) {
+    taskCenter.changed();
     if (t.pane !== 'readme' || t.language || t.restore) return;
     if (
       visible(t) &&

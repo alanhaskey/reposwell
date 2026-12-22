@@ -19,13 +19,29 @@ const safe = (s, fallback) =>
     ? s
     : fallback;
 
-export function createClones({ invoke, nextId, listen }) {
+export function createClones({ invoke, nextId, listen, taskCenter }) {
   // Git clones a branch, not the revision of the snapshot being read. Keep one
   // row per platform/repo/branch; each attempt has a distinct IPC job ID.
   const tasks = new Map();
   const running = new Map();
   const finished = new Set();
   let picking = false;
+  taskCenter.register('clone', () =>
+    [...tasks.values()]
+      .filter(live)
+      .map((task) => ({
+        id: `clone:${task.job}`,
+        title: `克隆 ${repoLabel(task.name)}`,
+        detail: task.branch,
+        icon: 'GitFork',
+        state: task.cancel ? 'cancelling' : task.stage === 'saving' ? 'saving' : 'running',
+        message: task.message,
+        progress: Number.isFinite(task.percent) ? task.percent : null,
+        actions: cancellable(task)
+          ? [{ action: 'cancel', label: '取消克隆', run: () => cancel(task) }]
+          : [],
+      })),
+  );
   const menu = el('details', 'menu clone-menu');
   const summary = el('summary', 'icon', icon('ArrowDownToLine'));
   const heading = el('b');
@@ -147,6 +163,7 @@ export function createClones({ invoke, nextId, listen }) {
   function paint(task) {
     task.row.querySelector('.clone-state').sync();
     syncProject(task.key);
+    taskCenter.changed();
   }
   function setPicking(value) {
     picking = value;
