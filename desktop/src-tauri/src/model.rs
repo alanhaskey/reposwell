@@ -15,6 +15,7 @@ pub enum Task {
     Translate,
     Release,
     Intro,
+    Research,
 }
 impl Task {
     pub fn label(self) -> &'static str {
@@ -25,6 +26,7 @@ impl Task {
             Self::Translate => "translate",
             Self::Release => "release",
             Self::Intro => "intro",
+            Self::Research => "research",
         }
     }
 }
@@ -35,14 +37,33 @@ pub async fn ask(
     task: &str,
     input: Value,
 ) -> Result<Value, String> {
+    ask_controlled(app, cfg, purpose, task, input, None).await
+}
+pub(super) async fn ask_controlled(
+    app: &App,
+    cfg: &Config,
+    purpose: Task,
+    task: &str,
+    input: Value,
+    job: Option<&jobs::Job<'_>>,
+) -> Result<Value, String> {
     if cfg.key.is_empty() {
         return Err("请先在设置中配置模型密钥".into());
     }
-    let _permit = app
-        .model_slots
-        .acquire()
-        .await
-        .map_err(|_| "模型任务被取消")?;
+    let _permit = loop {
+        if let Some(j) = job {
+            j.ready().await?;
+        }
+        let permit = app
+            .model_slots
+            .acquire()
+            .await
+            .map_err(|_| "模型任务被取消")?;
+        if job.is_none_or(|j| j.running()) {
+            break permit;
+        }
+        // A paused job cannot occupy a model slot while waiting for Resume.
+    };
     // The preference may have changed while a feed batch waited for a slot.
     if matches!(purpose, Task::Intro) && !app.db.auto_intro() {
         return Err("中文简介已关闭".into());
@@ -182,11 +203,8 @@ fn check(value: &Value, body: &str, archived: bool) -> Result<Value, String> {
         json!({"summary":summary,"verdict":verdict,"reason":if verdict=="insufficient"{"可核实的 README 证据不足，请结合原文判断。"}else if archived {"该仓库已归档，请确认替代方案及维护风险。"}else{&reason},"notFor":short(text(value,"notFor"),250),"capabilities":caps,"alternatives":pairs(&value["alternatives"],"name","when",3),"sections":sections,"warnings":warnings,"confidence":confidence}),
     )
 }
-pub async fn brief(app: &App, cfg: &Config, view: &Value, force: bool) -> Result<Value, String> {
+fn brief_key(cfg: &Config, view: &Value) -> String {
     let body = text(view, "readme");
-    if body.is_empty() {
-        return Ok(Value::Null);
-    }
     let mut key = hash(&format!(
         "{BRIEF_VERSION}:{}:{}:{}:{}:{}:{}",
         cfg.endpoint,
@@ -199,12 +217,24 @@ pub async fn brief(app: &App, cfg: &Config, view: &Value, force: bool) -> Result
     if let Some(rev) = view["revision"].as_str() {
         key = hash(&format!("{key}:{rev}:{}", text(view, "branch")));
     }
+    key
+}
+pub fn cached_brief(db: &Store, cfg: &Config, view: &Value) -> Option<Value> {
+    let mut b = db.cache(&brief_key(cfg, view), 86400 * 90)?;
+    b["cached"] = json!(true);
+    Some(b)
+}
+pub async fn brief(app: &App, cfg: &Config, view: &Value, force: bool) -> Result<Value, String> {
+    let body = text(view, "readme");
+    if body.is_empty() {
+        return Ok(Value::Null);
+    }
     if !force {
-        if let Some(mut b) = app.db.cache(&key, 86400 * 90) {
-            b["cached"] = json!(true);
-            return Ok(b);
+        if let Some(hit) = cached_brief(&app.db, cfg, view) {
+            return Ok(hit);
         }
     }
+    let key = brief_key(cfg, view);
     if cfg.key.is_empty() {
         return Ok(Value::Null);
     }

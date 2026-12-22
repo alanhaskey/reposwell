@@ -48,7 +48,7 @@ pub async fn recommendations(app: State<'_, App>, force: bool) -> Result<Value, 
         Value::Null
     } else {
         app.db
-            .cache(&hash(&format!("stars:{}", cfg.token)), 90 * 86400)
+            .cache(&github::recent_key(&cfg.token), 90 * 86400)
             .unwrap_or_default()
     };
     let stars = array(&starred["items"]);

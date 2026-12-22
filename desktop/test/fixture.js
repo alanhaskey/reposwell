@@ -171,6 +171,117 @@
   }
   const state = (window.fixture = { calls, waiting, delay: false, hasKey: true });
   const scenario = location.search;
+  if (scenario.startsWith('?collections')) {
+    state.hasKey = false;
+    state.hasToken = scenario !== '?collections-locked';
+    state.starItems = [];
+    if (scenario === '?collections') {
+      const featured = [
+        [
+          'northlab/Lenskit',
+          'Swift',
+          8400,
+          'Screen text recognition on macOS',
+          '离线识别屏幕上的中英文，框选后直接复制到剪贴板。',
+          ['macos', 'capture', 'local-ocr'],
+        ],
+        [
+          'foldwork/Papergrid',
+          'Python',
+          5200,
+          'Scan documents with tables',
+          '批量处理扫描文档，提取表格和段落，导出为可编辑文件。',
+          ['pdf', 'ocr', 'tables'],
+        ],
+        [
+          'gitee:pinewood/Inkstone',
+          'Rust',
+          2150,
+          'Local-first Markdown notebook',
+          '轻量的本地笔记工具，支持 Markdown 双向链接和全文检索。',
+          ['markdown', 'notes'],
+        ],
+        [
+          'smallbay/TextDock',
+          'Swift',
+          3100,
+          'Clipboard organizer for Mac',
+          '菜单栏剪贴板管理器，按来源整理文字与图片。',
+          ['clipboard', 'macos'],
+        ],
+        [
+          'glyphworks/Glyphline',
+          'Rust',
+          2600,
+          'Extract text from image files',
+          '在命令行中识别图片，支持纯文本与 JSON 输出。',
+          ['ocr', 'cli'],
+        ],
+        [
+          'gitee:northlab/Lenskit',
+          'TypeScript',
+          630,
+          'Browser screenshot controls',
+          '浏览器插件，截取网页长图并自动添加标注。',
+          ['web-capture', 'browser'],
+        ],
+        [
+          'dawnkit/Snapling',
+          'Swift',
+          1900,
+          'Translation and OCR',
+          '选区取词，支持本地识别和中英文对照翻译。',
+          ['translation', 'ocr'],
+        ],
+        [
+          'seacrest/ArchiveBox',
+          'Go',
+          1360,
+          'Personal document archive',
+          '为个人档案生成索引，支持标签与模糊搜索。',
+          ['archive', 'index'],
+        ],
+      ].map(([name, language, stars, description, summary, topics], i) => ({
+        name,
+        language,
+        stars,
+        description,
+        brief: { summary },
+        topics,
+        pushed: `2026-12-${17 - i}`,
+        license: i % 3 === 1 ? 'Apache-2.0' : 'MIT',
+        saved: true,
+      }));
+      const extra = Array.from({ length: 1010 }, (_, i) => ({
+        ...projects[i % 5],
+        name: `studio/tool-${i}`,
+        description: `Utility ${i}`,
+        topics: ['tools', 'studio'],
+        saved: true,
+      }));
+      const last = {
+        ...projects[0],
+        name: 'LASTLAB/DeepFinder',
+        description: 'Scan a multilingual archive',
+        topics: ['archive-index'],
+        brief: { summary: '离线索引工具，支持批量检索。' },
+        saved: true,
+      };
+      for (const item of [...featured, ...extra, last].reverse()) cards.set(item.name, item);
+      state.starItems = [
+        ...featured.filter((r) => !r.name.startsWith('gitee:')).map(({ brief, ...r }) => r),
+        ...extra,
+        {
+          ...last,
+          name: 'lastlab/deepfinder',
+          brief: null,
+          topics: ['deep-search'],
+          description: 'Fast document matching',
+        },
+      ];
+      state.starItems[0] = { ...state.starItems[0], name: 'NorthLab/LensKit' };
+    }
+  }
   if (scenario === '?no-intro-key') state.hasKey = false;
   if (scenario === '?intro-error') state.introError = true;
   if (scenario === '?feeds') state.waitIntro = true;
@@ -266,6 +377,7 @@
       case 'external':
         return;
       case 'save_settings':
+        state.metrics = params.values.metrics;
         if (params.values.giteeToken != null) state.hasGiteeToken = !!params.values.giteeToken;
         if (params.values.token != null) state.hasToken = !!params.values.token;
         state.autoMedia = params.values.autoMedia;
@@ -283,7 +395,7 @@
           autoMedia: state.autoMedia ?? true,
           autoIntro: state.autoIntro ?? true,
           hasGiteeToken: !!state.hasGiteeToken,
-          metrics: true,
+          metrics: state.metrics ?? true,
           canQueryBalance: true,
           model: '示例模型',
           endpoint: 'https://example.invalid',
@@ -370,7 +482,24 @@
           rows.push({ day: '2026-12-01', task: 'translate', model: 'demo-main', n: 1, total: 1234 });
         if (params.days === 90) await deferred('period');
         return {
-          events: { front: [3, 0], background: [2, 0], tokens: [19, 55630] },
+          events: {
+            front: [3, 0],
+            background: [2, 0],
+            tokens: [19, 55630],
+            research: [3, 0],
+            research_grounded: [1, 0],
+            research_partial: [1, 0],
+            research_insufficient: [1, 0],
+            research_cancel: [1, 0],
+            research_retry: [1, 0],
+            research_incomplete: [1, 0],
+            download_start: [3, 0],
+            download_cancel: [1, 0],
+            download_error: [1, 0],
+            source_index_hit: [1, 0],
+            source_index_build: [1, 0],
+            source_index_fallback: [1, 0],
+          },
           rows: params.days === 1 ? rows.slice(0, 2) : rows,
         };
       }
@@ -403,8 +532,12 @@
           topics: [],
           at: 1797385000,
         };
-      case 'starred':
-        return { items: projects, topics: [], at: 1797385000 };
+      case 'starred': {
+        const items = state.starItems || projects;
+        if (state.waitStars) await deferred('stars');
+        if (state.starListError) throw '模拟同步失败';
+        return { items: structuredClone(items), note: state.starNote, at: 1797385000 };
+      }
       case 'search_more': {
         if (state.waitMore) await deferred('more');
         if (state.moreError) throw '模拟分页失败';
@@ -482,6 +615,11 @@
         const { name, id } = params;
         if (name === 'demo/error') throw Error('模拟解析失败');
         const full = data(name);
+        if (scenario === '?collections' && cards.has(name)) {
+          const { brief, ...card } = cards.get(name);
+          Object.assign(full, card);
+          Object.assign(full.brief, brief);
+        }
         if (name === 'demo/media')
           full.readme =
             '# 媒体测试\n\n' +
@@ -511,7 +649,27 @@
           full.topics = ['topic-one', 'topic-two', 'topic-three', 'topic-four'];
           full.brief.summary = '先框选要识别的区域，结果会直接进入剪贴板。'.repeat(9);
         }
+        full.saved = cards.get(name)?.saved;
         const base = { ...full, brief: null };
+        if (state.cachedPreview) {
+          state['repo-preview']({
+            payload: {
+              id,
+              stage: 'cached',
+              view: { ...base, readme: '# Previous README\n\nStill readable.', blob: 'older' },
+            },
+          });
+          await deferred('cached');
+        }
+        if (state.progressive) {
+          const early = (stage, view) => state['repo-preview']({ payload: { id, stage, view } });
+          const metadata = { name, branch: 'main', description: base.description, stars: base.stars };
+          early('metadata', metadata);
+          await deferred('metadata');
+          early('readme', { ...metadata, readme: base.readme, readmePath: base.readmePath, blob: base.blob });
+          early('metadata', metadata);
+          await deferred('readme');
+        }
         cards.set(name, base);
         profile({ payload: { id, view: base } });
         if (state.delay) await deferred(name);
@@ -570,7 +728,20 @@
         return { ...data(params.name).brief, reason: '分支专属解读' };
       case 'releases':
         return data(params.name).releases;
+      case 'cancel_download':
+        if (state.waitCancel) await deferred('cancel-' + params.job);
+        if (state.cancelError) throw '模拟取消请求未送达';
+        return state.acceptCancel !== false;
       case 'download_asset': {
+        if (state.holdDownload) {
+          return new Promise((resolve, reject) => {
+            waiting.set('download-' + params.job, ({ error, file }) => {
+              waiting.delete('download-' + params.job);
+              if (error) reject(error);
+              else resolve(file);
+            });
+          });
+        }
         if (state.downloadError) throw Error('模拟下载中断');
         state.progress?.({ payload: { job: params.job, received: 500, total: 1000 } });
         return params.id ? 'Lenskit.dmg' : 'source.zip';
@@ -607,7 +778,84 @@
             ? '# Notes\n\n**Nested** [Guide](setup.md)'
             : 'const sample = true;',
         };
+      case 'ask_project': {
+        const { id, name, revision, question } = params;
+        state['research-progress']({ payload: { id, message: '阅读 Sources/Recognition.swift' } });
+        if (state.holdQuestion) await deferred('ask-' + id);
+        if (state.failQuestion) throw '模拟研究失败';
+        const sha = revision || 'a49bc12'.padEnd(40, '0');
+        const path = 'Sources/Recognition.swift';
+        if (state.evidence === 'insufficient')
+          return {
+            status: 'insufficient',
+            answer: '当前文件未包含这段实现。',
+            citations: [],
+            revision: sha,
+            files: [path],
+          };
+        return {
+          status: state.evidence || 'grounded',
+          sampleId: state.omitSample || state.metrics === false ? undefined : 'turn-' + id,
+          revision: sha,
+          files: ['README.md', path, 'Sources/Clipboard.swift'],
+          answer:
+            question === '从哪一行开始？'
+              ? '识别请求从第 28 行开始。'
+              : '框选结束后，应用把截图交给系统的 Vision 框架，在本机识别文字 [1]。识别结果随后写入剪贴板 [2]。\n\n在这条处理路径里，没有看到上传图片的调用。',
+          citations: [
+            {
+              path,
+              line: 28,
+              end: 30,
+              quote:
+                'let request = VNRecognizeTextRequest()\nrequest.recognitionLevel = .accurate\ntry handler.perform([request])',
+              url: `https://github.com/${name}/blob/${sha}/${path}#L28-L30`,
+            },
+            {
+              path: 'Sources/Clipboard.swift',
+              line: 12,
+              end: 12,
+              quote: 'pasteboard.setString(text, forType: .string)',
+              url: `https://github.com/${name}/blob/${sha}/Sources/Clipboard.swift#L12`,
+            },
+          ],
+        };
+      }
+      case 'save_research_sample':
+      case 'remove_research_sample':
+      case 'clear_research_samples':
+        if (state.waitSample) await deferred('sample');
+        if (state.failSample) throw '模拟样本操作失败';
+        return;
+      case 'cancel_research':
+      case 'translation_control':
+        return;
+      case 'translate_selection':
+        return { text: '在本机识别屏幕上的文字。' };
       case 'translate':
+        if (scenario.startsWith('?reader')) {
+          if (params.cachedOnly && scenario === '?reader-miss') throw '译文缓存不完整，已保留原文';
+          const original = data(params.name).readme;
+          const pairs = [
+            ['Quick start', '快速开始'],
+            [quote, '文字识别完全在 Mac 上进行，图片和识别出的文字都不会发送到服务器。'],
+            [copy, '按下 ⌥ 空格键，拖动框选，识别出的文字会直接复制到剪贴板。'],
+            ['Example paragraph 12', '示例段落 12'],
+          ];
+          if (!params.cachedOnly && state.holdTranslation) {
+            const push = ([part, text], done) => {
+              const start = original.indexOf(part);
+              state['translation-progress']({
+                payload: { id: params.id, start, end: start + part.length, done, total: 4, failed: 0, text },
+              });
+            };
+            push(pairs[3], 1);
+            push(pairs[1], 2);
+            push(pairs[0], 3);
+            await deferred('translate-' + params.id);
+          }
+          return { text: pairs.reduce((s, [a, b]) => s.replace(a, b), original), failed: 0 };
+        }
         return { text: '## 译文\n示例翻译\n\n|输入|输出|\n|---|---|\n|图片|文字|' };
       case 'track':
         return;

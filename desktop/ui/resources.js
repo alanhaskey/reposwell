@@ -52,60 +52,69 @@ function size(n) {
   if (n == null) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1048576).toFixed(1)} MB`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${(n / 1073741824).toFixed(1)} GB`;
 }
-export function createReleases({ invoke, date, track, settings, renderNotes, external }) {
+export function createReleases({ nextId, invoke, date, track, settings, renderNotes, external }) {
+  // A file is identified by its repository, release and asset (0 = source ZIP).
+  // A transfer attempt has its own window-wide ID, including after cancellation.
   const jobs = new Map();
-  let serial = 0;
-  function update(job) {
-    for (const row of document.querySelectorAll('.asset'))
-      if (row.dataset.key === job.key) {
-        const b = row.querySelector('.action');
-        b.disabled = job.busy;
-        b.replaceChildren(
-          icon(job.busy ? 'LoaderCircle' : job.done ? 'Check' : 'ArrowDownToLine', 15),
-          job.label,
-        );
-        b.title = job.done ? `已保存到下载/${job.done}，再次下载` : job.label;
-        row.querySelector('.asset-status').textContent = job.message || '';
-      }
-  }
-  const progress = ({ job, received, total }) => {
-    const j = [...jobs.values()].find((x) => x.id === job);
-    if (!j?.busy) return;
-    j.label = total ? `${Math.min(99, Math.floor((received / total) * 100))}%` : size(received);
-    update(j);
+  const running = new Map();
+  const phases = { downloading: 0, verifying: 1, saving: 2 };
+  const labels = {
+    idle: '下载',
+    cancel: '取消',
+    cancelling: '取消中',
+    saving: '保存中',
+    done: '已下载',
+    error: '重试',
   };
+  function actionMode(state) {
+    if (state?.done) return 'done';
+    if (state?.error) return 'error';
+    if (!state?.busy) return 'idle';
+    if (state.phase === 'saving' || state.cancel === 'finishing') return 'saving';
+    return state.cancel ? 'cancelling' : 'cancel';
+  }
+  function progress({ job, received, total, phase = 'downloading' }) {
+    const state = running.get(job);
+    if (!state || !Object.hasOwn(phases, phase) || phases[phase] < phases[state.phase]) return;
+    if (phase === state.phase && received < state.received) return;
+    if (Number.isSafeInteger(received) && received > state.received) state.received = received;
+    if (Number.isSafeInteger(total) && total > 0 && !state.total) state.total = total;
+    state.phase = phase;
+    state.connected = true;
+    state.paint();
+  }
+  async function cancel(state) {
+    if (state.cancel || state.phase === 'saving') return;
+    state.cancel = 'pending';
+    state.paint();
+    try {
+      const accepted = await invoke('cancel_download', { job: state.id });
+      if (running.get(state.id) !== state) return;
+      // An acknowledgement cannot determine the file's outcome. Only the
+      // original download promise commits success, cancellation or failure.
+      state.cancel = accepted ? 'accepted' : 'finishing';
+    } catch {
+      if (running.get(state.id) !== state) return;
+      state.cancel = null;
+      if (state.phase !== 'saving') toast('取消请求未送达，请重试');
+    }
+    state.paint();
+  }
   function asset(name, v, a) {
-    const key = JSON.stringify([name, v.tag, a.id]);
-    const job = jobs.get(key);
+    const key = JSON.stringify([name.toLowerCase(), v.tag, a.id]);
+    const label = el('span');
     const button = btn(
-      'action',
+      'action asset-action',
       '下载 ' + a.name,
-      async () => {
-        if (jobs.get(key)?.busy) return;
-        const state = { id: ++serial, key, label: '下载中', busy: true };
-        jobs.set(key, state);
-        update(state);
-        try {
-          state.done = await invoke('download_asset', { name, tag: v.tag, id: a.id, job: state.id });
-          state.label = '已下载';
-          state.message = `下载/${state.done}`;
-          toast('已保存到「下载」：' + state.done);
-          track('download');
-        } catch (e) {
-          state.label = '重试';
-          state.message = String(e);
-          toast(String(e));
-        } finally {
-          state.busy = false;
-          update(state);
-        }
-      },
-      icon(job?.busy ? 'LoaderCircle' : job?.done ? 'Check' : 'ArrowDownToLine', 15),
-      job?.label || '下载',
+      start,
+      icon('ArrowDownToLine', 15),
+      icon('X', 15),
+      icon('Check', 15),
+      label,
     );
-    button.disabled = !!job?.busy;
     const copy =
       a.url &&
       btn(
@@ -117,16 +126,100 @@ export function createReleases({ invoke, date, track, settings, renderNotes, ext
         },
         icon('Copy', 15),
       );
+    const status = el('small', 'asset-status');
+    status.setAttribute('role', 'status');
+    const amount = el('span', 'asset-amount');
+    const fill = el('i');
+    const bar = div('asset-meter', fill);
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', a.name + ' 下载进度');
     const row = div(
       'asset',
       icon(a.id ? 'Archive' : 'CodeXml', 17),
-      div('asset-name', el('b', '', a.name), el('small', 'asset-status', job?.message || '')),
-      space(),
-      muted(size(a.size)),
+      div('asset-name', el('b', '', a.name), status),
+      amount,
       copy,
       button,
+      bar,
     );
-    row.dataset.key = key;
+    // All elements survive progress notifications. Only the bar transform and
+    // numeric text change during transfer; the active control keeps its focus.
+    function paint() {
+      const state = jobs.get(key);
+      const busy = !!state?.busy;
+      const mode = actionMode(state);
+      const known = busy && state.total > 0;
+      if (row.dataset.mode !== mode) {
+        row.dataset.mode = mode;
+        label.textContent = labels[mode];
+        button.disabled = mode === 'saving' || mode === 'cancelling';
+        button.title = state?.done
+          ? `已保存到下载/${state.done}，再次下载`
+          : `${mode === 'cancel' ? '取消下载' : label.textContent} ${a.name}`;
+        button.setAttribute('aria-label', button.title);
+      }
+      const message = state?.message || '';
+      if (status.textContent !== message) {
+        status.textContent = message;
+        status.title = message;
+      }
+      status.hidden = !message;
+      const fraction = known ? Math.min(1, state.received / state.total) : 0;
+      const percent = known ? Math.min(100, Math.floor((state.received * 100) / state.total)) : 0;
+      let value = busy ? '' : size(a.size);
+      if (mode === 'cancel') {
+        if (state.phase === 'verifying') value = '校验中';
+        else if (known) value = `${percent}%`;
+        else value = state.connected ? size(state.received) : '连接中';
+      }
+      if (amount.textContent !== value) amount.textContent = value;
+      amount.title = busy ? `${size(state.received)}${known ? ' / ' + size(state.total) : ''}` : '';
+      bar.hidden = mode !== 'cancel';
+      if (!bar.hidden) {
+        bar.classList.toggle('unknown', !known);
+        if (known) {
+          bar.setAttribute('aria-valuenow', String(percent));
+          fill.style.transform = `scaleX(${fraction})`;
+        } else {
+          bar.removeAttribute('aria-valuenow');
+          fill.style.removeProperty('transform');
+        }
+        bar.setAttribute('aria-valuetext', value);
+      }
+    }
+    async function start() {
+      const previous = jobs.get(key);
+      if (previous?.busy) return cancel(previous);
+      const state = { id: nextId(), busy: true, phase: 'downloading', received: 0, total: 0, paint };
+      jobs.set(key, state);
+      running.set(state.id, state);
+      paint();
+      try {
+        state.done = await invoke('download_asset', { name, tag: v.tag, id: a.id, job: state.id });
+        state.message = `下载/${state.done}`;
+        toast('已保存到「下载」：' + state.done);
+      } catch (e) {
+        if (String(e) === '下载已取消') state.message = '已取消';
+        else {
+          state.error = true;
+          state.message = String(e);
+          toast(state.message);
+        }
+      } finally {
+        running.delete(state.id);
+        state.busy = false;
+        state.cancel = null;
+        state.paint();
+        // Do not retain a closed tab's DOM after the last progress notification.
+        delete state.paint;
+      }
+    }
+    row.syncDownload = () => {
+      const state = jobs.get(key);
+      if (state?.busy) state.paint = paint;
+      paint();
+    };
+    row.syncDownload();
     return row;
   }
   function populate(t, v, notes) {
@@ -355,7 +448,7 @@ export function createReleases({ invoke, date, track, settings, renderNotes, ext
     if (t.releaseBox.dataset.stale) {
       delete t.releaseBox.dataset.stale;
       t.releaseRender();
-    } else for (const job of jobs.values()) if (job.busy || job.done || job.message) update(job);
+    } else for (const row of t.releaseBox.querySelectorAll('.asset')) row.syncDownload();
   }
   return { render, progress, resume };
 }

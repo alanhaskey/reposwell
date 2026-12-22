@@ -202,13 +202,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
       wrapper.updateToken = (ok) => (tokenNote.hidden = ok);
       wrapper.updateToken(hasToken);
       wrapper.replaceChildren(
-        div(
-          'settings-toolbar',
-          controls.status,
-          space(),
-          controls.action,
-          btn('link', '查看消息', () => go('inbox')),
-        ),
+        div('settings-toolbar', controls.status, space(), controls.action),
         controls.notes,
         div(
           'pref-group',

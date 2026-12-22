@@ -188,6 +188,7 @@ export function closeViewer() {
 export function mediaPreview(url, alt, load, fallback) {
   const label = alt || url.split('/').pop();
   const host = el('span', 'media-host');
+  host.sourceUrl = url;
   host.manualOnly = /\.(mp3|m4a|wav|ogg|flac)$/i.test(url);
   const button = btn(
     'md-image',

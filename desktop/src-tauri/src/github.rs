@@ -4,8 +4,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use provider::{at_ref, decode};
 use regex::Regex;
 use reqwest::header::LINK;
-use std::collections::HashSet;
 use store::Config;
+
+mod stars;
+pub(crate) use stars::{recent_key, recent_stars, starred};
 
 pub fn valid(name: &str) -> bool {
     let Some((owner, repo)) = name.split_once('/') else {
@@ -139,14 +141,8 @@ pub(super) async fn readme_text(
     String::from_utf8(bytes).map_err(|_| "README 不是 UTF-8 文本".to_owned())
 }
 
-pub(super) async fn contributors(app: &App, cfg: &Config, name: &str) -> Option<u64> {
-    let r = response(auth(
-        app,
-        cfg,
-        &format!("repos/{name}/contributors?per_page=1&anon=1"),
-    ))
-    .await
-    .ok()?;
+pub(super) async fn contributors(req: reqwest::RequestBuilder) -> Option<u64> {
+    let r = response(req).await.ok()?;
     if let Some(link) = r.headers().get(LINK) {
         return Regex::new(r#"[?&]page=(\d+)>;\s*rel="last""#)
             .ok()?
@@ -276,15 +272,20 @@ pub async fn repo_star(
     if !valid(&name) {
         return Err("仓库名无效".into());
     }
-    let _guard = if desired.is_some() {
-        Some(app.star_lock.lock().await)
-    } else {
-        None
-    };
+    // A write queued behind a long sync must not move to a newly selected account.
     let cfg = app.db.config(false)?;
     if cfg.token.is_empty() {
         return Err("请先在设置中填写 GitHub Token".into());
     }
+    let _guard = if desired.is_some() {
+        let lock = app.star_lock.lock().await;
+        if !app.db.github_current(&cfg) {
+            return Err("GitHub 账号已更换，请重新操作".into());
+        }
+        Some(lock)
+    } else {
+        None
+    };
     let method = match desired {
         Some(true) => reqwest::Method::PUT,
         Some(false) => reqwest::Method::DELETE,
@@ -308,102 +309,15 @@ pub async fn repo_star(
         .status()
         .as_u16();
     let starred = star_result(desired, status)?;
-    if desired == Some(false) {
+    if desired == Some(false) && app.db.github_current(&cfg) {
         let _ = app.db.unstar_watch(Some(&name));
     }
     if desired.is_some() {
         // A local cache failure must not report a failed remote mutation.
-        let _ = update_star_cache(
-            &app.db,
-            &hash(&format!("stars:{}", cfg.token)),
-            &name,
-            starred,
-        );
+        let _ = stars::update_star_cache(&app.db, &cfg.token, &name, starred);
     }
     Ok(starred)
 }
-fn update_star_cache(db: &Store, list_key: &str, name: &str, starred: bool) -> Result<(), String> {
-    let key = format!("repo:1:{}", name.to_lowercase());
-    // Preserve the original cache age and README blob used for translation.
-    let mut repo = db.cache(&key, 90 * 86400);
-    if let Some(v) = &mut repo {
-        if let Some(n) = v["stars"].as_u64() {
-            v["stars"] = json!(if starred {
-                n.saturating_add(1)
-            } else {
-                n.saturating_sub(1)
-            });
-            db.update_cached(&key, v)?;
-        }
-    }
-    let Some(mut cached) = db.cache(list_key, 90 * 86400) else {
-        return Ok(());
-    };
-    if let Some(items) = cached["items"].as_array_mut() {
-        items.retain(|c| !text(c, "name").eq_ignore_ascii_case(name));
-        if starred {
-            let Some(v) = repo else {
-                return db.invalidate(list_key);
-            };
-            let mut entry = json!({});
-            for field in [
-                "name",
-                "description",
-                "language",
-                "topics",
-                "stars",
-                "license",
-                "pushed",
-                "archived",
-            ] {
-                entry[field] = v[field].clone()
-            }
-            items.insert(0, entry);
-            items.truncate(1000);
-        }
-        db.update_cached(list_key, &cached)?;
-    }
-    Ok(())
-}
-pub async fn starred(app: &App, force: bool) -> Result<Value, String> {
-    let _guard = app.star_lock.lock().await;
-    let cfg = app.db.config(false)?;
-    if cfg.token.is_empty() {
-        return Err("请在设置中填写 GitHub Token 后读取标星。不会修改 GitHub 账号。".into());
-    }
-    let key = hash(&format!("stars:{}", cfg.token));
-    if !force {
-        if let Some(hit) = app.db.cache(&key, 1800) {
-            return Ok(hit);
-        }
-    }
-    let mut items = Vec::new();
-    let mut seen = HashSet::new();
-    for page in 1..=10 {
-        let list = data(auth(
-            app,
-            &cfg,
-            &format!("user/starred?per_page=100&page={page}"),
-        ))
-        .await?;
-        let repos = list.as_array().ok_or("GitHub 标星列表格式不正确")?;
-        for r in repos {
-            if r["private"] == false
-                && valid(text(r, "full_name"))
-                && seen.insert(text(r, "full_name").to_lowercase())
-            {
-                items.push(card(r));
-            }
-        }
-        if repos.len() < 100 {
-            break;
-        }
-    }
-    let value = json!({"items":items,"at":chrono::Utc::now().timestamp()});
-    app.db.put(&key, &value)?;
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,23 +335,6 @@ mod tests {
         let page = parse_page(&large, 40, 25).unwrap();
         assert!(!page.more);
         assert!(page.note.unwrap().contains("上限"));
-    }
-    #[test]
-    fn star_cache_preserves_readme() {
-        let db = Store::open(std::path::Path::new(":memory:")).unwrap();
-        db.put("list", &json!({"items":[]})).unwrap();
-        db.put(
-            "repo:1:a/b",
-            &json!({"name":"a/b","stars":10,"readme":"hello"}),
-        )
-        .unwrap();
-        update_star_cache(&db, "list", "a/b", true).unwrap();
-        let list = db.cache("list", 99).unwrap();
-        assert_eq!(list["items"][0]["stars"], 11);
-        assert!(list["items"][0]["readme"].is_null());
-        update_star_cache(&db, "list", "a/b", false).unwrap();
-        assert_eq!(db.cache("list", 99).unwrap()["items"], json!([]));
-        assert_eq!(db.cache("repo:1:a/b", 99).unwrap()["readme"], "hello");
     }
     #[test]
     fn star_status() {

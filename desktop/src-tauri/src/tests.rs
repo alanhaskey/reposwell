@@ -36,6 +36,20 @@ fn cache_library_and_metrics() {
     assert_eq!(db.library().unwrap().len(), 1);
 }
 #[test]
+fn collection_search_metrics_only_accept_fixed_event_names() {
+    let db = Store::open(std::path::Path::new(":memory:")).unwrap();
+    for key in ["saved_search", "saved_pick", "stars_search", "stars_pick"] {
+        assert!(allowed_event(key));
+        assert!(!allowed_event(&format!("{key}:demo/example")));
+        db.stat(key, 0);
+    }
+    let events = db.stats(1).unwrap();
+    assert_eq!(events.as_object().unwrap().len(), 4);
+    db.set("metrics", "0").unwrap();
+    db.stat("stars_search", 0);
+    assert_eq!(db.stats(1).unwrap(), events);
+}
+#[test]
 fn version_matches_package_and_cannot_be_overridden_by_settings() {
     let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     assert_eq!(config["productName"], "RepoSwell");
@@ -101,7 +115,7 @@ async fn live() {
     let cfg = store::Config::default();
     let info = Repo::parse("honojs/hono")
         .unwrap()
-        .profile(&app, &cfg, false)
+        .load_profile(&app, &cfg, |_, _| {})
         .await
         .unwrap();
     assert!(!text(&info, "readme").is_empty());

@@ -7,6 +7,8 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="reader.css" />
     <link rel="stylesheet" href="workspace.css" />
+    <link rel="stylesheet" href="collections.css" />
+    <link rel="stylesheet" href="research.css" />
   </head>
   <body>
     <aside aria-label="搜索工作区">
@@ -22,7 +24,10 @@
         <div id="tabs" role="tablist" aria-label="工作区页签" data-tauri-drag-region></div>
         <div id="toolbar"></div>
       </header>
-      <div id="scroll"><div id="content" role="tabpanel"></div></div>
+      <div id="reading-space">
+        <div id="scroll"><div id="content" role="tabpanel"></div></div>
+        <section id="research" aria-label="问项目" hidden></section>
+      </div>
     </main>
     <dialog id="dialog"></dialog>
     <div role="status" id="toast" hidden></div>

@@ -1,5 +1,6 @@
 use super::*;
 mod notices;
+mod samples;
 use rusqlite::{params, Connection, OptionalExtension};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
@@ -36,6 +37,7 @@ fn put_secret(key: &str, value: &str) -> Result<(), String> {
 #[derive(Clone, Default)]
 pub struct Config {
     pub token: String,
+    pub github_epoch: u64,
     pub gitee_token: String,
     pub key: String,
     pub endpoint: String,
@@ -43,7 +45,8 @@ pub struct Config {
     pub fast: String,
 }
 
-pub struct Store(Mutex<Connection>, Mutex<()>);
+// The in-memory generation cancels pagination on account changes, without rereading Keychain.
+pub struct Store(Mutex<Connection>, Mutex<u64>);
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let c = Connection::open(path)?;
@@ -60,7 +63,8 @@ impl Store {
  CREATE TRIGGER IF NOT EXISTS clear_token_day AFTER DELETE ON stats WHEN OLD.event='tokens'
  BEGIN DELETE FROM token_daily WHERE day=OLD.day; END;")?;
         notices::migrate(&c)?;
-        Ok(Self(Mutex::new(c), Mutex::new(())))
+        samples::migrate(&c)?;
+        Ok(Self(Mutex::new(c), Mutex::new(0)))
     }
     fn pref(&self, key: &str, default: &str) -> String {
         self.0
@@ -104,8 +108,11 @@ impl Store {
     pub fn model_config(&self, model: bool) -> Result<Config, String> {
         self.read_config(None, model)
     }
+    pub fn github_current(&self, cfg: &Config) -> bool {
+        cfg.github_epoch == *self.1.lock().unwrap()
+    }
     fn read_config(&self, platform: Option<Platform>, model: bool) -> Result<Config, String> {
-        let _guard = self.1.lock().unwrap();
+        let epoch = self.1.lock().unwrap();
         let base = self.pref("endpoint", ENDPOINT);
         let key = if model && self.pref("key_host", "") == base {
             secret(KEY)?
@@ -128,6 +135,7 @@ impl Store {
         let fast = if fast.is_empty() { model.clone() } else { fast };
         Ok(Config {
             token,
+            github_epoch: *epoch,
             gitee_token,
             key,
             endpoint: base,
@@ -164,7 +172,7 @@ impl Store {
         card["brief"]["summary"].as_str().map(str::to_owned)
     }
     pub fn save(&self, v: Value) -> Result<Value, String> {
-        let _guard = self.1.lock().unwrap();
+        let mut epoch = self.1.lock().unwrap();
         let base = v["endpoint"]
             .as_str()
             .unwrap_or(ENDPOINT)
@@ -198,6 +206,7 @@ impl Store {
         }
         if let Some(token) = v["token"].as_str() {
             put_secret(TOKEN, token.trim())?;
+            *epoch += 1;
             self.unstar_watch(None)?;
             self.set("token", if token.trim().is_empty() { "0" } else { "1" })?;
         }
@@ -235,6 +244,31 @@ impl Store {
             )
             .ok()?;
         serde_json::from_str(&data).ok()
+    }
+    // One indexed lookup batch per list, without a separate SQLite query for every star.
+    pub fn cached_texts(
+        &self,
+        keys: &[String],
+        ttl: i64,
+    ) -> rusqlite::Result<Vec<(usize, String)>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys = json!(keys).to_string();
+        let c = self.0.lock().unwrap();
+        let mut query = c.prepare_cached(
+            "SELECT input.key, cache.response FROM json_each(?1) input
+             JOIN cache ON cache.k = input.value WHERE cache.at >= unixepoch() - ?2",
+        )?;
+        let mut hits = Vec::new();
+        let mut rows = query.query(params![keys, ttl])?;
+        while let Some(row) = rows.next()? {
+            let raw: String = row.get(1)?;
+            if let Ok(value) = serde_json::from_str::<String>(&raw) {
+                hits.push((row.get(0)?, value));
+            }
+        }
+        Ok(hits)
     }
     pub fn put(&self, key: &str, value: &Value) -> Result<(), String> {
         self.0
@@ -426,6 +460,7 @@ impl Store {
         Ok(())
     }
     pub fn prune(&self) {
+        self.expire_samples();
         let _=self.0.lock().unwrap().execute_batch("DELETE FROM notices WHERE seen=1 AND created < unixepoch()-7776000; DELETE FROM stats WHERE day < date('now','localtime','-89 days'); DELETE FROM cache WHERE at < unixepoch()-7776000;");
     }
 }

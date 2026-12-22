@@ -20,9 +20,11 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 
 使用 `bash test/signing.sh "前一版.app" "新版.app"` 验证两个不同构建的签名身份能相互匹配（从 0.7.2 起）。测试不启动应用，不读用户凭据；它无法代替用户在系统弹窗里授权。
 
+`cargo test --manifest-path src-tauri/Cargo.toml --release --locked anonymous_project_index -- --ignored --nocapture` 可单独验证公开源码索引的联网构建与复用，不使用已保存凭据或真实模型。下载中断回归用本机回环服务和临时目录，不读写用户的下载目录。
+
 ## 界面回归
 
-在 `desktop/` 下运行 `node test/ui.cjs`（需要开发机上的 Chrome 和可由 `require` 找到的 Playwright，可用 `NODE_PATH` 指向现有安装）。测试只从 `ui/` 读取静态文件，拦截网络并模拟 IPC，不读用户库或钥匙串，不请求模型。可设置 `SNAP_DIR` 输出模拟场景截图，或设置 `TEST_MOVIE` 指向本地小型 MP4 样本以覆盖视频解码。重点回归版本号和关于面板调用、双平台手动验证、搜索分页与去重、自动媒体开关和缩放、中文简介、核验结果乱序、否定与缺失线索、许可及活跃度筛选、双平台搜索、同名仓库隔离、跨页签草稿、文件预览、消息定位与返回、连续搜索的乱序返回、单项后台打开、加载与错误状态、用量明细与手动查余额、阅读位置、证据定位、窄窗与深浅主题、模拟通知授权与拒绝、未读状态和版本跳转。真实体验要等新样本后用 `./insights.sh` 观察搜索后选择、后台首次查看与未读关闭等聚合，不能把模拟耗时或次数当作真实收益。
+在 `desktop/` 下运行 `node test/ui.cjs`（需要开发机上的 Chrome 和可由 `require` 找到的 Playwright，可用 `NODE_PATH` 指向现有安装）。测试只从 `ui/` 读取静态文件，拦截网络并模拟 IPC，不读用户库或钥匙串，不请求模型。可设置 `SNAP_DIR` 输出模拟场景截图，或设置 `TEST_MOVIE` 指向本地小型 MP4 样本以覆盖视频解码。重点回归下载动画、并发取消与重试、问答样本确认、撤销与清空、无引用自动补查、项目分阶段展示、研究侧栏与引用、跨分支切换、译文进度与会话恢复、收藏与标星页内搜索、版本号和关于面板调用、双平台手动验证、搜索分页与去重、自动媒体开关和缩放、中文简介、核验结果乱序、否定与缺失线索、许可及活跃度筛选、双平台搜索、同名仓库隔离、跨页签草稿、文件预览、消息定位与返回、连续搜索的乱序返回、单项后台打开、加载与错误状态、用量明细与手动查余额、阅读位置、证据定位、窄窗与深浅主题、模拟通知授权与拒绝、未读状态和版本跳转。真实体验要等新样本后用 `./insights.sh` 观察搜索后选择、后台首次查看与未读关闭等聚合，不能把模拟耗时或次数当作真实收益。
 
 ## 发版检查
 
@@ -36,9 +38,11 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 | 目录或文件 | 职责 |
 | --- | --- |
 | `src-tauri/src/main.rs`、`menu.rs`、`about.m` | Tauri 命令、菜单和原生关于面板 |
-| `provider.rs`、`github.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、仓库数据、账号验证 |
+| `opening.rs`、`jobs.rs`、`research.rs`、`research/` | 同项目并发合并、前后台调度、任务取消、公开源码定位与引用验证 |
+| `ui/session.js`、`ui/reading.js`、`ui/research.js` | 工作区恢复、渐进式双语阅读、问项目侧栏 |
+| `provider.rs`、`github.rs`、`github/stars.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、标星同步、仓库数据、账号验证 |
 | `model.rs`、`intros.rs`、`translate.rs`、`evidence.rs`、`taste.rs` | 解读、语义检索、中文简介、分块翻译、核验、推荐 |
-| `store.rs`、`store/notices.rs`、`watch.rs` | 本地设置和凭据、缓存、统计、巡检与消息中心 |
+| `store.rs`、`store/notices.rs`、`store/samples.rs`、`watch.rs` | 本地设置和凭据、缓存、统计、巡检与消息中心 |
 | `native.rs`、`notifications.m`、`report.rs`、`report.m` | macOS 接口、通知与 PDF 导出 |
 | `ui/` | 内嵌 WebView 界面，只通过 IPC 使用 Rust 服务 |
 | `test/` | 模拟界面、跨构建签名校验 |

@@ -63,6 +63,33 @@ pub fn enrich(db: &Store, feed: &mut Value) {
         }
     }
 }
+// Collections may reuse a feed translation but never initiate one. The WebView
+// joins the full local brief by platform-qualified ID; skip unsaved history here.
+pub fn cached_only(db: &Store, rows: &mut [Value]) {
+    if !db.auto_intro() {
+        return;
+    }
+    let Ok(cfg) = db.model_config(false) else {
+        return;
+    };
+    let (indices, keys): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            let name = text(row, "name");
+            let desc = text(row, "description").trim();
+            (row["saved"] != false && !desc.is_empty() && github::valid(name))
+                .then(|| (i, key(&cfg, name, desc)))
+        })
+        .unzip();
+    if let Ok(hits) = db.cached_texts(&keys, TTL) {
+        for (i, value) in hits {
+            if let Some(intro) = concise(&value) {
+                rows[indices[i]]["intro"] = json!(intro);
+            }
+        }
+    }
+}
 fn clean(input: &[Value]) -> Result<Vec<(&str, &str)>, String> {
     if input.is_empty() || input.len() > 20 {
         return Err("一次可处理 1–20 个项目".into());
@@ -153,6 +180,33 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     fn memory() -> App {
         App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap()
+    }
+    #[test]
+    fn collections_reuse_only_matching_cached_descriptions_without_model_access() {
+        let app = memory();
+        let cfg = app.db.model_config(false).unwrap();
+        app.db
+            .put(&key(&cfg, "demo/tool", "Cut video"), &json!("视频剪辑工具"))
+            .unwrap();
+        let mut rows = vec![
+            json!({"name":"gitee:demo/tool","description":"Cut video","saved":true}),
+            json!({"name":"demo/tool","description":"Changed"}),
+            json!({"name":"demo/TOOL","description":"Cut video"}),
+            json!({"name":"demo/tool","description":"Cut video","saved":true}),
+            json!({"name":"demo/tool","description":"Cut video","saved":false}),
+        ];
+        let original = rows.clone();
+        cached_only(&app.db, &mut rows);
+        assert_eq!(rows[2]["intro"], "视频剪辑工具");
+        assert_eq!(rows[3]["intro"], "视频剪辑工具");
+        for i in [0, 1, 4] {
+            assert!(rows[i]["intro"].is_null());
+        }
+        app.db.set("chinese_intros", "0").unwrap();
+        rows = original.clone();
+        cached_only(&app.db, &mut rows);
+        assert_eq!(rows, original);
+        assert!(app.db.token_rows(1).unwrap().is_empty());
     }
     #[tokio::test]
     async fn existing_chinese_and_history_need_no_key_or_model() {

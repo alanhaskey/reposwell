@@ -71,29 +71,67 @@ fn parts(body: &str) -> Vec<(bool, String)> {
     flush(&mut prose, &mut parts);
     parts
 }
-async fn translate_text(app: &App, cfg: &Config, body: &str) -> Result<Value, String> {
+// UTF-16 spans address the original WebView string even when results arrive out of order.
+fn schedule(chunks: &[(bool, String)], line: usize) -> Vec<(usize, usize, usize)> {
+    let (mut at, mut row) = (0, 1);
+    let mut work = Vec::new();
+    let mut pivot = 0;
+    let mut distance = usize::MAX;
+    for (i, (send, s)) in chunks.iter().enumerate() {
+        let end = at + s.encode_utf16().count();
+        if *send {
+            let last = row + s.lines().count().saturating_sub(1);
+            let gap = line.max(1).abs_diff(line.max(1).clamp(row, last));
+            if gap < distance {
+                pivot = work.len();
+                distance = gap;
+            }
+            work.push((i, at, end));
+        }
+        row += s.bytes().filter(|&b| b == b'\n').count();
+        at = end;
+    }
+    work.rotate_left(pivot);
+    work
+}
+async fn run(
+    app: &App,
+    cfg: &Config,
+    body: &str,
+    line: usize,
+    cached_only: bool,
+    job: Option<&jobs::Job<'_>>,
+    notify: impl Fn(Value),
+) -> Result<Value, String> {
     if body.is_empty() {
         return Err("没有可翻译的 README".into());
     }
-    let chunks = parts(body);
-    let mut out = String::with_capacity(body.len());
-    let mut failed = 0;
-    let mut success = 0;
-    for (send, s) in chunks {
-        if !send {
-            out.push_str(&s);
-            continue;
+    let mut chunks = parts(body);
+    let work = schedule(&chunks, line);
+    let total = work.len();
+    let (mut failed, mut success) = (0, 0);
+    for (i, start, end) in work {
+        if let Some(j) = job {
+            j.ready().await?;
         }
+        let s = &chunks[i].1;
         let key = hash(&format!("translation:1:{}:{}:{s}", cfg.endpoint, cfg.model));
-        let translation = if let Some(hit) = app.db.cache(&key, 90 * 86400) {
+        let translation = if let Some(hit) = app
+            .db
+            .cache(&key, 90 * 86400)
+            .filter(|v| !text(v, "text").trim().is_empty())
+        {
             Some(hit)
+        } else if cached_only {
+            return Err("译文缓存不完整，已保留原文".into());
         } else {
-            let result = model::ask(
+            let result = model::ask_controlled(
                 app,
                 cfg,
                 model::Task::Translate,
                 PROMPT,
                 json!({"markdown":s}),
+                job,
             )
             .await;
             match result {
@@ -106,50 +144,222 @@ async fn translate_text(app: &App, cfg: &Config, body: &str) -> Result<Value, St
             }
         };
         if let Some(v) = translation {
-            // Reassemble using the original separators even when the model trims them.
-            out.push_str(&s[..s.len() - s.trim_start().len()]);
-            out.push_str(text(&v, "text").trim());
-            out.push_str(&s[s.trim_end().len()..]);
+            let translated = format!(
+                "{}{}{}",
+                &s[..s.len() - s.trim_start().len()],
+                text(&v, "text").trim(),
+                &s[s.trim_end().len()..]
+            );
+            chunks[i].1 = translated;
             success += 1;
         } else {
-            out.push_str(&s);
             failed += 1;
+        }
+        if !cached_only && job.is_some() {
+            notify(
+                json!({"done":success+failed,"total":total,"failed":failed,"start":start,"end":end,"text":chunks[i].1}),
+            );
         }
     }
     if success == 0 {
         return Err("没有生成可用的译文".into());
     }
+    let out = chunks.into_iter().map(|(_, s)| s).collect::<String>();
     Ok(json!({"text":out,"failed":failed}))
 }
+#[cfg(test)]
+async fn translate_text(app: &App, cfg: &Config, body: &str) -> Result<Value, String> {
+    run(app, cfg, body, 1, false, None, |_| {}).await
+}
+fn document(app: &App, name: &str, blob: &str, revision: Option<&str>) -> Result<Value, String> {
+    Repo::parse(name)?;
+    let key = provider::snapshot_key(name, revision);
+    let view = app
+        .db
+        .cache(&key, 90 * 86400)
+        .filter(|v| v["blob"] == blob)
+        .or_else(|| {
+            app.db
+                .cache(&format!("reading:{key}"), 1800)
+                .filter(|v| v["blob"] == blob)
+        })
+        .or_else(|| {
+            app.db
+                .cache(&format!("previous:{key}"), 86400)
+                .filter(|v| v["blob"] == blob)
+        })
+        .ok_or("README 已更新，请重新打开项目")?;
+    if blob.is_empty() {
+        return Err("无效的 README 版本".into());
+    }
+    Ok(view)
+}
 #[tauri::command]
+pub fn translation_control(app: State<'_, App>, id: u64, action: String) -> Result<(), String> {
+    app.jobs.control(jobs::Kind::Translation, id, &action)
+}
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn translate(
+    app: State<'_, App>,
+    window: tauri::WebviewWindow,
+    name: String,
+    blob: String,
+    revision: Option<String>,
+    id: Option<u64>,
+    line: Option<usize>,
+    cached_only: Option<bool>,
+) -> Result<Value, String> {
+    let id = id.unwrap_or(0);
+    let job = app.jobs.start(jobs::Kind::Translation, id)?;
+    let v = document(&app, &name, &blob, revision.as_deref())?;
+    let cached = cached_only.unwrap_or(false);
+    let cfg = app.db.model_config(!cached)?;
+    let start = Instant::now();
+    let r = job
+        .run(run(
+            &app,
+            &cfg,
+            text(&v, "readme"),
+            line.unwrap_or(1),
+            cached,
+            Some(&job),
+            |mut payload| {
+                if payload["done"] == 1 {
+                    app.db
+                        .stat("translate_first", start.elapsed().as_millis() as u64);
+                }
+                payload["id"] = json!(id);
+                let _ = window.emit("translation-progress", payload);
+            },
+        ))
+        .await?;
+    if !cached {
+        app.db.stat("translate", start.elapsed().as_millis() as u64);
+    }
+    Ok(r)
+}
+#[tauri::command]
+pub async fn translate_selection(
     app: State<'_, App>,
     name: String,
     blob: String,
     revision: Option<String>,
+    text: String,
 ) -> Result<Value, String> {
-    let v = app
-        .db
-        .cache(
-            &provider::snapshot_key(&name, revision.as_deref()),
-            90 * 86400,
-        )
-        .ok_or("请刷新项目后重试")?;
-    if Repo::parse(&name).is_err() || blob.is_empty() || v["blob"] != blob {
-        return Err("README 已更新，请重新打开项目".into());
+    let doc = document(&app, &name, &blob, revision.as_deref())?;
+    let selection = text.trim();
+    if selection.is_empty() || selection.len() > crate::text(&doc, "readme").len() {
+        return Err("请先选中 README 正文".into());
     }
     let cfg = app.db.model_config(true)?;
-    if cfg.key.is_empty() {
-        return Err("请先在设置中填写模型密钥".into());
-    }
-    let start = Instant::now();
-    let r = translate_text(&app, &cfg, text(&v, "readme")).await?;
-    app.db.stat("translate", start.elapsed().as_millis() as u64);
-    Ok(r)
+    run(&app, &cfg, selection, 1, false, None, |_| {}).await
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn starts_at_reader_and_reassembles_utf16_spans_without_new_charges() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        let cfg = Config::default();
+        let body = "Hello 🚀\r\n```txt\nnever translate\n```\nWorld\n";
+        let job = app.jobs.start(jobs::Kind::Translation, 7).unwrap();
+        let events = std::cell::RefCell::new(vec![]);
+        let key = |s: &str| hash(&format!("translation:1:::{}", s));
+        app.db
+            .put(&key("World\n"), &json!({"text":"世界"}))
+            .unwrap();
+        let err = run(&app, &cfg, body, 5, true, Some(&job), |_| {
+            panic!("no partial events on restore")
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("缓存不完整"));
+        app.db
+            .put(&key("Hello 🚀\r\n"), &json!({"text":"你好 🚀"}))
+            .unwrap();
+        let value = run(&app, &cfg, body, 5, false, Some(&job), |v| {
+            events.borrow_mut().push(v)
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            value["text"],
+            "你好 🚀\r\n```txt\nnever translate\n```\n世界\n"
+        );
+        let events = events.into_inner();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0]["start"],
+            body.split("World").next().unwrap().encode_utf16().count()
+        );
+        assert_eq!(events[0]["end"], body.encode_utf16().count());
+        assert_eq!(events[0]["text"], "世界\n");
+        assert_eq!(events[1]["start"], 0);
+        assert_eq!(events[1]["done"], 2);
+        assert_eq!(events[1]["total"], 2);
+        let result = run(&app, &cfg, body, 1, true, Some(&job), |_| panic!())
+            .await
+            .unwrap();
+        assert_eq!(result, value);
+        assert!(app.db.token_rows(1).unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn pause_while_waiting_for_slot_cancels_without_request() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        let cfg = Config {
+            key: "test-fixture".into(),
+            endpoint: "http://127.0.0.1:1".into(),
+            ..Default::default()
+        };
+        let job = app.jobs.start(jobs::Kind::Translation, 9).unwrap();
+        let permits = app.model_slots.acquire_many(2).await.unwrap();
+        let work = job.run(run(&app, &cfg, "Text", 1, false, Some(&job), |_| panic!()));
+        tokio::pin!(work);
+        tokio::select! {biased; _=&mut work=>panic!(), _=tokio::task::yield_now()=>{}}
+        app.jobs
+            .control(jobs::Kind::Translation, 9, "pause")
+            .unwrap();
+        drop(permits);
+        tokio::select! {biased; _=&mut work=>panic!(), _=tokio::task::yield_now()=>{}}
+        assert_eq!(app.model_slots.available_permits(), 2);
+        app.jobs
+            .control(jobs::Kind::Translation, 9, "cancel")
+            .unwrap();
+        assert_eq!(work.await.unwrap_err(), "任务已取消");
+        assert!(app.db.token_rows(1).unwrap().is_empty());
+    }
+    #[test]
+    fn early_document_must_match_platform_revision_and_blob() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        app.db
+            .put(
+                "reading:repo:1:demo/editor",
+                &json!({"blob":"a","readme":"Early"}),
+            )
+            .unwrap();
+        app.db
+            .put("repo:1:demo/editor", &json!({"blob":"b","readme":"Prior"}))
+            .unwrap();
+        assert_eq!(
+            document(&app, "demo/editor", "a", None).unwrap()["readme"],
+            "Early"
+        );
+        assert!(document(&app, "gitee:demo/editor", "a", None).is_err());
+        assert!(document(&app, "demo/editor", "a", Some("other")).is_err());
+        assert!(document(&app, "demo/editor", "c", None).is_err());
+        app.db
+            .put(
+                "previous:repo:1:demo/editor",
+                &json!({"blob":"old","readme":"Original"}),
+            )
+            .unwrap();
+        assert_eq!(
+            document(&app, "demo/editor", "old", None).unwrap()["readme"],
+            "Original"
+        );
+        assert!(document(&app, "other/editor", "old", None).is_err());
+    }
     #[test]
     fn keeps_fences_local() {
         let s = "## Demo\n\n```js\nsecret()\n```\n~~~sh\nls\n~~~\nmore\n    cmd\n";

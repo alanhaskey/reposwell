@@ -25,6 +25,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     for (id, label, accel) in [
         ("search", "搜索项目", "CmdOrCtrl+K"),
         ("new", "新搜索", "CmdOrCtrl+T"),
+        ("reopen-tab", "恢复关闭的页签", "CmdOrCtrl+Shift+T"),
         ("sidebar", "切换搜索栏", "CmdOrCtrl+B"),
         ("close", "关闭当前页签", "CmdOrCtrl+W"),
         ("export", "导出 PDF…", "CmdOrCtrl+Shift+E"),

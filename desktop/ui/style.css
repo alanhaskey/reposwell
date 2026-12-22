@@ -1828,6 +1828,7 @@ th button {
   white-space: nowrap;
 }
 .asset {
+  position: relative;
   margin: 0 0 4px 26px;
   background: var(--paper);
   padding: 9px 12px;
@@ -1838,6 +1839,7 @@ th button {
   color: var(--soft);
 }
 .asset-name {
+  flex: 1;
   min-width: 0;
 }
 .asset-name b {
@@ -1847,8 +1849,78 @@ th button {
 }
 .asset-status {
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
-.asset > .muted,
+.asset[data-mode='error'] .asset-status {
+  color: var(--warn);
+}
+.asset-amount {
+  width: 78px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.asset[data-mode='cancel'] .asset-amount {
+  color: var(--accent);
+}
+.asset .asset-action {
+  width: 84px;
+  height: 31px;
+  gap: 5px;
+  padding-inline: 5px;
+}
+.asset .copy-asset {
+  padding: 0;
+  width: 28px;
+}
+.asset-action svg {
+  display: none;
+}
+.asset:is([data-mode='idle'], [data-mode='error']) .asset-action svg:first-child,
+.asset[data-mode='cancel'] .asset-action svg:nth-child(2),
+.asset[data-mode='done'] .asset-action svg:nth-child(3) {
+  display: block;
+}
+.asset[data-mode='cancel'] .asset-action {
+  color: var(--dim);
+}
+.asset-meter {
+  position: absolute;
+  bottom: 0;
+  left: 9px;
+  right: 9px;
+  border-radius: 2px;
+  height: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.asset-meter i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: transform 170ms linear;
+}
+.asset-meter.unknown i {
+  width: calc(100% + 14px);
+  background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 14px);
+  opacity: 0.55;
+  transform: none;
+  transition: none;
+  animation: transfer-wait 0.95s linear infinite;
+}
+@keyframes transfer-wait {
+  from {
+    transform: translateX(-14px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.asset-amount,
 .asset button {
   white-space: nowrap;
   flex: none;
@@ -1881,6 +1953,8 @@ th button {
     max-width: 32%;
   }
   .asset {
+    gap: 7px;
+    padding-inline: 9px;
     margin-left: 0;
   }
   .result:has(.match) .info {

@@ -209,7 +209,7 @@ async fn check_projects(
     let cfg = app.db.platform_config(platform, false)?;
     let mut complete = true;
     let starred = if platform == Platform::Github && o.stars && !cfg.token.is_empty() {
-        match github::starred(app, true).await {
+        match github::recent_stars(app, &cfg).await {
             Ok(v) => v,
             Err(e) => {
                 if github::access_blocked(&e) {
@@ -226,13 +226,15 @@ async fn check_projects(
         }
         Value::Null
     };
+    let changed =
+        || app.db.options() != *o || (platform == Platform::Github && !app.db.github_current(&cfg));
     let stars = array(&starred["items"]);
     let names = targets(platform, &saved, stars);
     let meta = stars
         .iter()
         .map(|v| (text(v, "name").to_lowercase(), v))
         .collect::<BTreeMap<_, _>>();
-    if app.db.options() != *o {
+    if changed() {
         return Ok(());
     }
     let order = app.db.reconcile(platform, &names, complete)?;
@@ -252,11 +254,11 @@ async fn check_projects(
     let previous_failed = report.failed;
     let mut consecutive = 0;
     for name in order.into_iter().take(limit) {
-        if app.db.options() != *o {
+        if changed() {
             break;
         }
         let data = observe(app, &cfg, &name, meta.get(&name).copied(), o).await;
-        if app.db.options() != *o {
+        if changed() {
             break;
         }
         match data {

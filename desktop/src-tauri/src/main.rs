@@ -5,12 +5,15 @@ mod evidence;
 mod gitee;
 mod github;
 mod intros;
+mod jobs;
 mod media;
 mod menu;
 mod model;
 mod native;
+mod opening;
 mod provider;
 mod report;
+mod research;
 mod store;
 mod taste;
 mod translate;
@@ -25,9 +28,16 @@ use tokio::sync::Semaphore;
 
 struct App {
     db: Store,
+    jobs: jobs::Jobs,
+    source_index: research::index::Cache,
+    index_slots: std::sync::Arc<Semaphore>,
+    samples: research::samples::Pending,
     http: reqwest::Client,
+    #[cfg(test)]
+    fixture_port: Option<u16>,
     model_slots: Semaphore,
     repo_slots: Semaphore,
+    openings: opening::Openings,
     intro_lock: tokio::sync::Mutex<()>,
     star_lock: tokio::sync::Mutex<()>,
     media_slots: Semaphore,
@@ -43,9 +53,16 @@ impl App {
             .build()?;
         Ok(Self {
             db,
+            jobs: jobs::Jobs::default(),
+            source_index: Default::default(),
+            index_slots: std::sync::Arc::new(Semaphore::new(2)),
+            samples: Default::default(),
             http,
+            #[cfg(test)]
+            fixture_port: None,
             model_slots: Semaphore::new(2),
             repo_slots: Semaphore::new(3),
+            openings: opening::Openings::default(),
             intro_lock: tokio::sync::Mutex::new(()),
             star_lock: tokio::sync::Mutex::new(()),
             media_slots: Semaphore::new(2),
@@ -74,40 +91,6 @@ async fn limited(mut r: reqwest::Response, max: usize) -> Result<Vec<u8>, String
     Ok(out)
 }
 
-#[tauri::command]
-async fn analyze(
-    app: State<'_, App>,
-    window: tauri::WebviewWindow,
-    name: String,
-    force: bool,
-    id: u32,
-) -> Result<Value, String> {
-    let _permit = app.repo_slots.acquire().await.map_err(|_| "任务已取消")?;
-    let start = Instant::now();
-    let repo = Repo::parse(&name)?;
-    let cfg = app.db.platform_config(repo.platform, true)?;
-    let mut view = repo
-        .profile(&app, &cfg, force)
-        .await
-        .inspect_err(|_| app.db.stat("repo_error", 0))?;
-    app.db.stat("profile", start.elapsed().as_millis() as u64);
-    app.db.ensure_card(&view)?;
-    let _ = window.emit("repo-profile", json!({"id":id,"view":view}));
-    match model::brief(&app, &cfg, &view, force).await {
-        Ok(b) => {
-            if b["cached"] == true {
-                app.db.stat("brief_hit", 0);
-            }
-            view["brief"] = b;
-        }
-        Err(e) => {
-            app.db.stat("brief_error", 0);
-            view["briefError"] = json!(e);
-        }
-    }
-    app.db.remember(&view)?;
-    Ok(view)
-}
 #[tauri::command]
 async fn search(
     app: State<'_, App>,
@@ -141,7 +124,11 @@ async fn trending(app: State<'_, App>, period: String, force: bool) -> Result<Va
 }
 #[tauri::command]
 async fn starred(app: State<'_, App>, force: bool) -> Result<Value, String> {
-    github::starred(&app, force).await
+    let mut result = github::starred(&app, force).await?;
+    if let Some(items) = result["items"].as_array_mut() {
+        intros::cached_only(&app.db, items);
+    }
+    Ok(result)
 }
 #[tauri::command]
 async fn file(
@@ -154,7 +141,9 @@ async fn file(
 }
 #[tauri::command]
 fn library(app: State<'_, App>) -> Result<Vec<Value>, String> {
-    app.db.library()
+    let mut rows = app.db.library()?;
+    intros::cached_only(&app.db, &mut rows);
+    Ok(rows)
 }
 #[tauri::command]
 fn bookmark(app: State<'_, App>, name: String, saved: bool) -> Result<(), String> {
@@ -170,7 +159,11 @@ fn settings(app: State<'_, App>) -> Value {
 }
 #[tauri::command]
 fn save_settings(app: State<'_, App>, values: Value) -> Result<Value, String> {
-    app.db.save(values)
+    let settings = app.db.save(values)?;
+    if settings["metrics"] == false {
+        app.samples.discard();
+    }
+    Ok(settings)
 }
 #[tauri::command]
 fn usage(app: State<'_, App>, days: u32) -> Result<Value, String> {
@@ -182,8 +175,13 @@ fn clear_usage(app: State<'_, App>) -> Result<(), String> {
 }
 #[tauri::command]
 fn track(app: State<'_, App>, key: String) {
-    if matches!(
-        key.as_str(),
+    if allowed_event(&key) {
+        app.db.stat(&key, 0)
+    }
+}
+fn allowed_event(key: &str) -> bool {
+    matches!(
+        key,
         "front"
             | "background"
             | "seen"
@@ -193,7 +191,6 @@ fn track(app: State<'_, App>, key: String) {
             | "picked"
             | "compare"
             | "file"
-            | "download"
             | "readme"
             | "github"
             | "gitee"
@@ -204,12 +201,14 @@ fn track(app: State<'_, App>, key: String) {
             | "history"
             | "trending"
             | "saved"
+            | "saved_search"
+            | "saved_pick"
+            | "stars_search"
+            | "stars_pick"
             | "inbox"
             | "notice_open"
             | "stars"
-    ) {
-        app.db.stat(&key, 0)
-    }
+    )
 }
 fn external_link(url: &str) -> Result<reqwest::Url, String> {
     let link = reqwest::Url::parse(url).map_err(|_| "链接无效")?;
@@ -245,6 +244,7 @@ fn main() {
                 action,
                 "search"
                     | "new"
+                    | "reopen-tab"
                     | "sidebar"
                     | "close"
                     | "export"
@@ -272,6 +272,14 @@ fn main() {
             let db = Store::open(&folder.join("desktop.sqlite3"))?;
             db.prune();
             app.manage(App::new(db)?);
+            let cleanup = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                    cleanup.state::<App>().source_index.expire();
+                    cleanup.state::<App>().db.expire_samples();
+                }
+            });
             native::install(app.handle());
             watch::schedule(app.handle().clone());
             app.state::<App>().monitor.wake.notify_one();
@@ -287,9 +295,17 @@ fn main() {
             watch::mark_notices,
             watch::check_notifications,
             taste::recommendations,
+            research::ask_project,
+            research::cancel_research,
+            research::samples::save_research_sample,
+            research::samples::remove_research_sample,
+            research::samples::clear_research_samples,
+            translate::translation_control,
+            translate::translate_selection,
             translate::translate,
             media::preview_media,
             download::download_asset,
+            download::cancel_download,
             github::repo_star,
             provider::releases,
             provider::branches,
@@ -297,7 +313,7 @@ fn main() {
             provider::branch_brief,
             model::release_summary,
             report::export_pdf,
-            analyze,
+            opening::analyze,
             search,
             trending,
             starred,

@@ -55,7 +55,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -102,6 +102,9 @@ const fs = require('node:fs');
     await click('.repo-head .action');
     await click('.tabbar[data-kind=repo] .switch');
     await find('.result-action').nth(2).click();
+    assert.ok(
+      await page.evaluate(() => fixture.calls.some(([cmd, p]) => cmd === 'analyze' && p.background === true)),
+    );
     await snap('workspace');
     assert.match(await find('.repo-about').innerText(), /框选屏幕文字/);
     assert.match(await find('.verdict time').innerText(), /解析于 2026/);
@@ -294,6 +297,14 @@ const fs = require('node:fs');
     assert.doesNotMatch(await find('.usage').innerText(), /旧版/);
     await click('.other-usage summary');
     assert.match(await find('.usagegrid').innerText(), /新开项目/);
+    assert.match(
+      await find('.usagegrid').innerText(),
+      /有据回答.*部分有据.*证据不足.*取消研究.*补查.*调用失败/s,
+    );
+    assert.match(
+      await find('.usagegrid').innerText(),
+      /开始下载.*取消下载.*下载失败.*源码索引命中.*源码索引构建.*源码按需读取/s,
+    );
     await click('.usage-footer .link');
     assert.equal(await page.evaluate(() => !!fixture.cleared), false);
     await click('.usage-footer .link');
@@ -472,8 +483,7 @@ const fs = require('node:fs');
     await click('#nav details:first-child summary');
     await click('#nav [title="懂我"]');
     await find('.row').first().waitFor();
-    await click('#nav details:nth-child(2) summary');
-    await click('#nav [title="GitHub 标星"]');
+    await click('#nav [title="我的标星"]');
     await find('.row').first().waitFor();
     await fits();
     await click('#nav [title="设置"]');
@@ -503,6 +513,8 @@ const fs = require('node:fs');
     assert.ok((await calls('notification_permission')).every((p) => !p.ask));
     const opt = (name) => find(`[data-option="${name}"]`);
     assert.match(await find('.watch-panel').innerText(), /项目归档（仅 GitHub）/);
+    assert.equal(await find('.watch-panel [title="查看消息"]').count(), 0);
+    assert.ok(await find('#toolbar .bell').isVisible());
     await opt('enabled').check();
     await opt('system').check();
     await page.getByLabel('自动检查间隔').selectOption('3');
@@ -614,7 +626,6 @@ const fs = require('node:fs');
     const recommendations = await countCalls('recommendations');
     await tab('history');
     await page.fill('.filter', 'pending');
-    await click('#nav details:nth-child(2) summary');
     await click('#nav [title="我的收藏"]');
     await page.fill('.filter', 'saved-filter');
     await tab('history');
@@ -1180,6 +1191,704 @@ const fs = require('node:fs');
       fixture.calls.some(([cmd, p]) => cmd === 'preview_media' && p.url.endsWith('far.png')),
     );
     await fits();
+    // Separate collection tabs search the complete local snapshot, never the public search endpoint.
+    async function openCollections(scenario) {
+      await page.evaluate(() =>
+        localStorage.setItem('session', JSON.stringify({ tabs: ['@saved'], current: '@saved' })),
+      );
+      await page.goto('https://desktop.invalid/index.html?collections' + scenario);
+      await find('[data-collection=saved]').waitFor();
+    }
+    await openCollections('-locked');
+    assert.equal(await find('#nav [title="资料库"]').count(), 0);
+    for (const name of ['我的收藏', '我的标星']) {
+      const button = find('#nav').getByRole('button', { name, exact: true });
+      assert.ok(await button.locator('svg').isVisible());
+      assert.equal(await button.innerText(), '');
+      assert.equal(await button.getAttribute('title'), name);
+    }
+    const checkNav = async () => {
+      assert.equal(
+        await find('#nav > [data-page=saved] + [data-page=stars] + [data-page=history]').count(),
+        1,
+      );
+      const tops = await find('#nav > button, #nav > details > summary').evaluateAll((nodes) =>
+        nodes.map((n) => n.getBoundingClientRect().top),
+      );
+      assert.equal(new Set(tops).size, 1);
+    };
+    await checkNav();
+    assert.match(await find('.collection-list').innerText(), /还没有收藏项目/);
+    await click('#nav [data-page=stars]');
+    assert.match(await find('.collection-list').innerText(), /尚未配置 GitHub Token/);
+    assert.equal(await countCalls('starred'), 0);
+    await click('[title="打开设置"]');
+    await find('.general-prefs').waitFor();
+    await openCollections('-empty');
+    await click('#nav [data-page=stars]');
+    assert.match(await find('.collection-list').innerText(), /还没有公开标星项目/);
+    await openCollections('');
+    await page.setViewportSize({ width: 1250, height: 840 });
+    if (await page.evaluate(() => document.documentElement.dataset.theme === 'dark'))
+      await click('[title="切换深浅色"]');
+    await page.fill('#q', '未提交的全局草稿');
+    const bookmarks = page.getByLabel('搜索我的收藏', { exact: true });
+    const starFilter = page.getByLabel('搜索我的标星', { exact: true });
+    const collectionRows = find('.collection-row');
+    const collectionCount = find('.collection-count');
+    const collectionOrder = page.getByLabel('排序方式', { exact: true });
+    const collectionPlatform = page.getByLabel('收藏平台', { exact: true });
+    const collectionIDs = () => collectionRows.evaluateAll((nodes) => nodes.map((node) => node.dataset.repo));
+    const events = async (name) => (await calls('track')).filter((p) => p.key === name).length;
+    assert.equal(await collectionCount.innerText(), '1019');
+    assert.equal(await collectionRows.count(), 40);
+    await fits();
+    await snap('saved-library');
+    await click('[title="显示更多"]');
+    assert.equal(await collectionRows.count(), 80);
+    await press('Meta+f');
+    assert.ok(await bookmarks.evaluate((n) => n === document.activeElement));
+    await bookmarks.pressSequentially('laSTlab   SwifT');
+    await bookmarks.fill('LASTlab   swift  索引 archive-index multilingual');
+    assert.deepEqual(await collectionIDs(), ['LASTLAB/DeepFinder']);
+    assert.equal(await collectionCount.innerText(), '1 / 1019');
+    await click('.collection-actions [title="加入对比"]');
+    assert.equal(await find('.compare .count').innerText(), '1');
+    await click('.collection-actions [title="移出对比"]');
+    assert.equal(await find('.compare .count').innerText(), '0');
+    await click('.collection-actions [title="后台打开"]');
+    assert.equal(await find('.tabbar.on').getAttribute('data-kind'), 'saved');
+    assert.equal(await events('saved_search'), 1);
+    assert.equal(await events('saved_pick'), 1);
+    assert.equal(await find('#q').inputValue(), '未提交的全局草稿');
+    await bookmarks.fill('Lenskit');
+    assert.equal(await collectionRows.count(), 2);
+    await collectionPlatform.selectOption('gitee');
+    assert.deepEqual(await collectionIDs(), ['gitee:northlab/Lenskit']);
+    await bookmarks.fill('not-in-my-library');
+    assert.match(await find('.collection-list').innerText(), /没有匹配/);
+    await click('[title="清除筛选"]');
+    assert.equal(await collectionPlatform.inputValue(), 'all');
+    await bookmarks.fill('studio');
+    await collectionOrder.selectOption('name');
+    await setY('#scroll', 480);
+    await click('#nav [data-page=stars]');
+    assert.equal(await collectionCount.innerText(), '1017');
+    assert.equal(await collectionRows.count(), 40);
+    assert.match(await collectionRows.first().innerText(), /中英文/);
+    await starFilter.fill('浏览器插件');
+    assert.equal(await collectionRows.count(), 0);
+    await starFilter.fill('LASTlab  deep-search multilingual 索引');
+    assert.deepEqual(await collectionIDs(), ['lastlab/deepfinder']);
+    assert.equal(await collectionCount.innerText(), '1 / 1017');
+    await starFilter.fill('lastlab  deep-search  匹配不到');
+    assert.equal(await collectionRows.count(), 0);
+    await starFilter.fill('studio tool');
+    await collectionOrder.selectOption('popular');
+    await setY('#scroll', 390);
+    await tab('saved');
+    assert.equal(await bookmarks.inputValue(), 'studio');
+    assert.equal(await collectionOrder.inputValue(), 'name');
+    assert.equal(await y('#scroll'), 480);
+    await tab('stars');
+    assert.equal(await starFilter.inputValue(), 'studio tool');
+    assert.equal(await collectionOrder.inputValue(), 'popular');
+    assert.equal(await y('#scroll'), 390);
+    assert.equal(await countCalls('starred'), 1);
+    await press('Meta+f');
+    await press('Escape');
+    assert.equal(await starFilter.inputValue(), '');
+    await collectionOrder.selectOption('default');
+    await click('[title="切换深浅色"]');
+    await fits();
+    await snap('github-stars');
+    await page.setViewportSize({ width: 880, height: 580 });
+    await starFilter.fill('ocr');
+    await checkNav();
+    await fits();
+    await snap('stars-narrow');
+    await tab('saved');
+    await bookmarks.fill('lenskit');
+    await fits();
+    await snap('saved-narrow');
+    await tab('stars');
+    await page.evaluate(() => (fixture.waitStars = true));
+    await click('[title="刷新标星"]');
+    assert.ok(await find('[title="刷新标星"]').isDisabled());
+    await starFilter.fill('nOrTHLAB  macOS 离线 Capture');
+    assert.deepEqual(await collectionIDs(), ['NorthLab/LensKit']);
+    await starFilter.fill('studio tool');
+    await setY('#scroll', 505);
+    const readingRow = collectionRows.nth(5);
+    const position = () => readingRow.evaluate((n) => n.getBoundingClientRect().top);
+    const beforeError = await position();
+    await page.evaluate(() => {
+      fixture.starListError = true;
+      fixture.waitStars = false;
+      fixture.waiting.get('stars')();
+    });
+    await find('.collection-note .notice').waitFor();
+    // scrollTop rounds to whole CSS pixels; the inserted notice can have a fractional height.
+    assert.ok(Math.abs((await position()) - beforeError) < 1);
+    assert.equal(await starFilter.inputValue(), 'studio tool');
+    await starFilter.fill('nOrTHLAB  macOS 离线 Capture');
+    assert.equal(await collectionRows.count(), 1);
+    assert.equal(await starFilter.inputValue(), 'nOrTHLAB  macOS 离线 Capture');
+    await page.evaluate(() => {
+      fixture.starListError = false;
+      fixture.starNote = '仅同步了部分标星，当前为上次缓存';
+    });
+    await click('[title="刷新标星"]');
+    assert.match(await find('.collection-note').innerText(), /仅同步了部分/);
+    assert.equal(await collectionRows.count(), 1);
+    await click('.collection-body');
+    assert.equal(await events('stars_pick'), 1);
+    await tab('stars');
+    await click('[title="清空搜索"]');
+    assert.equal(await collectionRows.count(), 40);
+    assert.equal(await countCalls('search'), 0);
+    assert.equal(await countCalls('project_intros'), 0);
+    assert.equal(await countCalls('recommendations'), 0);
+    assert.equal(await countCalls('trending'), 0);
+    assert.equal(await countCalls('starred'), 3);
+    assert.ok((await calls('track')).every((p) => Object.keys(p).join() === 'key'));
+    assert.doesNotMatch(
+      await page.evaluate(() => JSON.stringify(localStorage)),
+      /not-in-my-library|未提交的全局草稿|studio tool/,
+    );
+    await tab('saved');
+    await collectionPlatform.selectOption('gitee');
+    await click('.collection-actions [title="移出收藏"]');
+    assert.equal(await collectionRows.count(), 0);
+    assert.deepEqual((await calls('bookmark')).at(-1), { name: 'gitee:northlab/Lenskit', saved: false });
+    assert.equal((await calls('repo_star')).filter((p) => p.desired != null).length, 0);
+    await tab('stars');
+    await starFilter.fill('northlab');
+    await page.evaluate(() => {
+      fixture.waitStars = true;
+      fixture.starNote = null;
+    });
+    await click('[title="刷新标星"]');
+    await click('#nav [data-page=settings]');
+    await page.getByLabel('GitHub Token', { exact: true }).fill('fixture-new-account');
+    await page.evaluate(() => {
+      fixture.waitStars = false;
+      fixture.starItems = [{ name: 'other/team', description: '新账号项目' }];
+    });
+    await click('[title="保存设置"]');
+    await tab('stars');
+    assert.equal(await starFilter.inputValue(), '');
+    assert.deepEqual(await collectionIDs(), ['other/team']);
+    await page.evaluate(() => fixture.waiting.get('stars')());
+    assert.deepEqual(await collectionIDs(), ['other/team']);
+    await click('#nav [data-page=settings]');
+    await page.getByLabel('清除已保存的 GitHub Token').check();
+    await click('[title="保存设置"]');
+    await tab('stars');
+    assert.equal(await collectionRows.count(), 0);
+    assert.match(await find('.collection-list').innerText(), /尚未配置/);
+    await fits();
+    // Transfers use the original download promise as the only terminal event.
+    await page.evaluate(() => {
+      localStorage.removeItem('session');
+      localStorage.setItem('theme', 'light');
+    });
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await page.goto('https://desktop.invalid/index.html?downloads');
+    await find('.tile').first().waitFor();
+    await submit('northlab/Lenskit');
+    await click('.detailnav [title="发布"]');
+    await page.evaluate(() => (fixture.holdDownload = true));
+    const releaseAt = (i) => find('.release').nth(i);
+    const fileRow = (i, j) => releaseAt(i).locator('.asset').nth(j);
+    const fileAction = (r) => r.locator('.asset-action');
+    const transfer = async (r) => {
+      await fileAction(r).click();
+      return (await calls('download_asset')).at(-1).job;
+    };
+    const progressOf = (job, received, total, phase = 'downloading') =>
+      page.evaluate((payload) => fixture.progress({ payload }), { job, received, total, phase });
+    const finishTransfer = (job, result) =>
+      page.evaluate(({ job, result }) => fixture.waiting.get('download-' + job)(result), { job, result });
+    const dmg = fileRow(0, 0),
+      otherDmg = fileRow(0, 1),
+      zip = fileRow(0, 3),
+      oldZip = fileRow(1, 0);
+    const zipJob = await transfer(zip);
+    await progressOf(zipJob, 2097152, null);
+    assert.match(await zip.innerText(), /2.0 MB/);
+    assert.doesNotMatch(await zip.innerText(), /%/);
+    assert.equal(await zip.locator('.asset-meter').getAttribute('aria-valuenow'), null);
+    const waitBar = await zip.locator('.asset-meter i').elementHandle();
+    const width = await fileAction(dmg).evaluate((n) => n.offsetWidth);
+    const dmgJob = await transfer(dmg);
+    await progressOf(dmgJob, 0, 22110000);
+    const fill = await dmg.locator('.asset-meter i').elementHandle();
+    const originalButton = await fileAction(dmg).elementHandle();
+    for (const n of [1, 9, 29, 61, 49]) {
+      await progressOf(dmgJob, n * 221100, 22110000);
+      assert.equal(await fileAction(dmg).evaluate((n) => n.offsetWidth), width);
+      assert.ok(await originalButton.evaluate((n) => n.isConnected));
+    }
+    assert.equal(await fill.evaluate((n) => n.isConnected && n.style.transform), 'scaleX(0.61)');
+    assert.equal(await dmg.locator('.asset-meter').getAttribute('aria-valuenow'), '61');
+    await progressOf(zipJob, 3880000, null);
+    assert.ok(await waitBar.evaluate((n) => n.isConnected));
+    assert.equal(await fileAction(dmg).innerText(), '取消');
+    assert.ok(await fileAction(dmg).evaluate((n) => n === document.activeElement));
+    await click('.release summary .link');
+    await fits();
+    await page.waitForFunction(() => {
+      const fill = document.querySelector('.asset-meter:not([hidden]):not(.unknown) i');
+      return Math.abs(fill.getBoundingClientRect().width / fill.parentNode.clientWidth - 0.61) < 0.002;
+    });
+    await snap('downloads');
+    await releaseAt(1).locator(':scope > summary').click();
+    const oldZipJob = await transfer(oldZip);
+    await progressOf(oldZipJob, 250, 1000);
+    assert.match(await oldZip.innerText(), /25%/);
+    assert.doesNotMatch(await zip.innerText(), /%/);
+    await releaseAt(0).locator(':scope > summary').click();
+    await progressOf(dmgJob, 14371500, 22110000);
+    await releaseAt(0).locator(':scope > summary').click();
+    assert.match(await dmg.innerText(), /65%/);
+    await click('.detailnav [title="README"]');
+    await progressOf(dmgJob, 15477000, 22110000);
+    await click('.detailnav [title="发布"]');
+    assert.match(await dmg.innerText(), /70%/);
+    await click('[title="刷新发布"]');
+    assert.match(await dmg.innerText(), /70%/);
+    await submit('another/Lenskit');
+    await click('.detailnav [title="发布"]');
+    assert.equal(await fileAction(dmg).innerText(), '下载');
+    const differentRepo = await transfer(dmg);
+    await progressOf(differentRepo, 10, 100);
+    await progressOf(dmgJob, 16582500, 22110000);
+    assert.match(await dmg.innerText(), /10%/);
+    await tab('repo');
+    assert.match(await dmg.innerText(), /75%/);
+    await progressOf(dmgJob, 22110000, 22110000, 'verifying');
+    await progressOf(dmgJob, 22110000, 22110000, 'downloading');
+    assert.match(await dmg.innerText(), /校验中/);
+    assert.ok(await fileAction(dmg).isEnabled());
+    await page.setViewportSize({ width: 880, height: 580 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+    assert.equal(
+      await zip.locator('.asset-meter i').evaluate((n) => getComputedStyle(n).animationName),
+      'none',
+    );
+    assert.equal(
+      await dmg.locator('.asset-meter i').evaluate((n) => getComputedStyle(n).transitionDuration),
+      '0s',
+    );
+    await fileAction(zip).click();
+    assert.ok(await fileAction(zip).isDisabled());
+    assert.match(await zip.innerText(), /取消中/);
+    assert.deepEqual(await calls('cancel_download'), [{ job: zipJob }]);
+    await click('.release summary .link');
+    await fits();
+    await setY('#scroll', (await y('#scroll')) + 18);
+    await snap('downloads-narrow');
+    await finishTransfer(zipJob, { error: '下载已取消' });
+    assert.equal(await fileAction(zip).innerText(), '下载');
+    assert.match(await zip.innerText(), /已取消/);
+    assert.doesNotMatch(await find('#toast').textContent(), /取消/);
+    const retryZip = await transfer(zip);
+    assert.notEqual(retryZip, zipJob);
+    await progressOf(zipJob, 100, 100, 'saving');
+    await progressOf(retryZip, 42, 100);
+    assert.match(await zip.innerText(), /42%/);
+    await page.evaluate(() => (fixture.waitCancel = true));
+    await fileAction(zip).click();
+    await finishTransfer(retryZip, { error: '下载已取消' });
+    const lastZip = await transfer(zip);
+    await progressOf(lastZip, 18, 100);
+    await page.evaluate((job) => {
+      fixture.waitCancel = false;
+      fixture.waiting.get('cancel-' + job)();
+    }, retryZip);
+    assert.match(await zip.innerText(), /18%/);
+    assert.ok(await fileAction(zip).isEnabled());
+    await page.evaluate(() => (fixture.acceptCancel = false));
+    await fileAction(dmg).click();
+    assert.ok(await fileAction(dmg).isDisabled());
+    assert.doesNotMatch(await dmg.innerText(), /已取消/);
+    await finishTransfer(dmgJob, { file: 'Lenskit (1).dmg' });
+    assert.match(await dmg.innerText(), /Lenskit \(1\).dmg/);
+    await progressOf(dmgJob, 1, 100);
+    assert.equal(await fileAction(dmg).innerText(), '已下载');
+    await progressOf(oldZipJob, 1000, 1000, 'saving');
+    await progressOf(oldZipJob, 1000, 1000, 'verifying');
+    assert.ok(await fileAction(oldZip).isDisabled());
+    assert.match(await oldZip.innerText(), /保存中/);
+    await finishTransfer(oldZipJob, { file: 'old.zip' });
+    assert.match(await oldZip.innerText(), /old.zip/);
+    await page.evaluate(() => (fixture.cancelError = true));
+    await fileAction(zip).click();
+    assert.equal(await fileAction(zip).innerText(), '取消');
+    assert.ok(await fileAction(zip).isEnabled());
+    await finishTransfer(lastZip, { file: 'new.zip' });
+    assert.match(await zip.innerText(), /new.zip/);
+    await finishTransfer(differentRepo, { error: '下载已取消' });
+    await page.evaluate(() => {
+      fixture.cancelError = false;
+      fixture.acceptCancel = true;
+    });
+    const races = await transfer(zip);
+    await fileAction(zip).click();
+    await finishTransfer(races, { file: 'completed.zip' });
+    assert.match(await zip.innerText(), /completed.zip/);
+    assert.equal(await fileAction(zip).innerText(), '已下载');
+    const broken = await transfer(otherDmg);
+    await finishTransfer(broken, { error: '校验失败' });
+    assert.equal(await fileAction(otherDmg).innerText(), '重试');
+    assert.match(await otherDmg.innerText(), /校验失败/);
+    assert.equal((await calls('track')).filter((p) => p.key.startsWith('download')).length, 0);
+    assert.equal(
+      await countCalls('download_asset'),
+      new Set((await calls('download_asset')).map((p) => p.job)).size,
+    );
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // Progressive profile, selection actions, research, translation and workspace recovery.
+    await page.evaluate(() => {
+      localStorage.removeItem('session');
+      localStorage.setItem('theme', 'light');
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('https://desktop.invalid/index.html?reader');
+    await find('.tile').first().waitFor();
+    await page.evaluate(() => (fixture.progressive = true));
+    await submit('northlab/Lenskit');
+    await find('.repo-head').waitFor();
+    assert.equal((await calls('analyze'))[0].background, false);
+    await click('.detailnav [title=README]');
+    await page.evaluate(() => fixture.waiting.get('metadata')());
+    await find('.read .markdown').waitFor();
+    const earlyParagraph = await find('.read .markdown p').first().elementHandle();
+    await setY('#scroll', 618);
+    const paragraphY = await earlyParagraph.evaluate((n) => n.getBoundingClientRect().top);
+    await page.evaluate(() => {
+      fixture.progressive = false;
+      fixture.waiting.get('readme')();
+    });
+    await find('.refresh-repo:enabled').waitFor({ state: 'attached' });
+    assert.ok(await earlyParagraph.evaluate((n) => n.isConnected));
+    assert.ok(
+      Math.abs((await earlyParagraph.evaluate((n) => n.getBoundingClientRect().top)) - paragraphY) < 1,
+    );
+    assert.match(await find('.metadata').innerText(), /Swift/);
+    const selectText = async (selector) => {
+      const node = find(selector).first();
+      await node.scrollIntoViewIfNeeded();
+      await node.evaluate((n) => {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+      });
+      await find('.selection-tools').waitFor();
+    };
+    await selectText('.read .markdown p');
+    await click('[title="翻译选中内容"]');
+    assert.match(await find('.selection-tools').innerText(), /本机识别/);
+    assert.ok((await calls('translate_selection'))[0].text.length > 0);
+    await click('[title="关闭选区翻译"]');
+    await selectText('.read .markdown p');
+    await click('[title="用选区提问"]');
+    const askInput = find('#research textarea');
+    const ask = async (text) => {
+      await askInput.fill(text);
+      await askInput.press('Enter');
+    };
+    assert.ok(await find('.ask-selection').isVisible());
+    assert.doesNotMatch(await find('#research').innerText(), /公开源码|消耗 Token|14 天/);
+    await click('.ask-info summary');
+    assert.match(await find('.ask-info .popup').innerText(), /公开源码.*Token.*14 天/s);
+    await snap('research-info');
+    await press('Escape');
+    assert.ok(await find('.ask-info .popup').isHidden());
+    assert.ok(await askInput.isVisible());
+    await page.evaluate(() => (fixture.holdQuestion = true));
+    await ask('截图里的文字是怎么识别的？会上传图片吗？');
+    await find('.ask-progress').waitFor();
+    await fits();
+    await snap('research-progress');
+    const firstAsk = (await calls('ask_project'))[0];
+    assert.equal(firstAsk.path, 'README.md');
+    assert.equal(firstAsk.selection, (await calls('translate_selection'))[0].text);
+    assert.equal(firstAsk.revision, null);
+    assert.deepEqual(firstAsk.history, []);
+    await tab('discover');
+    assert.ok(await find('#research').isHidden());
+    await page.evaluate((id) => {
+      fixture.holdQuestion = false;
+      fixture.waiting.get('ask-' + id)();
+    }, firstAsk.id);
+    assert.ok(await find('.home').isVisible());
+    await tab('repo');
+    await find('.ask-answer').waitFor();
+    await click('.ask-answer .cite-ref');
+    assert.match(await find('.citation[open] pre').innerText(), /VNRecognizeTextRequest/);
+    await click('.citation[open] .link');
+    assert.match((await calls('external')).at(-1).url, /#L28-L30$/);
+    await setY('#scroll', 0);
+    await fits();
+    await snap('research');
+    const flag = find('.sample-toggle').first();
+    assert.equal(await countCalls('save_research_sample'), 0);
+    assert.equal(await flag.getAttribute('aria-pressed'), 'false');
+    await flag.click();
+    assert.match(await find('#dialog').innerText(), /本轮问题与回答.*本机 14 天.*不上传/);
+    await snap('research-consent');
+    await press('Escape');
+    assert.equal(await countCalls('save_research_sample'), 0);
+    await flag.click();
+    await page.evaluate(() => (fixture.waitSample = true));
+    await click('#dialog [title="保存本轮"]');
+    await page.waitForFunction(() => fixture.waiting.has('sample'));
+    assert.ok(await flag.isDisabled());
+    await page.evaluate(() => {
+      fixture.waitSample = false;
+      fixture.waiting.get('sample')();
+    });
+    assert.deepEqual(await calls('save_research_sample'), [{ sampleId: 'turn-' + firstAsk.id }]);
+    assert.equal(await flag.getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => (fixture.failSample = true));
+    await flag.click();
+    assert.equal(await flag.getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => (fixture.failSample = false));
+    await flag.click();
+    assert.deepEqual((await calls('remove_research_sample')).at(-1), { sampleId: 'turn-' + firstAsk.id });
+    assert.equal(await flag.getAttribute('aria-pressed'), 'false');
+    await flag.click();
+    assert.equal(await flag.getAttribute('aria-pressed'), 'true');
+    assert.ok(await find('.citation[open]').isVisible());
+    await find('#toast').evaluate((n) => (n.hidden = true));
+    await page.setViewportSize({ width: 880, height: 580 });
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+    await fits();
+    await find('.ask-log').evaluate((n) => (n.scrollTop = 0));
+    await snap('research-narrow');
+    await press('Meta+k');
+    assert.ok(await find('aside').isVisible());
+    await click('.ask-toggle');
+    assert.ok(await find('.citation[open]').isVisible());
+    await askInput.fill('在这页里保留草稿');
+    await branch('develop');
+    assert.equal(await askInput.inputValue(), '');
+    await branch('main');
+    assert.equal(await askInput.inputValue(), '在这页里保留草稿');
+    await page.evaluate(() => (fixture.evidence = 'partial'));
+    await ask('从哪一行开始？');
+    await fits();
+    await snap('research-partial');
+    assert.equal(await find('.ask-caution').last().innerText(), '部分有据');
+    assert.equal(await flag.getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => (fixture.evidence = null));
+    assert.equal((await calls('ask_project'))[1].history[0].question, firstAsk.question);
+    assert.equal((await calls('ask_project'))[1].selection, null);
+    await branch('develop');
+    assert.equal(await find('.ask-answer').count(), 0);
+    await page.evaluate(() => (fixture.failQuestion = true));
+    await ask('检查分支代码');
+    assert.equal((await calls('ask_project')).at(-1).revision, '2'.repeat(40));
+    await find('.ask-error').waitFor();
+    await fits();
+    await snap('research-error');
+    await page.evaluate(() => {
+      fixture.failQuestion = false;
+      fixture.holdQuestion = true;
+    });
+    await click('[title="重试提问"]');
+    const retried = (await calls('ask_project')).at(-1);
+    assert.deepEqual(retried.history, []);
+    await click('[title="停止研究"]');
+    assert.deepEqual((await calls('cancel_research')).at(-1), { id: retried.id });
+    await page.evaluate((id) => {
+      fixture.holdQuestion = false;
+      fixture.waiting.get('ask-' + id)();
+    }, retried.id);
+    assert.equal(await find('.ask-answer').count(), 0);
+    await branch('main');
+    assert.equal(await find('.ask-answer').count(), 2);
+    await click('.detailnav [title="文件"]');
+    await click('[title="main.js"]');
+    await selectText('.file-view pre');
+    await click('[title="用选区提问"]');
+    await ask('解释这行');
+    const fileAsk = (await calls('ask_project')).at(-1);
+    assert.equal(fileAsk.history.length, 2);
+    assert.equal(fileAsk.selection, 'const sample = true;');
+    assert.equal(fileAsk.path, 'main.js');
+    await press('Meta+w');
+    await press('Meta+Shift+t');
+    await find('.file-view pre').waitFor();
+    await press('Meta+w');
+    await page.evaluate(() => (fixture.evidence = 'insufficient'));
+    await ask('其他文件呢？');
+    assert.equal(await find('.ask-caution').last().innerText(), '证据不足');
+    assert.equal(await find('.ask-turn').last().locator('.sample-toggle,.citation').count(), 0);
+    await page.evaluate(() => (fixture.evidence = null));
+    await press('Meta+,');
+    const metrics = page.getByLabel('记录本机用量与耗时');
+    await metrics.uncheck();
+    await click('[title="保存设置"]');
+    await tab('repo');
+    assert.ok(await find('.sample-toggle').nth(1).isDisabled());
+    assert.ok(await flag.isEnabled());
+    await flag.click();
+    assert.ok(await flag.isDisabled());
+    await tab('settings');
+    await metrics.check();
+    await click('[title="保存设置"]');
+    await tab('repo');
+    assert.ok(await flag.isHidden());
+    await ask('更新后的实现呢？');
+    const freshFlag = find('.sample-toggle').last();
+    await freshFlag.click();
+    await click('#dialog [title="保存本轮"]');
+    await find('.sample-toggle[aria-pressed=true]').waitFor();
+    await tab('settings');
+    await find('.clear-samples').scrollIntoViewIfNeeded();
+    await fits();
+    await find('#toast').evaluate((n) => (n.hidden = true));
+    await snap('research-settings');
+    await click('.clear-samples');
+    await click('#dialog [title="取消"]');
+    assert.equal(await countCalls('clear_research_samples'), 0);
+    await click('.clear-samples');
+    await snap('research-clear');
+    await click('#dialog [title="确认清空"]');
+    await page.waitForFunction(() => fixture.calls.some(([k]) => k === 'clear_research_samples'));
+    assert.deepEqual(await calls('clear_research_samples'), [{}]);
+    await tab('repo');
+    assert.equal(await freshFlag.getAttribute('aria-pressed'), 'false');
+    assert.equal(await find('.ask-answer').count(), 5);
+    assert.doesNotMatch(
+      await page.evaluate(() => JSON.stringify(localStorage)),
+      /turn-\d+|更新后的实现呢|其他文件呢/,
+    );
+    await click('[title="收起问项目"]');
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+    await click('.detailnav [title=README]');
+    await page.evaluate(() => (fixture.holdTranslation = true));
+    await setY('#scroll', 750);
+    await click('.read [title="译成中文"]');
+    await page.waitForFunction(() =>
+      document.querySelector('.translation-progress')?.innerText.includes('3 / 4'),
+    );
+    const trans = (await calls('translate')).at(-1);
+    assert.ok(trans.line > 1);
+    assert.equal(trans.cachedOnly, false);
+    assert.match(await find('.read').innerText(), /示例段落 12/);
+    assert.match(await find('.read').innerText(), /快速开始/);
+    assert.equal(await find('.read .markdown h1').count(), 1);
+    await click('[title="暂停翻译"]');
+    await click('[title="双语对照"]');
+    assert.match(await find('.parallel-source').first().innerText(), /Quick start/);
+    await setY('#scroll', 805);
+    await fits();
+    await snap('translation');
+    await click('[title="继续翻译"]');
+    await click('[title="取消翻译"]');
+    assert.deepEqual(
+      (await calls('translation_control')).map((p) => p.action),
+      ['pause', 'resume', 'cancel'],
+    );
+    await page.evaluate((id) => {
+      fixture.holdTranslation = false;
+      fixture.waiting.get('translate-' + id)();
+    }, trans.id);
+    assert.equal(await find('.parallel-source').count(), 0);
+    await click('[title="译成中文"]');
+    await click('[title="双语对照"]');
+    await click('.compare-repo');
+    await find('.tabbar.on').click({ button: 'right' });
+    await click('[title="固定页签"]');
+    await press('Meta+b');
+    await setY('#scroll', 680);
+    await page.waitForFunction(() =>
+      Object.values(JSON.parse(localStorage.session).views['northlab/Lenskit'].positions).includes(680),
+    );
+    assert.doesNotMatch(
+      await page.evaluate(() => localStorage.session),
+      /会上传图片吗|VNRecognize|const sample|解释这行|文字识别完全/,
+    );
+    const taskIds = await page.evaluate(() =>
+      fixture.calls.filter(([c]) => ['analyze', 'ask_project', 'translate'].includes(c)).map(([, p]) => p.id),
+    );
+    assert.ok(taskIds.every((id) => Number.isInteger(id) && id > 0));
+    assert.equal(new Set(taskIds).size, taskIds.length);
+    await page.reload();
+    await find('.read .parallel-source').first().waitFor();
+    assert.deepEqual(
+      (await calls('translate')).map((p) => p.cachedOnly),
+      [true],
+    );
+    assert.equal(await countCalls('ask_project'), 0);
+    assert.equal(await y('#scroll'), 680);
+    assert.ok(await find('.tabbar.on.pinned').isVisible());
+    assert.equal(await find('.compare .count').innerText(), '1');
+    assert.ok(await find('aside').isHidden());
+    await page.goto('https://desktop.invalid/index.html?reader-miss');
+    await find('.translation-progress').waitFor();
+    assert.match(await find('.translation-progress').innerText(), /缓存不完整/);
+    assert.deepEqual(
+      (await calls('translate')).map((p) => p.cachedOnly),
+      [true],
+    );
+    await click('.repo-head summary');
+    await click('.refresh-repo');
+    assert.equal((await calls('analyze')).at(-1).regenerate, false);
+    await click('.repo-head summary');
+    await click('.regenerate');
+    assert.equal((await calls('analyze')).at(-1).regenerate, true);
+    await click('[title="重试翻译"]');
+    await click('[title="看原文"]');
+    await page.evaluate(() => (fixture.holdTranslation = true));
+    await press('Meta+k');
+    await submit('demo/branch-test');
+    await click('.detailnav [title=README]');
+    await click('[title="译成中文"]');
+    const pendingTranslation = (await calls('translate')).at(-1);
+    await branch('develop');
+    await page.evaluate((id) => {
+      fixture.holdTranslation = false;
+      fixture.waiting.get('translate-' + id)();
+    }, pendingTranslation.id);
+    assert.deepEqual((await calls('translation_control')).at(-1), {
+      id: pendingTranslation.id,
+      action: 'cancel',
+    });
+    assert.equal(await find('.read h1').innerText(), 'develop');
+    await click('.detailnav [title="文件"]');
+    await click('[title="Sources"]');
+    await click('[title="Sources/Model.swift"]');
+    await page.reload();
+    await find('.file-view pre').waitFor();
+    assert.equal(await countCalls('analyze'), 0);
+    assert.equal((await calls('file'))[0].revision, '2'.repeat(40));
+    await click('.file-context button');
+    await find('[title="Sources/Model.swift"]').waitFor();
+    assert.equal(await find('.branches > summary').innerText(), 'develop');
+    await page.evaluate(() => (fixture.cachedPreview = true));
+    await press('Meta+k');
+    await submit('demo/old');
+    await click('.detailnav [title=README]');
+    assert.equal(await find('.read h1').innerText(), 'Previous README');
+    await page.evaluate(() => fixture.waiting.get('cached')());
+    await find('.update-document').waitFor();
+    assert.equal(await find('.read h1').innerText(), 'Previous README');
+    await click('.update-document');
+    assert.equal(await find('.read h1').innerText(), 'Lenskit');
+    await page.goto('https://desktop.invalid/index.html?no-intro-key');
+    await click('.ask-toggle');
+    await click('#research [title="配置模型"]');
+    await find('.general-prefs').waitFor();
+    assert.equal(await countCalls('ask_project'), 0);
     await page.evaluate(() =>
       localStorage.setItem(
         'session',
@@ -1193,7 +1902,7 @@ const fs = require('node:fs');
     await fits();
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, compare, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, compare, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

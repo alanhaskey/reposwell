@@ -1,5 +1,9 @@
 //! Public assets only. Never forward credentials to GitHub's object storage.
-use crate::{array, github, text, App};
+use crate::{
+    array, github,
+    jobs::{Job, Kind},
+    text, App,
+};
 use reqwest::{Response, Url};
 use serde_json::{json, Value};
 use std::{
@@ -145,6 +149,11 @@ fn save_unique(
     }
     Err("下载目录中同名文件过多".into())
 }
+const CANCELLED: &str = "下载已取消";
+#[tauri::command]
+pub fn cancel_download(app: tauri::State<'_, App>, job: u64) -> bool {
+    app.jobs.cancel_download(job)
+}
 #[tauri::command]
 pub async fn download_asset(
     app: tauri::State<'_, App>,
@@ -152,26 +161,41 @@ pub async fn download_asset(
     name: String,
     tag: String,
     id: u64,
-    job: u32,
+    job: u64,
 ) -> Result<String, String> {
-    let releases = github::release_list(&app, &name, false).await?;
-    let (url, file, expected, digest) = asset(&name, array(&releases), &tag, id)?;
-    let dir = window.path().download_dir().map_err(|_| "未找到下载目录")?;
-    let response = public_get(&app, url, Duration::from_secs(3600)).await?;
-    transfer(
-        response,
-        &dir,
-        &file,
-        expected,
-        &digest,
-        |received, total| {
-            let _ = window.emit(
-                "download-progress",
-                json!({"job":job,"received":received,"total":total}),
-            );
-        },
-    )
-    .await
+    let task = app.jobs.start(Kind::Download, job)?;
+    let started = Instant::now();
+    app.db.stat("download_start", 0);
+    let work = async {
+        let releases = github::release_list(&app, &name, false).await?;
+        let (url, file, expected, digest) = asset(&name, array(&releases), &tag, id)?;
+        let dir = window.path().download_dir().map_err(|_| "未找到下载目录")?;
+        let response = public_get(&app, url, Duration::from_secs(3600)).await?;
+        transfer(
+            response,
+            &dir,
+            &file,
+            expected,
+            &digest,
+            &task,
+            |received, total, phase| {
+                let _ = window.emit(
+                    "download-progress",
+                    json!({"job":job,"received":received,"total":total,"phase":phase}),
+                );
+            },
+        )
+        .await
+    };
+    let result = task.run(work).await;
+    let result = task.finish_download(result);
+    let event = match &result {
+        Ok(_) => "download",
+        Err(e) if e == CANCELLED => "download_cancel",
+        Err(_) => "download_error",
+    };
+    app.db.stat(event, started.elapsed().as_millis() as u64);
+    result
 }
 async fn transfer(
     mut response: Response,
@@ -179,7 +203,8 @@ async fn transfer(
     file: &str,
     expected: Option<u64>,
     digest: &str,
-    notify: impl Fn(u64, Option<u64>),
+    task: &Job<'_>,
+    notify: impl Fn(u64, Option<u64>, &str),
 ) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let mut tmp = tempfile::Builder::new()
@@ -191,7 +216,11 @@ async fn transfer(
     let mut received = 0u64;
     let mut sha = Sha256::new();
     let mut tick = Instant::now();
+    notify(0, total, "downloading");
     while let Some(chunk) = response.chunk().await.map_err(|_| "下载中断，请重试")? {
+        if !task.running() {
+            return Err(CANCELLED.into());
+        }
         received += chunk.len() as u64;
         if expected.is_some_and(|len| received > len) {
             return Err("附件大小不符，请刷新重试".into());
@@ -199,10 +228,14 @@ async fn transfer(
         sha.update(&chunk);
         tmp.write_all(&chunk)
             .map_err(|_| "写入失败，请检查剩余空间")?;
-        if tick.elapsed().as_millis() > 250 {
-            notify(received, total);
+        if tick.elapsed() >= Duration::from_millis(120) {
+            notify(received, total, "downloading");
             tick = Instant::now()
         }
+    }
+    notify(received, total, "verifying");
+    if !task.running() {
+        return Err(CANCELLED.into());
     }
     if total.is_some_and(|n| n != received) || received == 0 {
         return Err("文件未下载完整，请重试".into());
@@ -221,6 +254,8 @@ async fn transfer(
     if !marked.is_ok_and(|s| s.success()) {
         return Err("无法设置 macOS 下载安全标记，未保存".into());
     }
+    task.begin_save()?;
+    notify(received, total, "saving");
     let path = save_unique(tmp, dir, file)?;
     Ok(path.file_name().unwrap().to_string_lossy().into_owned())
 }
@@ -252,13 +287,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let response = || -> Response { tauri::http::Response::new("sample".to_owned()).into() };
         let digest = format!("sha256:{}", crate::hash("sample"));
+        let jobs = crate::jobs::Jobs::default();
         assert!(transfer(
             response(),
             dir.path(),
             "demo.zip",
             Some(6),
             "sha256:wrong",
-            |_, _| {}
+            &jobs.start(Kind::Download, 1).unwrap(),
+            |_, _, _| {}
         )
         .await
         .is_err());
@@ -268,7 +305,8 @@ mod tests {
             "demo.zip",
             Some(7),
             &digest,
-            |_, _| {}
+            &jobs.start(Kind::Download, 1).unwrap(),
+            |_, _, _| {}
         )
         .await
         .is_err());
@@ -281,7 +319,8 @@ mod tests {
                     "demo.zip",
                     Some(6),
                     &digest,
-                    |_, _| {}
+                    &jobs.start(Kind::Download, 1).unwrap(),
+                    |_, _, _| {}
                 )
                 .await
                 .unwrap(),
@@ -296,6 +335,117 @@ mod tests {
                 .status
                 .success());
         }
+    }
+    #[tokio::test]
+    async fn cancel_stalled_body_drops_partial_file_without_waiting_for_server() {
+        use std::io::{BufRead, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = BufReader::new(&socket)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .count();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
+            )
+            .unwrap();
+            let _ = rx.recv_timeout(Duration::from_secs(5));
+        });
+        let jobs = crate::jobs::Jobs::default();
+        let task = jobs.start(Kind::Download, 1).unwrap();
+        let other = jobs.start(Kind::Download, 2).unwrap();
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap();
+        let transfer = task.run(transfer(
+            response,
+            dir.path(),
+            "file.zip",
+            None,
+            "",
+            &task,
+            |_, _, _| {},
+        ));
+        let cancel = async {
+            loop {
+                let written = std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .any(|e| e.unwrap().metadata().unwrap().len() == 7);
+                if written {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(jobs.cancel_download(1));
+            assert!(!jobs.cancel_download(1));
+            assert!(other.running());
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(transfer, cancel)
+        })
+        .await
+        .unwrap();
+        assert_eq!(task.finish_download(result).unwrap_err(), CANCELLED);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        drop(tx);
+        server.join().unwrap();
+    }
+    #[tokio::test]
+    async fn cancellation_before_save_wins_but_cannot_revoke_published_files() {
+        let jobs = crate::jobs::Jobs::default();
+        let dir = tempfile::tempdir().unwrap();
+        let response = || -> Response { tauri::http::Response::new("test".to_owned()).into() };
+        let task = jobs.start(Kind::Download, 10).unwrap();
+        let result = transfer(
+            response(),
+            dir.path(),
+            "test.zip",
+            Some(4),
+            "",
+            &task,
+            |n, total, phase| {
+                assert_eq!(total, Some(4));
+                if phase == "verifying" {
+                    assert_eq!(n, 4);
+                    assert!(jobs.cancel_download(10));
+                }
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let next = jobs.start(Kind::Download, 11).unwrap();
+        let phases = std::cell::RefCell::new(Vec::new());
+        let name = transfer(
+            response(),
+            dir.path(),
+            "test.zip",
+            None,
+            "",
+            &next,
+            |_, _, phase| {
+                phases.borrow_mut().push(phase.to_owned());
+                if phase == "saving" {
+                    assert!(!jobs.cancel_download(11));
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(phases.into_inner(), ["downloading", "verifying", "saving"]);
+        assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), b"test");
+        assert!(!jobs.cancel_download(11));
     }
     #[test]
     fn never_overwrite() {

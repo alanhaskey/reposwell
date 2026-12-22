@@ -1,3 +1,7 @@
+import { createResearch } from './research.js';
+import { createReading, parallelText, preserve, anchor, restoreAnchor } from './reading.js';
+import { sessionManager } from './session.js';
+import { collectionPage } from './collections.js';
 import { syncMedia, mediaPreview, cachedMedia, closeViewer } from './media.js';
 import { createIntros } from './intros.js';
 import { connection } from './verification.js';
@@ -51,7 +55,7 @@ const navItems = {
   usage: ['ChartNoAxesColumn', 'Token 统计'],
   settings: ['Settings', '设置'],
   saved: ['Bookmark', '我的收藏'],
-  stars: ['Star', 'GitHub 标星'],
+  stars: ['Star', '我的标星'],
   compare: ['Scale', '项目对比'],
 };
 function external(url) {
@@ -86,23 +90,37 @@ function toggleTheme() {
   chrome();
   if (page === 'settings') updateThemeButtons();
 }
-// The session stores identities only. Drafts, view trees and in-flight work
-// belong to one live tab, never localStorage or the analytics database.
 const pageTab = (kind) => tabs.find((t) => t.kind === kind);
 const feature = (kind) => ({ kind, name: navItems[kind][1], y: 0, positions: {} });
 let visit = 0;
-function saveSession() {
-  const key = (t) => (t.kind === 'repo' ? t.name : '@' + t.kind);
-  localStorage.setItem(
-    'session',
-    JSON.stringify({
-      tabs: tabs.filter((t) => t.kind !== 'file').map(key),
-      current: active && active.kind !== 'file' ? key(active) : null,
-    }),
-  );
-}
+const nextId = () => ++serial;
+const session = sessionManager({
+  tabs: () => tabs,
+  active: () => active,
+  chosen,
+  makeTab,
+  feature: (kind) => (Object.hasOwn(navItems, kind) ? feature(kind) : null),
+  makeFile,
+  select: selectTab,
+  close: closeTab,
+  chrome,
+  remember: rememberPosition,
+  fold,
+});
+const saveSession = session.save;
+const workspace = {
+  invoke,
+  nextId,
+  active: () => active,
+  settings: () => cfg,
+  configure: () => go('settings').view.section('general'),
+  save: session.later,
+};
+const research = createResearch({ ...workspace, external, resize: preserve });
+const reading = createReading({ ...workspace, ask: research.open, redraw: refreshReadme });
 function rememberPosition() {
   if (!active) return;
+  if (active.restore || (page === 'repo' && !active.data) || (page === 'file' && active.busy)) return;
   if (page === 'repo') active.positions[viewKey(active)] = scroll.scrollTop;
   else active.y = scroll.scrollTop;
   const table = $('.tablewrap');
@@ -141,8 +159,10 @@ function selectTab(t) {
   if (!tabs.includes(t)) return;
   if (active !== t) {
     closeViewer();
+    reading.hide();
     rememberPosition();
     if (active) {
+      active.lastHidden = Date.now();
       active.view?.suspend?.();
       pauseMedia(content);
       content.querySelectorAll('.menu[open]').forEach((m) => (m.open = false));
@@ -159,14 +179,18 @@ function selectTab(t) {
     chrome();
     const mounted = t.view && !t.invalid;
     if (!mounted) draw();
-    else content.replaceChildren(t.view);
+    else {
+      content.replaceChildren(t.view);
+      reading.sync();
+      research.sync();
+    }
     if (page === 'settings') updateThemeButtons();
     if (page === 'repo') {
       syncStar(t);
       t.view.querySelector('.repo-about')?.resume?.();
       if (mounted) releases.resume(t);
-      const refresh = $('.refresh-repo');
-      if (refresh) refresh.disabled = !!(t.data?.revision ? t.data.briefBusy : t.busy);
+      for (const b of content.querySelectorAll('.refresh-repo,.regenerate'))
+        b.disabled = !!(t.data?.revision ? t.data.briefBusy : t.busy);
     }
     scroll.scrollTop = page === 'repo' ? t.positions[viewKey(t)] || 0 : t.y || 0;
     if ($('.tablewrap')) $('.tablewrap').scrollLeft = t.x || 0;
@@ -177,6 +201,8 @@ function selectTab(t) {
       t.focus.focus({ preventScroll: true });
     if (page === 'repo') {
       if (!t.busy && !t.data && !t.error) void analyze(t, false);
+    } else if (page === 'file') {
+      if (!t.started) t.start();
     } else startPage(t);
   } else if (t.invalid) draw();
   revealTab();
@@ -205,8 +231,14 @@ function changed(kind) {
   if (t.view?.refreshList) t.view.refreshList();
   else invalidate(t);
 }
+function toggleFinder() {
+  if (active?.asking && innerWidth <= 1280) fold(false);
+  else fold(!document.body.classList.contains('folded'));
+}
 function fold(hidden) {
+  if (!hidden && active?.asking && innerWidth <= 1280) research.open(false);
   document.body.classList.toggle('folded', hidden);
+  if (active) session.later();
   const toggle = $('#toggle button');
   toggle.title = hidden ? '展开搜索栏 · ⌘B' : '收起搜索栏 · ⌘B';
   toggle.setAttribute('aria-label', toggle.title);
@@ -244,9 +276,7 @@ const notices = createNotifications({
   },
 });
 function setupChrome() {
-  $('#toggle').append(
-    small('PanelLeft', '收起搜索栏', () => fold(!document.body.classList.contains('folded'))),
-  );
+  $('#toggle').append(small('PanelLeft', '收起搜索栏', toggleFinder));
   fold(false);
   const tabBar = $('#tabs');
   const edges = () => {
@@ -277,7 +307,8 @@ function setupChrome() {
   };
   $('#nav').append(
     menu('发现', 'Compass', ['discover', 'trending', 'taste'].map(navLink)),
-    menu('资料库', 'Library', ['saved', 'stars'].map(navLink)),
+    shortcut('saved'),
+    shortcut('stars'),
     shortcut('history'),
     space(),
     shortcut('usage'),
@@ -288,6 +319,7 @@ function setupChrome() {
     small('Search', '搜索 · ⌘K', () => finder.focus(), 'icon quick'),
 
     menu('', 'ChevronDown', []),
+    research.toggle,
     notices.bell,
     div('separator'),
     btn('compare', '项目对比', () => go('compare'), icon('Scale', 17), '对比', el('span', 'count', '0')),
@@ -340,6 +372,7 @@ function drawTabs() {
     const dirty = !!t.edits?.size;
     const caption =
       full +
+      (t.pinned ? ' · 已固定' : '') +
       (i < 9 ? ` · ⌘${i + 1}` : '') +
       (dirty ? ' · 未保存' : t.busy ? ' · 解析中' : error ? ' · 解析失败' : t.bg && !t.seen ? ' · 未读' : '');
     if (!t.tab) {
@@ -366,15 +399,18 @@ function drawTabs() {
       );
       t.tab.dataset.kind = t.kind;
       if (repo || t.repoId) t.tab.dataset.source = provider(t.repoId || t.name);
+      t.tab.oncontextmenu = (e) => session.options(t, e);
       t.tab.onauxclick = (e) => {
         if (e.button === 1) closeTab(t);
       };
     }
     const b = t.tab.firstChild;
     t.tab.classList.toggle('on', on);
+    t.tab.classList.toggle('pinned', !!t.pinned);
+    t.tab.lastChild.hidden = !!t.pinned;
     t.tab.classList.toggle('dirty', dirty);
     if (b.title !== caption || b.querySelector('span')?.textContent !== text) {
-      b.replaceChildren(symbol(), el('span', '', text));
+      b.replaceChildren(t.pinned ? icon('Pin', 14) : symbol(), el('span', '', text));
       if (t.busy || error) b.append(icon(t.busy ? 'LoaderCircle' : 'CircleAlert', 13));
       else if (t.bg && !t.seen) b.append(el('i', 'unread'));
       b.title = caption;
@@ -452,7 +488,10 @@ function closeTab(t, discard = false) {
   }
   if (t.bg && !t.seen) track('unseen');
   if (t.kind === 'repo' && t.busy) track('closed_pending');
+  session.removed(t, i);
   tabs.splice(i, 1);
+  if (t.kind === 'repo') reading.cancel(t);
+  if (t.kind === 'repo' || t.kind === 'file') research.release(t, tabs);
   t.tab?.remove();
   t.view?.querySelectorAll('input[type=password]').forEach((input) => (input.value = ''));
   t.view?.dispose?.();
@@ -482,6 +521,7 @@ function openRepo(name, bg = false, releaseTag = null) {
     t.pane = 'releases';
     t.positions[viewKey(t)] = 0;
     t.noticeTag = releaseTag;
+    t.restore = null;
     t.releaseOpen = new Set([releaseTag]);
     t.releaseError = null;
     // New tabs already fetch an up-to-date release list as part of the project profile.
@@ -506,8 +546,10 @@ function resetReader(t) {
   t.raw = false;
   t.showZh = false;
   t.translation = null;
-  t.translating = false;
-  t.translationId = (t.translationId || 0) + 1;
+  reading.cancel(t);
+  t.translateError = null;
+  t.newDocument = null;
+  t.dual = false;
 }
 function fileParams(t, path) {
   return { name: t.name, path, revision: t.data.revision || t.data.branch || null };
@@ -518,6 +560,7 @@ function refreshBranch(t) {
   if (control) control.replaceWith(branchPicker(t, invoke, selectBranch));
 }
 async function selectBranch(t, b) {
+  t.restore = null;
   const seq = (t.branchSeq = (t.branchSeq || 0) + 1);
   const primary = t.primary || t.data;
   const base = b.name === primary.branch;
@@ -539,6 +582,7 @@ async function selectBranch(t, b) {
       rememberPosition();
     }
     const data = t.primary || t.data;
+    if (t.newDocument) Object.assign(data, t.newDocument);
     data.stars = t.data.stars;
     t.primary = base ? null : data;
     t.data = base ? data : { ...data, ...snapshot };
@@ -557,6 +601,7 @@ async function selectBranch(t, b) {
       scroll.scrollTop = t.pane === 'readme' ? t.positions[viewKey(t)] || 0 : 0;
     }
     chrome();
+    saveSession();
   } catch (e) {
     if (seq !== t.branchSeq || !tabs.includes(t)) return;
     t.branchPending = null;
@@ -593,37 +638,169 @@ async function analyzeBranch(t, force) {
     }
   }
 }
-async function analyze(t, force) {
+// Restore after a useful snapshot, not while the placeholder is still mounted.
+// Every await is conditional on the original navigation still being current.
+async function restoreReading(t) {
+  const state = t.restore;
+  if (!state || state.loading || !t.data) return;
+  if (t.stage === 'metadata' || (t.stage === 'readme' && ['files', 'releases'].includes(t.pane))) return;
+  if (t.pane === 'summary' && !state.revision && !['complete', 'cached'].includes(t.stage)) return;
+  state.loading = true;
+  const valid = () => tabs.includes(t) && t.restore === state;
+  try {
+    if (state.revision && state.branch) {
+      const snapshot = await invoke('branch_snapshot', {
+        name: t.name,
+        branch: state.branch,
+        sha: state.revision,
+      });
+      if (!valid()) return;
+      t.primary = t.data;
+      resetReader(t);
+      t.data = { ...t.primary, ...snapshot };
+    }
+    if (state.directory) {
+      const result = await invoke('file', fileParams(t, state.directory));
+      if (!valid()) return;
+      if (result.files) t.files = { path: state.directory, files: result.files };
+    }
+    if (state.language) {
+      const doc = await invoke('file', fileParams(t, state.language));
+      if (!valid()) return;
+      if (doc.text) {
+        t.localized.set(state.language, doc);
+        t.language = state.language;
+        t.languages.set(state.language, languageName(state.language));
+      }
+    }
+    t.raw = state.raw;
+    if (state.translated && !t.language && t.data.blob) {
+      t.dual = state.dual;
+      await reading.translate(t, true);
+      if (!valid()) return;
+    }
+  } catch (e) {
+    if (valid() && active === t) toast('未能恢复上次文档：' + String(e));
+  }
+  if (!valid()) return;
+  t.restore = null;
+  if (t !== active) t.invalid = true;
+  else {
+    draw();
+    scroll.scrollTop = t.positions[viewKey(t)] || 0;
+  }
+  saveSession();
+}
+const stages = { cached: 1, metadata: 2, readme: 3, profile: 4, complete: 5 };
+function receive({ id, view, stage }) {
+  const t = tabs.find((t) => t.kind === 'repo' && t.id === id);
+  if (!t?.busy || !view || !(stage in stages) || stages[stage] <= stages[t.stage]) return;
+  const old = t.primary || t.data;
+  if (old && (stage === 'cached' || stage === 'metadata')) return;
+  if (old?.readme && !view.readme && stage === 'readme') return;
+  const prev = t.stage;
+  t.stage = stage;
+  if (t.starred != null && old && t.starChanged) view.stars = old.stars;
+  if (t.primary) {
+    t.primary = view;
+    return;
+  }
+  // Keep an already-open document on its exact snapshot. A background update
+  // may replace the README even while the reader has a paragraph selected.
+  const changedBlob = !!old?.readme && old.blob !== view.blob;
+  if (
+    changedBlob &&
+    t.pane === 'readme' &&
+    !t.language &&
+    !t.explicitRefresh &&
+    (t.view?.querySelector('.read') || t.translating)
+  ) {
+    t.newDocument = {
+      blob: view.blob,
+      readme: view.readme,
+      readmePath: view.readmePath,
+      readmeError: view.readmeError,
+    };
+    view = { ...view, blob: old.blob, readme: old.readme, readmePath: old.readmePath };
+    const button = t.view?.querySelector('.update-document');
+    if (button) button.hidden = false;
+  } else if (changedBlob) {
+    resetReader(t);
+  } else if (t.newDocument && stage === 'profile' && old?.blob === view.blob) {
+    t.newDocument = null;
+    const button = t.view?.querySelector('.update-document');
+    if (button) button.hidden = true;
+  }
+  // A README-only event has no release, tree or stats data. Do not replace
+  // usable cached fields with empty placeholders until the full profile arrives.
+  if (stage === 'readme' && old?.readme) {
+    view = { ...old, ...view };
+    for (const k of ['files', 'releases', 'commits90', 'contributors', 'watchers', 'forks']) {
+      if (view[k] == null || (Array.isArray(view[k]) && !view[k].length)) view[k] = old[k];
+    }
+  }
+  t.data = view;
+  t.name = view.name;
+  if (t.restore && !t.restore.loading && stage !== 'metadata') void restoreReading(t);
+  if (stage === 'profile')
+    void refreshLibrary()
+      .then(() => {
+        if (active === t)
+          for (const b of content.querySelectorAll('.save-repo,.compare-repo'))
+            b.disabled = !findCard(t.name);
+      })
+      .catch(toast);
+  const stable =
+    old &&
+    (!changedBlob || !!t.newDocument) &&
+    ((t.pane === 'readme' && !!old.readme) ||
+      (['files', 'releases'].includes(t.pane) &&
+        (prev === 'profile' || (stage === 'readme' && prev === 'cached'))));
+  if (!stable) {
+    if (active === t) preserve(draw);
+    else t.invalid = true;
+  } else if (stage === 'profile' && active !== t) t.invalid = true;
+  else if (active === t && stage === 'profile') {
+    // Enrich the header in place. Don't detach the selected paragraph, media,
+    // translated document or file navigation while someone is reading.
+    preserve(() => {
+      const meta = content.querySelector('.metadata');
+      if (!meta?.querySelector('[open]')) meta?.replaceWith(repoMetadata(t));
+      content.querySelector('.project-stats')?.replaceWith(projectStats(t));
+      const description = content.querySelector('.repo-about');
+      if (old.description !== view.description) {
+        const next = about(t);
+        description?.remove();
+        if (next) content.querySelector('.repo-head')?.after(next);
+      }
+      research.sync();
+    });
+  }
+}
+async function analyze(t, force, regenerate = false) {
   if (t.data?.revision) return analyzeBranch(t, force);
   if (t.busy) return;
   t.busy = true;
   t.error = null;
-  t.id = ++serial;
+  t.stage = null;
+  t.explicitRefresh = force;
+  const id = (t.id = nextId());
   if (force) {
     track('retry');
+    t.starChanged = false;
     if (!t.starBusy) {
       t.starred = null;
       t.starError = null;
     }
+    t.versions = null;
+    t.releaseError = null;
+    t.branches = null;
   }
   chrome();
-  if (page === 'repo' && active === t) draw();
+  if (active === t) draw();
   try {
-    const data = await invoke('analyze', { name: t.name, force, id: t.id });
-    if (t.data && t.starred != null && !force) data.stars = t.data.stars;
-    if (t.primary) {
-      // A default-branch analysis may finish while another branch is active.
-      t.primary = data;
-    } else {
-      if (t.data?.blob !== data.blob || force) resetReader(t);
-      t.data = data;
-      if (force) {
-        t.versions = null;
-        t.releaseError = null;
-        t.branches = null;
-      }
-    }
-    t.name = data.name;
+    const view = await invoke('analyze', { name: t.name, force, id, background: active !== t, regenerate });
+    receive({ id, view, stage: 'complete' });
     await refreshLibrary();
   } catch (e) {
     if (!t.primary) t.error = String(e);
@@ -632,18 +809,19 @@ async function analyze(t, force) {
     if (tabs.includes(t)) {
       saveSession();
       chrome();
-      if (active === t && page === 'repo') {
-        // Updating the judgment must not replace a live README selection or its scroll anchor.
-        if (t.pane === 'summary' || (force && !t.primary) || !$('.repository .detailnav')) draw();
+      if (active === t) {
+        if (t.pane === 'summary' || !$('.repository .detailnav') || t.error) preserve(draw);
         else {
-          const refresh = $('.refresh-repo');
-          if (refresh) refresh.disabled = !!t.data?.briefBusy;
+          for (const b of content.querySelectorAll('.refresh-repo,.regenerate'))
+            b.disabled = !!t.data?.briefBusy;
+          for (const b of content.querySelectorAll('.save-repo,.compare-repo'))
+            b.disabled = !findCard(t.name);
         }
         if (t.toProofs) {
           t.toProofs = false;
           $('.proofs')?.scrollIntoView({ block: 'start' });
         }
-      } else if (t.pane === 'summary' || force || !t.view?.querySelector('.detailnav')) t.invalid = true;
+      } else if (t.pane === 'summary' || !t.view?.querySelector('.detailnav') || t.error) t.invalid = true;
     }
   }
 }
@@ -656,6 +834,7 @@ async function refreshLibrary() {
   finder?.refresh();
   changed('history');
   changed('saved');
+  changed('stars');
   changed('compare');
 }
 async function saveRepo(name) {
@@ -810,8 +989,8 @@ function refreshTrend(p) {
   if (period === p) changed('trending');
 }
 async function getStars(force = false) {
-  if (stars?.busy || (!force && stars?.items)) return;
-  const request = (stars = { busy: true });
+  if (!cfg.hasToken || stars?.busy || (!force && stars?.items && !stars.stale)) return;
+  const request = (stars = { ...stars, busy: true, error: null, stale: false });
   changed('stars');
   try {
     const value = await invoke('starred', { force });
@@ -819,7 +998,7 @@ async function getStars(force = false) {
     stars = value;
   } catch (e) {
     if (stars !== request) return;
-    stars = { error: String(e) };
+    stars = { ...request, busy: false, error: String(e) };
   }
   changed('stars');
 }
@@ -879,44 +1058,45 @@ function renderTaste() {
   return p;
 }
 function browse() {
-  const trend = page === 'trending';
-  const r = trend ? trends[period] : stars;
-  const reload = () => (trend ? getTrend(period, true) : getStars(true));
+  const r = trends[period];
+  const reload = () => getTrend(period, true);
   const panel = div(
     'surface',
     head(
-      trend ? 'GitHub 趋势' : navItems[page][1],
-      trend &&
-        segment(periods, period, (p) => {
-          period = p;
-          draw();
-          getTrend(p);
-        }),
+      'GitHub 趋势',
+      segment(periods, period, (p) => {
+        period = p;
+        draw();
+        getTrend(p);
+      }),
       small('RefreshCw', '刷新', reload, 'mini'),
     ),
   );
   if (!r || r.busy) panel.append(busy());
-  else if (r.error)
-    panel.append(
-      empty(
-        r.error,
-        !trend && !cfg.hasToken
-          ? btn('action', '打开设置', () => go('settings'))
-          : btn('action', '重试', reload),
-        'CircleAlert',
-      ),
-    );
+  else if (r.error) panel.append(empty(r.error, btn('action', '重试', reload), 'CircleAlert'));
   else {
     if (r.note) panel.append(notice(r.note));
     panel.append(
-      muted(
-        `${r.items.length} 个公开仓库 · 更新于 ${new Date(r.at * 1000).toLocaleString('zh-CN')}${trend ? '' : ' · 最近至多 1,000 个标星'}`,
-      ),
-      ...r.items.map((it, i) => row(it, i, trend ? 'trending' : 'stars')),
+      muted(`${r.items.length} 个公开仓库 · 更新于 ${new Date(r.at * 1000).toLocaleString('zh-CN')}`),
+      ...r.items.map((it, i) => row(it, i, 'trending')),
     );
-    if (trend) intros.bind(panel);
+    intros.bind(panel);
   }
   return panel;
+}
+function collection() {
+  return collectionPage({
+    kind: page,
+    scroll,
+    read: () => ({ library, stars, hasToken: cfg.hasToken }),
+    go,
+    openRepo,
+    track,
+    refresh: getStars,
+    chosen,
+    toggleCompare,
+    saveRepo,
+  });
 }
 function toggleCompare(name) {
   if (chosen.has(name)) chosen.delete(name);
@@ -925,11 +1105,11 @@ function toggleCompare(name) {
     chosen.add(name);
   }
   chrome();
-  for (const kind of ['compare', 'saved', 'history']) changed(kind);
+  saveSession();
+  for (const kind of ['compare', 'saved', 'stars', 'history']) changed(kind);
   invalidate(findTab(name));
 }
 function archive() {
-  const saved = page === 'saved';
   const input = el('input', 'filter');
   input.placeholder = '筛选名称、描述或语言';
   const tab = active;
@@ -937,13 +1117,11 @@ function archive() {
   const list = div('');
   const update = () => {
     const filter = (tab.filter = input.value);
-    const items = library.filter(
-      (r) =>
-        (!saved || r.saved) &&
-        [repoLabel(r.name), r.name, r.description, r.language, r.brief?.summary]
-          .join(' ')
-          .toLowerCase()
-          .includes(filter.trim().toLowerCase()),
+    const items = library.filter((r) =>
+      [repoLabel(r.name), r.name, r.description, r.language, r.brief?.summary]
+        .join(' ')
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
     );
     list.replaceChildren(
       ...items.map((it, i) => {
@@ -955,19 +1133,15 @@ function archive() {
     if (!items.length)
       list.append(
         empty(
-          filter
-            ? '没有符合条件的项目'
-            : saved
-              ? '在项目详情点「收藏」，就能在这里找到它。'
-              : '你解析过的项目会出现在这里。',
+          filter ? '没有符合条件的项目' : '你解析过的项目会出现在这里。',
           act('Compass', '去发现', () => go('discover')),
-          saved ? 'Bookmark' : 'History',
+          'History',
         ),
       );
   };
   input.oninput = update;
   update();
-  const root = div('surface', head(saved ? '我的收藏' : '解析历史', input), list);
+  const root = div('surface', head('解析历史', input), list);
   root.refreshList = () => {
     // Preserve the visible item when a background analysis prepends a history row.
     const top = scroll.getBoundingClientRect().top;
@@ -1072,6 +1246,7 @@ function commits(r) {
   return r.commits90 === 100 ? '≥100' : fmt(r.commits90);
 }
 const releases = createReleases({
+  nextId,
   invoke,
   date,
   track,
@@ -1098,6 +1273,8 @@ function openDocument(t, path, hash = '') {
   return switchReadme(t, path, hash);
 }
 async function switchReadme(t, path, hash = '') {
+  t.restore = null;
+  t.dual = false;
   const id = ++t.docId;
   const original = path === defaultPath(t);
   const from = t.pane;
@@ -1124,6 +1301,7 @@ async function switchReadme(t, path, hash = '') {
     t.line = null;
     t.loadingDoc = null;
     t.pane = 'readme';
+    saveSession();
     if (t !== active) {
       t.invalid = true;
       return;
@@ -1195,12 +1373,12 @@ function readmePane(t) {
       'BookOpen',
     );
   const root = t.raw ? null : renderDocument(t, source, path, !localized && !t.showZh && t.line);
-  const language = act(
-    'Languages',
-    t.translating ? '翻译中…' : t.showZh ? '看原文' : t.translation ? '看译文' : '译成中文',
-    () => translate(t),
-  );
-  language.disabled = !!t.translating;
+  if (root && t.showZh && t.dual && !localized) {
+    const original = renderDocument(t, r.readme, path, null, true);
+    if (original !== root && !root.querySelector('.parallel-source')) parallelText(root, original);
+  }
+  const newer = btn('link update-document', '查看新版 README', () => applyDocument(t));
+  newer.hidden = !t.newDocument;
   const view = segment({ preview: '预览', raw: '源码' }, t.raw ? 'raw' : 'preview', (key) =>
     switchDocument(t, key === 'raw', !!t.showZh),
   );
@@ -1209,22 +1387,13 @@ function readmePane(t) {
     div(
       'bar',
       languageMenu(t, root),
-      t.showZh && t.languages.size > 1 && muted('模型译文'),
+      newer,
       space(),
       view,
-      !localized && language,
+      !localized && reading.buttons(t, (zh, dual) => switchDocument(t, false, zh, dual)),
     ),
     localized?.cut && notice('文档过长，已截取前 120,000 字。'),
-    t.showZh &&
-      t.translation.failed > 0 &&
-      notice(
-        '部分段落未能翻译，保留原文。',
-        btn('', '重试', () => {
-          t.showZh = false;
-          t.translation = null;
-          return translate(t);
-        }),
-      ),
+    !localized && reading.bar(t),
     t.raw ? el('pre', 'source-text', source) : root,
   );
 }
@@ -1259,20 +1428,33 @@ async function requestStar(t, desired = null) {
     const value = await invoke('repo_star', { name: t.data.name, desired });
     if (seq !== t.starSeq) return;
     if (desired !== null) {
+      t.starChanged = true;
       if (typeof t.data.stars === 'number') {
         t.data.stars = Math.max(0, t.data.stars + (value ? 1 : -1));
         const card = findCard(t.name);
-        if (card) card.stars = t.data.stars;
+        if (card) {
+          card.stars = t.data.stars;
+          if (card.saved) {
+            library = library.slice();
+            changed('saved');
+          }
+        }
         finder?.refresh();
       }
-      stars = null;
-      toast(`${t.name} · ${value ? '已在 GitHub 标星' : '已取消 GitHub 标星'}`);
-      const target = pageTab('stars');
-      if (target) {
-        target.started = false;
-        target.invalid = true;
+      // Apply the confirmed account mutation without discarding a live local filter.
+      if (stars?.items) {
+        const items = stars.items.filter((r) => !same(r.name, t.name));
+        if (value) {
+          const { name, description, language, topics, stars: count, license, pushed, archived } = t.data;
+          items.unshift({ name, description, language, topics, stars: count, license, pushed, archived });
+        }
+        stars = { ...stars, items, busy: false, stale: !!stars.busy };
+        changed('stars');
+      } else if (stars?.busy) {
+        stars = null;
+        void getStars(true);
       }
-      if (page === 'stars') void getStars(true);
+      toast(`${t.name} · ${value ? '已在 GitHub 标星' : '已取消 GitHub 标星'}`);
     }
     t.starred = value;
   } catch (e) {
@@ -1317,58 +1499,83 @@ function projectStats(t) {
 function viewKey(t, pane = t.pane) {
   if (pane === 'releases') return 'releases';
   const prefix = t.data?.revision || 'default';
-  return JSON.stringify([prefix, pane, ...(pane === 'readme' ? [t.language, !!t.showZh, !!t.raw] : [])]);
+  return JSON.stringify([
+    prefix,
+    pane,
+    ...(pane === 'readme' ? [t.language || null, !!t.showZh, !!t.raw, !!(t.showZh && t.dual)] : []),
+  ]);
 }
-function switchDocument(t, raw, zh) {
+function switchDocument(t, raw, zh, dual = t.dual) {
+  const a = anchor();
   rememberPosition();
+  t.restore = null;
   t.raw = raw;
   t.showZh = zh;
-  draw();
-  scroll.scrollTop = t.positions[viewKey(t)] || 0;
+  t.dual = dual;
+  refreshReadme(t);
+  restoreAnchor(a);
+  session.later();
+}
+function refreshReadme(t) {
+  if (active !== t || t.pane !== 'readme') return;
+  const previous = content.querySelector('.read');
+  if (!previous) return draw();
+  const replacement = readmePane(t);
+  const from = previous.querySelector('.markdown'),
+    to = replacement.querySelector('.markdown');
+  if (from && to) {
+    // Transfer decoded media without ever using a translated path as a cache key.
+    const hosts = new Map();
+    for (const node of from.querySelectorAll('.media-host')) {
+      if (!node.loaded && !node.loading) continue;
+      if (!hosts.has(node.sourceUrl)) hosts.set(node.sourceUrl, []);
+      hosts.get(node.sourceUrl).push(node);
+    }
+    for (const target of to.querySelectorAll('.media-host')) {
+      const loaded = hosts.get(target.sourceUrl)?.shift();
+      if (loaded) {
+        const marker = document.createComment('media');
+        loaded.replaceWith(marker);
+        target.replaceWith(loaded);
+        marker.replaceWith(target);
+      }
+    }
+    const expanded = [...from.querySelectorAll('details')];
+    to.querySelectorAll('details').forEach((node, i) => {
+      if (expanded[i]) node.open = expanded[i].open;
+    });
+  }
+  pauseMedia(previous);
+  previous.replaceWith(replacement);
+  reading.sync();
+  syncMedia(cfg.autoMedia !== false);
+  session.later();
+}
+function applyDocument(t) {
+  if (!t.newDocument) return;
+  Object.assign(t.data, t.newDocument);
+  resetReader(t);
+  if (active === t) preserve(draw);
+  else t.invalid = true;
+  session.later();
 }
 function changePane(t, p) {
+  t.restore = null;
   rememberPosition();
   t.pane = p;
+  if (t.newDocument && p !== 'readme' && !t.translating) {
+    Object.assign(t.data, t.newDocument);
+    resetReader(t);
+  }
   draw();
   scroll.scrollTop = t.positions[viewKey(t)] || 0;
+  saveSession();
   if (p === 'readme') track('readme');
-}
-async function translate(t) {
-  if (t.translating) return;
-  if (t.translation) return switchDocument(t, false, !t.showZh);
-  if (!cfg.hasKey) return go('settings');
-  const { name, blob, revision } = t.data;
-  const token = (t.translationId = (t.translationId || 0) + 1);
-  const source = t.line;
-  const raw = t.raw;
-  const docId = t.docId;
-  let display = false;
-  t.translating = true;
-  draw();
-  try {
-    const v = await invoke('translate', { name, blob, revision: revision || null });
-    if (token !== t.translationId || t.data.blob !== blob) return;
-    t.translation = v;
-    display = t.line === source && t.pane === 'readme' && raw === t.raw && docId === t.docId;
-  } catch (e) {
-    if (token === t.translationId) toast(String(e));
-  } finally {
-    if (token !== t.translationId) return;
-    t.translating = false;
-    if (t !== active) {
-      if (display) {
-        t.raw = false;
-        t.showZh = true;
-      }
-      if (t.pane === 'readme') t.invalid = true;
-    } else if (display) switchDocument(t, false, true);
-    else if (t === active && page === 'repo' && t.pane === 'readme') draw();
-  }
 }
 // Retain the primary README and two other document trees per tab. A return
 // preserves expanded details, loaded pictures and horizontal table positions.
-function renderDocument(t, text, path, line) {
-  const key = (text === t.translation?.text ? 'zh:' : 'original:') + path;
+function renderDocument(t, text, path, line, original = false) {
+  const key = (t.showZh && !original ? (t.dual ? 'dual:' : 'zh:') : 'original:') + path;
   let view = t.documents.get(key);
   if (view?.text !== text) {
     const root = renderMarkdown(text, {
@@ -1463,10 +1670,28 @@ function topicBar(t) {
   if (overflow) overflow.firstChild.textContent = '+' + (topics.length - 2);
   return div('repo-topics', topics.slice(0, 2).map(tag), overflow);
 }
+function repoMetadata(t) {
+  const r = t.data;
+  const node = div(
+    'metadata',
+    info({ language: r.language, license: license(r) }),
+    div('separator'),
+    el('time', 'muted', r.pushed ? updated(r.pushed) : '—'),
+    r.branch && branchPicker(t, invoke, selectBranch),
+    r.archived && el('b', 'caution', '已归档'),
+    topicBar(t),
+  );
+  node.querySelector('time').title = [
+    `创建 ${date(r.created)}`,
+    `最近推送 ${date(r.pushed)}`,
+    `获取于 ${date(r.fetched)}`,
+  ].join(' · ');
+  return node;
+}
 function renderRepo(t) {
   const p = div('surface repository');
   const r = t.data;
-  if (!r) {
+  if (!r || (!t.error && t.restore?.revision && !t.primary)) {
     p.append(
       head(repoLabel(t.name)),
       t.error
@@ -1475,7 +1700,7 @@ function renderRepo(t) {
             act('RefreshCw', '重试', () => analyze(t, false)),
             'CircleAlert',
           )
-        : busy(`正在获取 ${platform(t.name)} 档案…`),
+        : busy(t.restore?.revision ? `正在恢复 ${t.restore.branch}…` : `正在获取 ${platform(t.name)} 档案…`),
     );
     return p;
   }
@@ -1499,15 +1724,19 @@ function renderRepo(t) {
   compare.setAttribute('aria-label', compare.title);
   compare.setAttribute('aria-pressed', String(selected));
   save.disabled = compare.disabled = !findCard(r.name);
+  save.classList.add('save-repo');
+  compare.classList.add('compare-repo');
   const analyzing = r.revision ? r.briefBusy : t.busy;
   const refresh = act(
     'RefreshCw',
-    r.revision ? '重新解读当前分支' : '重新抓取并解读',
+    r.revision ? '重新解读当前分支' : '刷新项目资料',
     () => analyze(t, true),
     'navrow',
   );
   refresh.disabled = !!analyzing;
   refresh.classList.add('refresh-repo');
+  const regenerate = act('Sparkles', '重新生成解读', () => analyze(t, false, true), 'navrow regenerate');
+  regenerate.disabled = !!analyzing;
   const more = menu('', 'Ellipsis', [
     act(
       'ArrowUpRight',
@@ -1519,6 +1748,7 @@ function renderRepo(t) {
       'navrow',
     ),
     refresh,
+    !r.revision && cfg.hasKey && regenerate,
     act('ArrowDownToLine', '导出 PDF', () => exportPdf(t, invoke, date), 'navrow'),
   ]);
   more.firstChild.setAttribute('aria-label', '更多操作');
@@ -1533,24 +1763,21 @@ function renderRepo(t) {
       more,
     ),
     about(t),
-    div(
-      'metadata',
-      info({ language: r.language, license: license(r) }),
-      div('separator'),
-      el('time', 'muted', updated(r.pushed)),
-      r.branch && branchPicker(t, invoke, selectBranch),
-      r.archived && el('b', 'caution', '已归档'),
-      topicBar(t),
-    ),
+    repoMetadata(t),
     projectStats(t),
   );
-  p.querySelector('time').title = [
-    `创建 ${date(r.created)}`,
-    `最近推送 ${date(r.pushed)}`,
-    `获取于 ${date(r.fetched)}`,
-  ].join(' · ');
   if (analyzing && t.pane === 'summary')
-    p.append(notice(cfg.hasKey ? '基础档案已就绪，正在生成项目解读…' : '正在整理档案…'));
+    p.append(
+      notice(
+        t.stage === 'cached'
+          ? '正在更新本机快照…'
+          : t.stage === 'metadata'
+            ? '正在读取 README…'
+            : cfg.hasKey
+              ? '基础档案已就绪，正在生成项目解读…'
+              : '正在整理档案…',
+      ),
+    );
   if (t.pane === 'summary' && (t.error || r.briefError))
     p.append(
       notice(
@@ -1566,7 +1793,22 @@ function renderRepo(t) {
       ),
     ),
   );
-  if (t.pane === 'files') p.append(files(t));
+  if (t.error && t.pane !== 'summary')
+    p.append(
+      notice(
+        t.error,
+        btn('link', '重试', () => analyze(t, false)),
+      ),
+    );
+  if (
+    t.busy &&
+    !r.revision &&
+    ((t.stage === 'metadata' && t.pane !== 'summary') ||
+      (t.stage === 'readme' &&
+        ((t.pane === 'files' && !r.files?.length) || (t.pane === 'releases' && !r.releases?.length))))
+  )
+    p.append(busy('正在读取项目资料…'));
+  else if (t.pane === 'files') p.append(files(t));
   else if (t.pane === 'releases') p.append(releases.render(t));
   else if (t.pane === 'readme') p.append(readmePane(t));
   else {
@@ -1733,6 +1975,7 @@ function files(t) {
         t.dirSeq = (t.dirSeq || 0) + 1;
         t.loadingDir = null;
         t.files = null;
+        saveSession();
         draw();
       }),
     );
@@ -1771,6 +2014,7 @@ async function loadFile(t, f) {
       if (t.dirSeq !== id || !tabs.includes(t)) return;
       if (!data.files) throw Error('该目录不可用');
       t.files = { path: f.path, files: data.files };
+      saveSession();
       t.positions[viewKey(t, 'files')] = 0;
     } catch (e) {
       if (t.dirSeq === id) toast(String(e));
@@ -1792,16 +2036,26 @@ async function loadFile(t, f) {
     selectTab(existing);
     return;
   }
+  const tab = makeFile({ name, branch, revision, readmePath }, f.path);
+  tab.asking = t.asking;
+  tabs.push(tab);
+  selectTab(tab);
+}
+function makeFile(repo, path) {
+  const { name, branch, revision } = repo;
+  const f = { path, name: path.split('/').pop() };
+  const identity = JSON.stringify([name.toLowerCase(), revision || branch, path]);
   const tab = {
+    fileRepo: repo,
+    filePath: path,
     kind: 'file',
     name: f.name || f.path.split('/').pop(),
     identity,
     repoId: name,
     title: `${repoLabel(name)} · ${branch} · ${f.path}`,
     y: 0,
-    started: true,
+    started: false,
   };
-  const repo = { name, branch, revision, readmePath };
   const body = div('document-body', busy('读取文件…'));
   const origin = btn(
     'link',
@@ -1822,68 +2076,73 @@ async function loadFile(t, f) {
     head(f.path, actions),
     body,
   );
-  tabs.push(tab);
-  selectTab(tab);
-  track('file');
-  const owner = { name, data: repo };
-  const media = (url) => loadMedia(owner, url);
-  if (mediaPath.test(f.path)) {
-    body.classList.add('file-media');
-    body.replaceChildren(
-      mediaPreview(rawUrl(repo, f.path), f.name || f.path, media, () => external(fileUrl(repo, f.path))),
-    );
-    syncMedia(cfg.autoMedia !== false);
-    return;
-  }
-  async function read() {
-    tab.busy = true;
-    tab.error = null;
-    drawTabs();
-    body.replaceChildren(busy('读取文件…'));
-    try {
-      const data = await invoke('file', fileParams(owner, f.path));
-      if (!tabs.includes(tab)) return;
-      if (data.files) throw Error('请选择文件');
-      const code = el('pre', 'source-text', data.text + (data.cut ? '\n… 后续内容已截断' : ''));
-      if (!/\.(md|markdown|mdown)$/i.test(f.path)) {
-        body.replaceChildren(code);
-        return;
-      }
-      const preview = renderMarkdown(data.text, {
-        repo,
-        path: f.path,
-        external,
-        loadMedia: media,
-        openDocument: (path, hash) => {
-          const parent = findTab(name);
-          if (
-            isReadme(path) &&
-            parent?.data &&
-            (parent.data.revision || parent.data.branch) === (revision || branch)
-          ) {
-            selectTab(parent);
-            return openDocument(parent, path, hash);
-          }
-          return loadFile(owner, { path });
-        },
-      });
-      const show = (key) => {
-        actions.replaceChildren(segment({ preview: '预览', raw: '源码' }, key, show));
-        body.replaceChildren(
-          key === 'raw' ? code : preview,
-          ...(data.cut ? [notice('文件较长，仅展示前半部分。')] : []),
-        );
-      };
-      show('preview');
-    } catch (e) {
-      tab.error = String(e);
-      body.replaceChildren(notice(tab.error, btn('link', '重试', read)));
-    } finally {
-      tab.busy = false;
-      if (tabs.includes(tab)) drawTabs();
+  tab.start = () => {
+    tab.started = true;
+    track('file');
+    const owner = { name, data: repo };
+    const media = (url) => loadMedia(owner, url);
+    if (mediaPath.test(f.path)) {
+      body.classList.add('file-media');
+      body.replaceChildren(
+        mediaPreview(rawUrl(repo, f.path), f.name || f.path, media, () => external(fileUrl(repo, f.path))),
+      );
+      syncMedia(cfg.autoMedia !== false);
+      return;
     }
-  }
-  await read();
+    async function read() {
+      tab.busy = true;
+      tab.error = null;
+      drawTabs();
+      body.replaceChildren(busy('读取文件…'));
+      try {
+        const data = await invoke('file', fileParams(owner, f.path));
+        if (!tabs.includes(tab)) return;
+        if (data.files) throw Error('请选择文件');
+        const code = el('pre', 'source-text', data.text + (data.cut ? '\n… 后续内容已截断' : ''));
+        if (!/\.(md|markdown|mdown)$/i.test(f.path)) {
+          body.replaceChildren(code);
+          return;
+        }
+        const preview = renderMarkdown(data.text, {
+          repo,
+          path: f.path,
+          external,
+          loadMedia: media,
+          openDocument: (path, hash) => {
+            const parent = findTab(name);
+            if (
+              isReadme(path) &&
+              parent?.data &&
+              (parent.data.revision || parent.data.branch) === (revision || branch)
+            ) {
+              selectTab(parent);
+              return openDocument(parent, path, hash);
+            }
+            return loadFile(owner, { path });
+          },
+        });
+        const show = (key) => {
+          tab.raw = key === 'raw';
+          session.later();
+          actions.replaceChildren(segment({ preview: '预览', raw: '源码' }, key, show));
+          body.replaceChildren(
+            key === 'raw' ? code : preview,
+            ...(data.cut ? [notice('文件较长，仅展示前半部分。')] : []),
+          );
+        };
+        show(tab.raw ? 'raw' : 'preview');
+      } catch (e) {
+        tab.error = String(e);
+        body.replaceChildren(notice(tab.error, btn('link', '重试', read)));
+      } finally {
+        tab.busy = false;
+        if (tabs.includes(tab)) drawTabs();
+        if (active === tab) scroll.scrollTop = tab.y || 0;
+      }
+    }
+    void read();
+  };
+  return tab;
 }
 function field(label, value, type = 'text', placeholder = '') {
   const n = el('input');
@@ -2019,14 +2278,22 @@ function settings() {
       controls.forEach((n) => (n.disabled = true));
       try {
         cfg = await invoke('save_settings', { values });
-        if (values.token != null) {
+        research.refreshSamples();
+        if (values.token != null || previous.hasToken !== cfg.hasToken) {
           stars = null;
           taste = null;
           for (const kind of ['stars', 'taste']) {
             const target = pageTab(kind);
             if (target) {
+              target.view?.dispose?.();
+              target.view = target.focus = null;
+              target.y = 0;
               target.invalid = true;
               target.started = false;
+              if (target === active) {
+                draw();
+                startPage(target);
+              }
             }
           }
         }
@@ -2113,7 +2380,13 @@ function settings() {
       ),
       div(
         'pref-section',
-        div('pref-group local-options', autoMedia.node, autoIntro.node, autoRelease.node, metrics.node),
+        div(
+          'pref-group local-options',
+          autoMedia.node,
+          autoIntro.node,
+          autoRelease.node,
+          div('line sample-settings', metrics.node, space(), research.clearButton()),
+        ),
       ),
       div('actions', save),
     );
@@ -2156,8 +2429,8 @@ function draw() {
     trending: browse,
     taste: renderTaste,
     history: archive,
-    saved: archive,
-    stars: browse,
+    saved: collection,
+    stars: collection,
     compare,
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),
@@ -2166,6 +2439,8 @@ function draw() {
   active.view = render[page]();
   active.invalid = false;
   content.replaceChildren(active.view);
+  reading.sync();
+  research.sync();
   syncMedia(cfg.autoMedia !== false);
   scroll.scrollTop = pos;
   if ($('.tablewrap')) $('.tablewrap').scrollLeft = x;
@@ -2174,6 +2449,24 @@ document.addEventListener('keydown', (e) => {
   if (e.isComposing || document.querySelector('dialog[open]')) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!finder) return;
+  if (mod && e.shiftKey && e.key.toLowerCase() === 't') {
+    e.preventDefault();
+    session.reopen();
+    return;
+  }
+  if (e.key === 'Escape' && e.target.closest('#research')) {
+    research.open(false);
+    return;
+  }
+  if (e.key === 'Escape' && $('.selection-tools:not([hidden])')) {
+    reading.hide();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'f' && active?.view?.focusSearch) {
+    e.preventDefault();
+    active.view.focusSearch();
+    return;
+  }
   if (e.ctrlKey && e.key === 'Tab' && active) {
     e.preventDefault();
     selectTab(tabs[(tabs.indexOf(active) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]);
@@ -2216,6 +2509,7 @@ function workspaceAction(action) {
     if (action === 'close') dialog.close();
     return;
   }
+  if (action === 'reopen' || action === 'reopen-tab') return session.reopen();
   if (action === 'settings') {
     go('settings');
     return;
@@ -2234,24 +2528,17 @@ function workspaceAction(action) {
     else toast('请先打开一个项目');
     return;
   }
-  if (action === 'sidebar') fold(!document.body.classList.contains('folded'));
+  if (action === 'sidebar') toggleFinder();
   else if (action === 'search' || action === 'new') finder.focus(action === 'new');
 }
 async function boot() {
   await window.__TAURI__.event.listen('download-progress', ({ payload }) => releases.progress(payload));
   await window.__TAURI__.event.listen('workspace-action', ({ payload }) => workspaceAction(payload));
-  await window.__TAURI__.event.listen('repo-profile', ({ payload }) => {
-    const t = tabs.find((t) => t.id === payload.id);
-    if (!t || !t.busy || t.data) return;
-    t.data = payload.view;
-    invalidate(t);
-    void refreshLibrary()
-      .then(() => {
-        if (page === 'repo' && active === t)
-          for (const b of document.querySelectorAll('.repo-head>button')) b.disabled = !findCard(t.data.name);
-      })
-      .catch(toast);
-  });
+  const { listen } = window.__TAURI__.event;
+  await listen('research-progress', ({ payload }) => research.progress(payload));
+  await listen('translation-progress', ({ payload }) => reading.progress(payload));
+  await listen('repo-preview', ({ payload }) => receive(payload));
+  await listen('repo-profile', ({ payload }) => receive({ ...payload, stage: 'profile' }));
   [cfg, library] = await Promise.all([invoke('settings'), invoke('library')]);
   finder = createSearch({
     invoke,
@@ -2268,19 +2555,7 @@ async function boot() {
     reveal: () => fold(false),
   });
   setupChrome();
-  let session;
-  try {
-    session = JSON.parse(localStorage.getItem('session'));
-  } catch {}
-  for (const key of Array.isArray(session?.tabs) ? session.tabs : []) {
-    if (typeof key !== 'string') continue;
-    if (key.startsWith('@')) {
-      const kind = key.slice(1);
-      if (Object.hasOwn(navItems, kind) && !pageTab(kind)) tabs.push(feature(kind));
-    } else if (target(key) === key && !findTab(key)) tabs.push(makeTab(key));
-  }
-  const key = session?.current;
-  const current = typeof key === 'string' && (key.startsWith('@') ? pageTab(key.slice(1)) : findTab(key));
+  const current = session.restore();
   await notices.start().catch(toast);
   if (active) return;
   if (current) selectTab(current);

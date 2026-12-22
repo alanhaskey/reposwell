@@ -78,17 +78,21 @@ impl<'a> Repo<'a> {
             .extend(endpoint.split('/').filter(|v| !v.is_empty()));
         url
     }
-    fn request(self, app: &App, cfg: &Config, endpoint: &str) -> RequestBuilder {
-        let req = app
-            .http
-            .get(self.url(endpoint))
-            .timeout(Duration::from_secs(18));
+    pub(super) fn request(self, app: &App, cfg: &Config, endpoint: &str) -> RequestBuilder {
+        let url = self.url(endpoint);
+        #[cfg(test)]
+        let url = if let Some(port) = app.fixture_port {
+            Url::parse(&format!("http://127.0.0.1:{port}{}", url.path())).unwrap()
+        } else {
+            url
+        };
+        let req = app.http.get(url).timeout(Duration::from_secs(18));
         match self.platform {
             Platform::Github => github::authenticate(req, cfg),
             Platform::Gitee => gitee::authenticate(req, cfg),
         }
     }
-    async fn data(self, req: RequestBuilder) -> Result<Value, String> {
+    pub(super) async fn data(self, req: RequestBuilder) -> Result<Value, String> {
         match self.platform {
             Platform::Github => github::data(req).await,
             Platform::Gitee => gitee::data(req).await,
@@ -133,7 +137,7 @@ impl<'a> Repo<'a> {
         }
         Ok(list)
     }
-    async fn content(
+    pub(super) async fn content(
         self,
         app: &App,
         cfg: &Config,
@@ -205,47 +209,18 @@ impl<'a> Repo<'a> {
         view["notes"] = json!(notes);
         Ok(view)
     }
-    pub async fn profile(self, app: &App, cfg: &Config, force: bool) -> Result<Value, String> {
-        let key = snapshot_key(self.id, None);
-        if !force {
-            if let Some(mut hit) = app.db.cache(&key, 1800) {
-                hit["cached"] = json!(true);
-                return Ok(hit);
-            }
-        }
+    pub(super) async fn load_profile(
+        self,
+        app: &App,
+        cfg: &Config,
+        preview: impl Fn(&str, &Value),
+    ) -> Result<Value, String> {
         let meta = self.metadata(app, cfg).await?;
         let mut info = match self.platform {
             Platform::Github => github::card(&meta),
             Platform::Gitee => gitee::card(&meta),
         };
         info["mirrorId"] = json!(evidence::upstream(self.id, text(&meta, "mirror_url")));
-        let repo = Repo::parse(text(&info, "name"))?;
-        let canonical = repo.id.to_owned();
-        let (sources, releases, people) = tokio::join!(
-            repo.sources(app, cfg, None),
-            repo.release_rows(app, cfg, 5),
-            async {
-                match self.platform {
-                    Platform::Github => Ok(github::contributors(app, cfg, repo.slug).await),
-                    Platform::Gitee => {
-                        gitee::contributor_count(repo.request(app, cfg, "contributors"))
-                            .await
-                            .map(Some)
-                    }
-                }
-            }
-        );
-        let mut sources = sources?;
-        info.as_object_mut()
-            .unwrap()
-            .append(sources.as_object_mut().unwrap());
-        info["contributors"] = match people {
-            Ok(count) => json!(count),
-            Err(note) => {
-                info["notes"].as_array_mut().unwrap().push(json!(note));
-                Value::Null
-            }
-        };
         info["branch"] = meta["default_branch"].clone();
         info["created"] = meta["created_at"].clone();
         info["issues"] = meta["open_issues_count"].clone();
@@ -254,19 +229,70 @@ impl<'a> Repo<'a> {
             Platform::Gitee => "watchers_count",
         }]
         .clone();
-        info["releases"] = match releases {
-            Ok(rows) => cache_releases(&app.db, &canonical, &rows)?,
-            Err(_) => {
-                info["notes"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!("发布记录暂不可用"));
-                json!([])
+        info["files"] = json!([]);
+        info["releases"] = json!([]);
+        info["notes"] = json!([]);
+        info["readme"] = json!("");
+        info["fetched"] = json!(chrono::Utc::now().timestamp());
+        let canonical = text(&info, "name").to_owned();
+        let repo = Repo::parse(&canonical)?;
+        preview("metadata", &info);
+        let key = snapshot_key(&canonical, None);
+        let reading = format!("reading:{key}");
+        // Start the model as soon as the README is usable. The provisional snapshot
+        // is only for translation; never let it pass for a completed repository.
+        let read = async {
+            let mut view = info;
+            match repo.readme(app, cfg, None).await {
+                Ok((doc, body)) => {
+                    view["readme"] = Value::String(body);
+                    view["blob"] = doc["sha"].clone();
+                    view["readmePath"] = doc["path"].clone();
+                    let _ = app.db.put(&reading, &view);
+                    preview("readme", &view);
+                }
+                Err(e) => {
+                    view["readmeError"] = json!(e);
+                    view["notes"] = json!(["未获取到可读的 README，暂不生成判断"]);
+                }
+            }
+            view
+        };
+        let people = async {
+            match self.platform {
+                Platform::Github => Ok(github::contributors(
+                    repo.request(app, cfg, "contributors")
+                        .query(&[("per_page", "1"), ("anon", "1")]),
+                )
+                .await),
+                Platform::Gitee => gitee::contributor_count(repo.request(app, cfg, "contributors"))
+                    .await
+                    .map(Some),
             }
         };
-        info["fetched"] = json!(chrono::Utc::now().timestamp());
+        let (mut info, tree, count, contributors) = tokio::join!(
+            read,
+            repo.content(app, cfg, "contents", None),
+            repo.commits(app, cfg, None),
+            people
+        );
+        if let Some(rows) = tree.as_ref().ok().and_then(Value::as_array) {
+            info["files"] = Value::Array(directory(rows));
+        } else {
+            info["notes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("根目录暂不可用"));
+        }
+        info["commits90"] = json!(count);
+        match contributors {
+            Ok(n) => info["contributors"] = json!(n),
+            Err(note) => info["notes"].as_array_mut().unwrap().push(json!(note)),
+        }
+        // Release bodies and attachments are fetched by the existing Releases pane.
         if !text(&info, "readme").is_empty() {
-            app.db.put(&snapshot_key(&canonical, None), &info)?;
+            app.db.put(&key, &info)?;
+            let _ = app.db.invalidate(&reading);
         }
         Ok(info)
     }
@@ -308,7 +334,7 @@ pub(super) fn at_ref(
         None => request,
     }
 }
-fn check_ref(rev: &str) -> Result<(), String> {
+pub(super) fn check_ref(rev: &str) -> Result<(), String> {
     if rev.is_empty()
         || rev.len() > 1024
         || rev.chars().any(char::is_control)
@@ -320,7 +346,7 @@ fn check_ref(rev: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn valid_sha(s: &str) -> bool {
+pub(super) fn valid_sha(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 pub fn snapshot_key(name: &str, revision: Option<&str>) -> String {
@@ -783,7 +809,7 @@ mod tests {
             .unwrap();
         for (id, body) in [("org/repo", "legacy"), ("gitee:org/repo", "other")] {
             let repo = Repo::parse(id).unwrap();
-            let hit = repo.profile(&app, &Config::default(), false).await.unwrap();
+            let hit = crate::opening::cached(&app.db, repo, 1800).unwrap();
             assert_eq!(hit["readme"], body);
             assert_eq!(hit["cached"], true);
             app.db.remember(&hit).unwrap();
@@ -874,7 +900,19 @@ mod integration {
         println!("Gitee search: {}", hits.len());
         let id = "gitee:jeecg/JeecgBoot";
         let repo = Repo::parse(id).unwrap();
-        let view = repo.profile(&app, &Config::default(), false).await.unwrap();
+        let view = repo
+            .load_profile(&app, &Config::default(), |_, _| {})
+            .await
+            .unwrap();
+        let releases = cache_releases(
+            &app.db,
+            id,
+            &repo
+                .release_rows(&app, &Config::default(), 5)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(view["name"], id);
         if view["contributors"].is_null() {
             let note = array(&view["notes"])
@@ -886,11 +924,11 @@ mod integration {
         } else {
             assert!(view["contributors"].is_u64());
         }
-        assert!(text(&view["releases"][0], "url")
+        assert!(text(&releases[0], "url")
             .starts_with("https://gitee.com/jeecg/JeecgBoot/releases/tag/"));
         assert!(!text(&view, "readme").is_empty(), "{}", view["readmeError"]);
         assert!(!array(&view["files"]).is_empty());
-        assert!(!array(&view["releases"]).is_empty(), "{}", view["notes"]);
+        assert!(!array(&releases).is_empty());
         println!(
             "Gitee: {} entries, {} releases",
             array(&view["files"]).len(),
