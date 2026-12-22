@@ -499,6 +499,10 @@
             source_index_hit: [1, 0],
             source_index_build: [1, 0],
             source_index_fallback: [1, 0],
+            clone_start: [1, 0],
+            clone: [1, 0],
+            clone_cancel: [1, 0],
+            clone_error: [1, 0],
           },
           rows: params.days === 1 ? rows.slice(0, 2) : rows,
         };
@@ -732,6 +736,58 @@
         if (state.waitCancel) await deferred('cancel-' + params.job);
         if (state.cancelError) throw '模拟取消请求未送达';
         return state.acceptCancel !== false;
+      case 'pick_clone_dir':
+        if (state.cancelPick) return null;
+        if (state.pickError) throw state.pickError;
+        if (state.holdPick) return deferred('pick-clone');
+        return '/Users/fixture/Downloads/Repositories';
+      case 'clone_repo': {
+        const folder = params.name.replace(/^gitee:/, '').replace('/', '-');
+        if (state.holdClone) {
+          const result = await deferred('clone-' + params.job);
+          waiting.delete('clone-' + params.job);
+          if (result?.error) throw result.error;
+        }
+        return { path: `${params.folder}/${folder}`, folder, branch: params.branch };
+      }
+      case 'cancel_clone':
+        if (state.waitCancelClone) await deferred('cancel-clone-' + params.job);
+        if (state.cancelCloneError) throw '模拟取消失败';
+        return state.acceptCancelClone !== false;
+      case 'author_repositories': {
+        if (state.authorError) throw '模拟作者接口失败';
+        if (state.waitAuthor) await deferred(`author:${params.platform}:${params.page}`);
+        const all = [
+          {
+            name: params.platform === 'gitee' ? 'gitee:shared/first' : 'shared/first',
+            description: '作者的第一个工具',
+            language: 'Rust',
+            stars: 120,
+            topics: ['cli'],
+          },
+          {
+            name: params.platform === 'gitee' ? 'gitee:shared/second' : 'shared/second',
+            description: '作者的第二个工具',
+            language: 'Go',
+            stars: 80,
+          },
+          {
+            name: params.platform === 'gitee' ? 'gitee:shared/third' : 'shared/third',
+            description: '作者的第三个工具',
+            language: 'Swift',
+            stars: 40,
+          },
+        ];
+        const slice = all.slice((params.page - 1) * 2, params.page * 2);
+        return {
+          owner: params.owner,
+          platform: params.platform,
+          items: slice,
+          page: params.page,
+          more: params.page < 2,
+          note: state.authorNote,
+        };
+      }
       case 'download_asset': {
         if (state.holdDownload) {
           return new Promise((resolve, reject) => {
@@ -869,6 +925,7 @@
       listen: async (event, handler) => {
         if (event === 'repo-profile') profile = handler;
         else if (event === 'download-progress') state.progress = handler;
+        else if (event === 'clone-progress') state['clone-progress'] = handler;
         else if (event === 'workspace-action') state.menu = handler;
         else state[event] = handler;
       },

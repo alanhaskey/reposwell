@@ -2,7 +2,8 @@ import { btn, div, icon, muted, space } from './elements.js';
 import { target } from './platform.js';
 import { isReadme } from './resources.js';
 
-const key = (t) => (t.kind === 'repo' ? t.name : t.kind === 'file' ? '#' + t.identity : '@' + t.kind);
+const key=(t)=>t.kind==='repo'?t.name:t.kind==='file'?'#'+t.identity:
+  t.kind==='author'?`@author:${t.source}:${encodeURIComponent(t.owner.toLowerCase())}`:'@'+t.kind;
 const validRepo = (name) => typeof name === 'string' && !!name && target(name) === name;
 const validPath = (path) =>
   typeof path === 'string' &&
@@ -78,7 +79,13 @@ export function sessionManager({
   function create(id, s = {}) {
     if (typeof id !== 'string' || !s || typeof s !== 'object') return;
     let t;
-    if (id.startsWith('@')) t = feature(id.slice(1));
+    if(id.startsWith('@author:')){
+      const match=/^@author:(github|gitee):(.+)$/i.exec(id);
+      if(!match)return;
+      let owner;try{owner=decodeURIComponent(match[2]);}catch{return;}
+      if(!/^[\w.-]{1,100}$/.test(owner)||owner==='.'||owner==='..')return;
+      t=feature('author',{owner,source:match[1].toLowerCase()});
+    }else if(id.startsWith('@')) t=feature(id.slice(1));
     else if (id.startsWith('#')) {
       if (
         !validRepo(s.name) ||

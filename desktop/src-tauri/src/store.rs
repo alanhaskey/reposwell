@@ -143,6 +143,12 @@ impl Store {
             fast,
         })
     }
+    pub fn last_clone_folder(&self) -> String {
+        self.pref("last_clone_folder", "")
+    }
+    pub fn set_last_clone_folder(&self, path: &str) -> Result<(), String> {
+        self.set("last_clone_folder", path)
+    }
     pub fn auto_intro(&self) -> bool {
         // 0.7.0 saved the opt-in default (0) even for unrelated settings edits. This
         // preference now governs display as well as generation; leave the old key for rollback.

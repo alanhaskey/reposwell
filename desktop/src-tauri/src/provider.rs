@@ -951,3 +951,102 @@ mod integration {
         assert_eq!(app.db.saved_names().unwrap(), [id]);
     }
 }
+
+/// Public repositories for a platform author. Requests are paginated and never expose private cards.
+#[tauri::command]
+pub async fn author_repositories(
+    app: State<'_, App>,
+    owner: String,
+    platform: String,
+    page: u32,
+) -> Result<Value, String> {
+    let platform = match platform.as_str() {
+        "github" => Platform::Github,
+        "gitee" => Platform::Gitee,
+        _ => return Err("平台无效".into()),
+    };
+    let owner = owner.trim();
+    if owner.is_empty()
+        || owner.len() > 160
+        || !owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err("作者名称无效".into());
+    }
+    if page == 0 || page > 1000 {
+        return Err("页码超出范围".into());
+    }
+    let cfg = app.db.platform_config(platform, false)?;
+    let base = match platform {
+        Platform::Github => format!("https://api.github.com/users/{owner}/repos"),
+        Platform::Gitee => format!("https://gitee.com/api/v5/users/{owner}/repos"),
+    };
+    let url = Url::parse(&base).map_err(|_| "作者地址无效")?;
+    #[cfg(test)]
+    let url = if let Some(port) = app.fixture_port {
+        Url::parse(&format!("http://127.0.0.1:{port}{}", url.path())).unwrap()
+    } else {
+        url
+    };
+    let mut req = app
+        .http
+        .get(url)
+        .query(&[
+            ("type", "public"),
+            ("sort", "updated"),
+            ("per_page", "30"),
+            ("page", &page.to_string()),
+        ])
+        .timeout(Duration::from_secs(18));
+    req = match platform {
+        Platform::Github => github::authenticate(req, &cfg),
+        Platform::Gitee => gitee::authenticate(req, &cfg),
+    };
+    let data = match platform {
+        Platform::Github => github::data(req).await?,
+        Platform::Gitee => gitee::data(req).await?,
+    };
+    let values = data.as_array().ok_or("作者仓库列表格式不正确")?;
+    let items = author_cards(platform, values);
+    let more = values.len() == 30 && page < 1000;
+    Ok(json!({"owner":owner,"platform":platform.key(),"items":items,"page":page,"more":more}))
+}
+
+fn author_cards(platform: Platform, values: &[Value]) -> Vec<Value> {
+    values
+        .iter()
+        .filter(|v| match platform {
+            Platform::Github => v["private"] == false && github::valid(text(v, "full_name")),
+            Platform::Gitee => gitee::public(v),
+        })
+        .map(|v| match platform {
+            Platform::Github => github::card(v),
+            Platform::Gitee => gitee::card(v),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod author_tests {
+    use super::*;
+    #[test]
+    fn author_cards_are_public_and_platform_scoped() {
+        let github_rows = vec![
+            json!({"full_name":"author/tool","private":false,"stargazers_count":5}),
+            json!({"full_name":"author/secret","private":true}),
+            json!({"full_name":"../bad","private":false}),
+        ];
+        let cards = author_cards(Platform::Github, &github_rows);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["name"], "author/tool");
+        let gitee_rows = vec![
+            json!({"full_name":"author/tool","public":true,"private":false}),
+            json!({"full_name":"author/secret","public":true,"private":true}),
+            json!({"full_name":"author/uncertain","private":false}),
+        ];
+        let cards = author_cards(Platform::Gitee, &gitee_rows);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["name"], "gitee:author/tool");
+    }
+}

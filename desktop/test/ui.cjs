@@ -55,7 +55,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -66,6 +66,12 @@ const fs = require('node:fs');
     await find('.tile').first().waitFor();
     await snap('home');
     assert.equal(await find('#resultHead').isVisible(), false);
+    assert.equal(await find('#toolbar .ask-toggle').innerText(), '');
+    assert.equal(await find('#toolbar .compare').innerText(), '');
+    assert.equal(await find('#toolbar .compare .count').count(), 0);
+    assert.equal(await find('#toolbar .compare svg').count(), 1);
+    assert.equal(await find('#toolbar .ask-toggle').getAttribute('aria-label'), '问项目');
+    assert.equal(await find('#toolbar .compare').getAttribute('aria-label'), '项目对比');
     assert.equal(await find('button[title^=新搜索]').count(), 0);
     assert.equal(
       await find('#nav summary')
@@ -109,6 +115,31 @@ const fs = require('node:fs');
     assert.match(await find('.repo-about').innerText(), /框选屏幕文字/);
     assert.match(await find('.verdict time').innerText(), /解析于 2026/);
     assert.doesNotMatch(await find('.repository').innerText(), /仓库档案|说明文档|最新发布/);
+    const calls = async (key) =>
+      page.evaluate((k) => fixture.calls.filter(([cmd]) => cmd === k).map(([, p]) => p), key);
+    await click('.author-link');
+    await find('.author-page').waitFor();
+    assert.equal((await calls('author_repositories')).at(-1).platform, 'github');
+    assert.equal((await calls('author_repositories')).at(-1).owner, 'northlab');
+    await find('.author-row').first().waitFor();
+    assert.equal(await find('.author-heading h1').innerText(), 'northlab');
+    assert.equal(await find('.author-heading .platform').innerText(), 'GitHub');
+    assert.match(await find('.author-count').innerText(), /已加载 2 个/);
+    assert.equal(await find('.author-row .author-open > svg').first().count(), 1);
+    await fits();
+    await snap('author-page');
+    await find('.author-more').click();
+    await find('.author-row').nth(2).waitFor();
+    assert.equal((await calls('author_repositories')).at(-1).page, 2);
+    assert.equal(await find('.author-row').count(), 3);
+    await page.setViewportSize({ width: 880, height: 580 });
+    await fits();
+    await snap('author-page-narrow');
+    await click('#nav [data-page=usage]');
+    await find('.other-usage summary').click();
+    assert.match(await find('.usagegrid').innerText(), /克隆开始.*克隆完成.*克隆取消.*克隆失败/s);
+    await click('#tabs [data-kind=repo] .switch');
+    await click('#tabs [data-kind=repo] .switch');
     await click('.repo-head summary');
     assert.doesNotMatch(await find('.repo-head .popup').innerText(), /打印/);
     await click('[title="导出 PDF"]');
@@ -375,8 +406,6 @@ const fs = require('node:fs');
     assert.match(await find('.read').innerText(), /entirely on your Mac/);
     await click('.repo-head .icon');
     await find('.repo-head .icon.active').waitFor();
-    const calls = (key) =>
-      page.evaluate((k) => fixture.calls.filter(([cmd]) => cmd === k).map(([, p]) => p), key);
     assert.equal((await calls('release_summary')).length, 0);
     await page.evaluate(() => (fixture.waitSummary = true));
     await click('.detailnav button:nth-child(4)');
@@ -707,6 +736,208 @@ const fs = require('node:fs');
     assert.equal(await find('#toolbar .navrow').count(), await find('.tabbar').count());
     await press('Escape');
     await fits();
+    // Clone jobs outlive their originating view, but never enter the saved workspace.
+    await page.evaluate(() => localStorage.removeItem('session'));
+    await page.goto('https://desktop.invalid/index.html?clones');
+    await find('.tile').first().waitFor();
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await submit('northlab/Lenskit');
+    const cloneMenu = find('.clone-menu summary');
+    const cloneStatus = find('.clone-status');
+    const clonePanel = find('.clone-task-panel');
+    const cloneProgress = (job, stage, percent, message) =>
+      page.evaluate((payload) => fixture['clone-progress']({ payload }), { job, stage, percent, message });
+    const finishClone = (job, error) =>
+      page.evaluate(({ job, error }) => fixture.waiting.get('clone-' + job)({ error }), { job, error });
+    const openClones = async () => {
+      await cloneMenu.click();
+      await clonePanel.waitFor();
+      assert.ok(
+        await clonePanel.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const trigger = node.previousElementSibling.getBoundingClientRect();
+          return (
+            rect.top >= trigger.bottom &&
+            rect.bottom <= innerHeight &&
+            rect.left >= 0 &&
+            rect.right <= innerWidth &&
+            node.scrollWidth <= node.clientWidth + 1 &&
+            node.contains(document.elementFromPoint(rect.left + 20, rect.top + 20))
+          );
+        }),
+      );
+    };
+    assert.ok(await cloneMenu.isHidden());
+    await page.evaluate(() => (fixture.cancelPick = true));
+    await click('.clone-action');
+    assert.equal(await countCalls('clone_repo'), 0);
+    assert.ok(await cloneStatus.isHidden());
+    assert.ok(await cloneMenu.isHidden());
+    await page.evaluate(() => {
+      fixture.cancelPick = false;
+      fixture.holdPick = fixture.holdClone = true;
+    });
+    await click('.clone-action');
+    assert.ok(await find('.clone-action').isDisabled());
+    await find('.clone-action').evaluate((n) => n.click());
+    assert.equal(await countCalls('pick_clone_dir'), 2);
+    const privateDir = '/Users/fixture/Downloads/Private Repositories';
+    await page.evaluate((folder) => {
+      fixture.holdPick = false;
+      fixture.waiting.get('pick-clone')(folder);
+    }, privateDir);
+    const firstClone = (await calls('clone_repo')).at(-1);
+    assert.deepEqual(firstClone, {
+      name: 'northlab/Lenskit',
+      branch: 'main',
+      folder: privateDir,
+      job: firstClone.job,
+    });
+    const firstJob = firstClone.job;
+    await cloneProgress(firstJob, 'counting', null, '统计对象');
+    assert.match(await cloneStatus.innerText(), /统计对象/);
+    assert.doesNotMatch(await cloneStatus.innerText(), /%/);
+    assert.equal(await cloneStatus.locator('[role=progressbar]').getAttribute('aria-valuenow'), null);
+    await cloneProgress(firstJob, 'compressing', 100);
+    await cloneProgress(firstJob, 'receiving', 42, '接收对象');
+    assert.ok(await find('.clone-action').isDisabled());
+    await snap('clone-inline');
+    await openClones();
+    await find('.clone-panel-cancel').focus();
+    await page.evaluate(() => {
+      fixture.focusedStop = document.activeElement;
+      fixture.cloneFill = document.querySelector('.clone-task-row .clone-progress-fill');
+    });
+    await cloneProgress(firstJob, 'receiving', 56);
+    await cloneProgress(firstJob, 'receiving', 1);
+    await cloneProgress(firstJob, 'receiving', null);
+    await cloneProgress(firstJob, 'compressing', 98);
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.activeElement === fixture.focusedStop &&
+          document.querySelector('.clone-task-row .clone-progress-fill') === fixture.cloneFill,
+      ),
+    );
+    assert.match(await clonePanel.innerText(), /northlab\/Lenskit.*GitHub.*main.*接收对象.*56%/s);
+    assert.equal(await cloneStatus.locator('[role=progressbar]').getAttribute('aria-valuenow'), '56');
+    await snap('clone-running');
+    await press('Escape');
+    assert.ok(await clonePanel.isHidden());
+    await click('.detailnav [title=README]');
+    await setY('#scroll', 480);
+    await tab('discover');
+    await find('#q').focus();
+    await cloneProgress(firstJob, 'receiving', 67);
+    assert.ok(await find('#q').evaluate((n) => n === document.activeElement));
+    await tab('repo');
+    assert.equal(await y('#scroll'), 480);
+    assert.match(await cloneStatus.innerText(), /67%/);
+    await branch('develop');
+    assert.ok(await cloneStatus.isHidden());
+    await click('.clone-action');
+    const secondClone = (await calls('clone_repo')).at(-1);
+    assert.equal(secondClone.branch, 'develop');
+    await cloneProgress(secondClone.job, 'resolving', 21);
+    await branch('main');
+    assert.match(await cloneStatus.innerText(), /接收对象.*67%/s);
+    await press('Meta+w');
+    assert.equal(await find('#tabs [data-kind=repo]').count(), 0);
+    await page.setViewportSize({ width: 880, height: 580 });
+    await openClones();
+    const mainJobRow = find('.clone-task-row').filter({ hasText: 'main' });
+    const devJobRow = find('.clone-task-row').filter({ hasText: 'develop' });
+    assert.match(await mainJobRow.innerText(), /接收对象.*67%/s);
+    assert.match(await devJobRow.innerText(), /解析差异.*21%/s);
+    await fits();
+    await snap('clone-tasks-narrow');
+    await page.evaluate(() => (fixture.cancelCloneError = true));
+    await mainJobRow.locator('.clone-panel-cancel').click();
+    assert.match(await mainJobRow.innerText(), /接收对象.*取消未送达.*67%/s);
+    assert.doesNotMatch(await devJobRow.innerText(), /取消未送达/);
+    assert.ok(await mainJobRow.locator('.clone-panel-cancel').isEnabled());
+    await page.evaluate(() => (fixture.cancelCloneError = false));
+    await mainJobRow.locator('.clone-panel-cancel').click();
+    assert.match(await mainJobRow.innerText(), /正在取消/);
+    assert.doesNotMatch(await mainJobRow.innerText(), /取消未送达|%/);
+    await finishClone(firstJob, '克隆已取消');
+    assert.match(await mainJobRow.innerText(), /已取消/);
+    assert.ok(await mainJobRow.locator('[role=progressbar]').isHidden());
+    await mainJobRow.locator('.clone-retry').click();
+    const retriedJob = (await calls('clone_repo')).at(-1).job;
+    assert.notEqual(retriedJob, firstJob);
+    await cloneProgress(firstJob, 'saving', null);
+    await mainJobRow.locator('.clone-panel-cancel').click();
+    assert.deepEqual(await calls('cancel_clone'), [
+      { job: firstJob },
+      { job: firstJob },
+      { job: retriedJob },
+    ]);
+    await finishClone(retriedJob, '克隆已取消');
+    await finishClone(secondClone.job, '磁盘空间不足，请更换文件夹');
+    assert.match(await devJobRow.innerText(), /磁盘空间不足，请更换文件夹/);
+    assert.equal(await clonePanel.locator('.spin,[role=progressbar]:visible').count(), 0);
+    await snap('clone-retry');
+    await devJobRow.locator('.clone-retry').click();
+    const saveJob = (await calls('clone_repo')).at(-1).job;
+    await click('.clone-clear');
+    assert.equal(await find('.clone-task-row').count(), 1);
+    await cloneProgress(saveJob, 'checkout', 100);
+    assert.match(await devJobRow.innerText(), /检出文件.*100%/s);
+    await page.evaluate(() => (fixture.waitCancelClone = true));
+    await devJobRow.locator('.clone-panel-cancel').click();
+    await cloneProgress(saveJob, 'saving', null, '正在保存');
+    assert.match(await devJobRow.innerText(), /正在保存/);
+    assert.doesNotMatch(await devJobRow.innerText(), /%|已克隆/);
+    assert.ok(await devJobRow.locator('.clone-panel-cancel').isHidden());
+    await finishClone(saveJob);
+    await page.evaluate((job) => fixture.waiting.get('cancel-clone-' + job)(), saveJob);
+    await cloneProgress(saveJob, 'receiving', 80);
+    assert.match(await devJobRow.innerText(), /已克隆到 northlab-Lenskit/);
+    await press('Escape');
+    await submit('northlab/Lenskit');
+    await branch('develop');
+    assert.match(await cloneStatus.innerText(), /已克隆到 northlab-Lenskit/);
+    await click('[title="切换深浅色"]');
+    await snap('clone-success-narrow');
+    await click('[title="切换深浅色"]');
+    assert.ok(await find('.clone-action').isEnabled());
+    await fits();
+    await openClones();
+    assert.doesNotMatch(
+      await page.evaluate(() =>
+        JSON.stringify([
+          localStorage,
+          document.body.innerHTML,
+          fixture.calls.filter(([cmd]) => cmd !== 'clone_repo'),
+        ]),
+      ),
+      /fixture\/Downloads|Private Repositories/,
+    );
+    await click('.clone-clear');
+    assert.ok(await cloneMenu.isHidden());
+    assert.ok(await cloneStatus.isHidden());
+    await page.evaluate(() => {
+      fixture.waitCancelClone = false;
+      fixture.acceptCancelClone = false;
+    });
+    await click('.clone-action');
+    const lateJob = (await calls('clone_repo')).at(-1).job;
+    await cloneProgress(lateJob, 'receiving', 0, '本机 /Users/fixture/Downloads/Private Repositories');
+    assert.match(await cloneStatus.innerText(), /接收对象.*0%/s);
+    assert.doesNotMatch(await cloneStatus.innerText(), /fixture|Private/);
+    await click('.clone-cancel');
+    assert.match(await cloneStatus.innerText(), /正在收尾/);
+    assert.ok(await find('.clone-cancel').isHidden());
+    await finishClone(lateJob, '无法保存克隆结果，请检查文件夹权限');
+    assert.match(await cloneStatus.innerText(), /无法保存克隆结果，请检查文件夹权限/);
+    assert.ok(await cloneStatus.locator('[role=progressbar]').isHidden());
+    await click('.clone-status .clone-retry');
+    const finalJob = (await calls('clone_repo')).at(-1).job;
+    await finishClone(finalJob, '失败 /Users/fixture/Downloads/Private Repositories');
+    assert.match(await cloneStatus.innerText(), /克隆失败，请重试/);
+    assert.doesNotMatch(await cloneStatus.innerText(), /fixture|Private/);
+    assert.deepEqual(errors, []);
     // Exercise a clean workspace with identically named repositories on both forges.
     await page.evaluate(() => localStorage.removeItem('session'));
     await page.goto('https://desktop.invalid/index.html?platforms');
@@ -754,6 +985,19 @@ const fs = require('node:fs');
       'Gitee · Lenskit',
     ]);
     assert.equal((await calls('analyze')).at(-1).name, mirror);
+    await click('.author-link');
+    await find('.author-page').waitFor();
+    await find('.author-row').first().waitFor();
+    assert.equal((await calls('author_repositories')).at(-1).platform, 'gitee');
+    assert.equal((await calls('author_repositories')).at(-1).owner, 'northlab');
+    assert.equal(await find('.author-heading h1').innerText(), 'northlab');
+    assert.equal(await find('.author-heading .platform').innerText(), 'Gitee');
+    assert.ok(
+      (await find('.author-row').allTextContents()).every(
+        (text) => !/shared\//.test(text) || /Gitee/.test(text),
+      ),
+    );
+    await click('#tabs [data-source=gitee] .switch');
     assert.doesNotMatch(await find('body').innerText(), /gitee:/i);
     await fits();
     await snap('platforms');
@@ -1253,9 +1497,9 @@ const fs = require('node:fs');
     assert.deepEqual(await collectionIDs(), ['LASTLAB/DeepFinder']);
     assert.equal(await collectionCount.innerText(), '1 / 1019');
     await click('.collection-actions [title="加入对比"]');
-    assert.equal(await find('.compare .count').innerText(), '1');
+    assert.equal(await find('.collection-actions [title="移出对比"]').count(), 1);
     await click('.collection-actions [title="移出对比"]');
-    assert.equal(await find('.compare .count').innerText(), '0');
+    assert.equal(await find('.collection-actions [title="加入对比"]').count(), 1);
     await click('.collection-actions [title="后台打开"]');
     assert.equal(await find('.tabbar.on').getAttribute('data-kind'), 'saved');
     assert.equal(await events('saved_search'), 1);
@@ -1831,8 +2075,12 @@ const fs = require('node:fs');
     assert.equal(await countCalls('ask_project'), 0);
     assert.equal(await y('#scroll'), 680);
     assert.ok(await find('.tabbar.on.pinned').isVisible());
-    assert.equal(await find('.compare .count').innerText(), '1');
+    assert.equal(await find('#toolbar .compare .count').count(), 0);
+    assert.equal(await find('#toolbar .compare').innerText(), '');
+    await click('#toolbar .compare');
+    assert.match(await find('.surface').innerText(), /已选择 1 个项目/);
     assert.ok(await find('aside').isHidden());
+    await click('#tabs .tabbar[data-kind=repo].pinned .switch');
     await page.goto('https://desktop.invalid/index.html?reader-miss');
     await find('.translation-progress').waitFor();
     assert.match(await find('.translation-progress').innerText(), /缓存不完整/);
@@ -1902,7 +2150,7 @@ const fs = require('node:fs');
     await fits();
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, compare, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, compare, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

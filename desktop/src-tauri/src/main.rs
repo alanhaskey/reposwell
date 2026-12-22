@@ -1,5 +1,6 @@
 mod account;
 mod balance;
+mod clone_repo;
 mod download;
 mod evidence;
 mod gitee;
@@ -29,6 +30,9 @@ use tokio::sync::Semaphore;
 struct App {
     db: Store,
     jobs: jobs::Jobs,
+    clone_jobs: std::sync::Mutex<
+        std::collections::HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicU8>>,
+    >,
     source_index: research::index::Cache,
     index_slots: std::sync::Arc<Semaphore>,
     samples: research::samples::Pending,
@@ -54,6 +58,7 @@ impl App {
         Ok(Self {
             db,
             jobs: jobs::Jobs::default(),
+            clone_jobs: Default::default(),
             source_index: Default::default(),
             index_slots: std::sync::Arc::new(Semaphore::new(2)),
             samples: Default::default(),
@@ -287,6 +292,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             native::show_about,
+            clone_repo::picker::pick_clone_dir,
+            clone_repo::clone_repo,
+            clone_repo::cancel_clone,
+            provider::author_repositories,
             native::take_notice_open,
             native::notification_permission,
             native::test_notification,

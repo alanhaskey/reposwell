@@ -22,6 +22,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 
 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked anonymous_project_index -- --ignored --nocapture` 可单独验证公开源码索引的联网构建与复用，不使用已保存凭据或真实模型。下载中断回归用本机回环服务和临时目录，不读写用户的下载目录。
 
+`cargo test --manifest-path src-tauri/Cargo.toml --release --locked clone_repo::` 单独验证 macOS 原生回调块和目录 URL 转换、真实本机 Git 分支与进度、停滞连接取消、并发目录冲突。使用临时仓库和回环服务，不弹系统面板。人工验收需在 Mac 上选择带空格和中文的临时目录，确认能开始克隆；再打开选择器取消，核对上次目录不变。切换页签后用顶部「克隆任务」检查阶段、取消和重试。
+
 ## 界面回归
 
 在 `desktop/` 下运行 `node test/ui.cjs`（需要开发机上的 Chrome 和可由 `require` 找到的 Playwright，可用 `NODE_PATH` 指向现有安装）。测试只从 `ui/` 读取静态文件，拦截网络并模拟 IPC，不读用户库或钥匙串，不请求模型。可设置 `SNAP_DIR` 输出模拟场景截图，或设置 `TEST_MOVIE` 指向本地小型 MP4 样本以覆盖视频解码。重点回归下载动画、并发取消与重试、问答样本确认、撤销与清空、无引用自动补查、项目分阶段展示、研究侧栏与引用、跨分支切换、译文进度与会话恢复、收藏与标星页内搜索、版本号和关于面板调用、双平台手动验证、搜索分页与去重、自动媒体开关和缩放、中文简介、核验结果乱序、否定与缺失线索、许可及活跃度筛选、双平台搜索、同名仓库隔离、跨页签草稿、文件预览、消息定位与返回、连续搜索的乱序返回、单项后台打开、加载与错误状态、用量明细与手动查余额、阅读位置、证据定位、窄窗与深浅主题、模拟通知授权与拒绝、未读状态和版本跳转。真实体验要等新样本后用 `./insights.sh` 观察搜索后选择、后台首次查看与未读关闭等聚合，不能把模拟耗时或次数当作真实收益。
@@ -40,7 +42,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 | `src-tauri/src/main.rs`、`menu.rs`、`about.m` | Tauri 命令、菜单和原生关于面板 |
 | `opening.rs`、`jobs.rs`、`research.rs`、`research/` | 同项目并发合并、前后台调度、任务取消、公开源码定位与引用验证 |
 | `ui/session.js`、`ui/reading.js`、`ui/research.js` | 工作区恢复、渐进式双语阅读、问项目侧栏 |
-| `provider.rs`、`github.rs`、`github/stars.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、标星同步、仓库数据、账号验证 |
+| `src-tauri/src/clone_repo.rs`、`clone_repo/`、`ui/cloning.js` | 目录选择器、Git 子进程、进度解析与克隆任务列表 |
+| `provider.rs`（作者公开仓库与克隆来源）、`github.rs`、`github/stars.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、标星同步、仓库数据、账号验证 |
 | `model.rs`、`intros.rs`、`translate.rs`、`evidence.rs`、`taste.rs` | 解读、语义检索、中文简介、分块翻译、核验、推荐 |
 | `store.rs`、`store/notices.rs`、`store/samples.rs`、`watch.rs` | 本地设置和凭据、缓存、统计、巡检与消息中心 |
 | `native.rs`、`notifications.m`、`report.rs`、`report.m` | macOS 接口、通知与 PDF 导出 |

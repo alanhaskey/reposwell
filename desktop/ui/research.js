@@ -175,7 +175,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       sampleControl(turn),
     );
   }
-  const toggle = act('Sparkles', '问项目', () => open(!active().asking), 'ask-toggle');
+  const toggle = small('Sparkles', '问项目', () => open(!active().asking), 'icon ask-toggle');
   toggle.setAttribute('aria-controls', 'research');
   function open(on, selection) {
     const t = active();

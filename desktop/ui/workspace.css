@@ -898,3 +898,333 @@
 .intro-text {
   overflow-wrap: anywhere;
 }
+
+/* Author repositories */
+.author-page {
+  width: min(100%, 920px);
+  margin: 0 auto;
+  padding-bottom: 24px;
+}
+.author-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 78px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+.author-hero > .avatar {
+  --s: 50px;
+  flex: none;
+}
+.author-identity {
+  min-width: 0;
+  flex: 1;
+}
+.author-kicker {
+  color: var(--soft);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  line-height: 16px;
+}
+.author-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+}
+.author-heading h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 21px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.author-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.author-count {
+  color: var(--soft);
+}
+.author-hero > .icon {
+  flex: none;
+}
+.author-list {
+  border-bottom: 1px solid var(--line);
+}
+.author-row {
+  min-height: 78px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.author-row:last-child {
+  border-bottom: 0;
+}
+.author-open {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 0;
+  text-align: left;
+}
+.author-open:hover {
+  background: transparent;
+}
+.author-open > .avatar {
+  --s: 37px;
+  flex: none;
+  margin-right: 13px;
+}
+.author-open > svg {
+  flex: none;
+  margin-left: 13px;
+  color: var(--soft);
+}
+.author-main {
+  min-width: 0;
+  flex: 1;
+}
+.author-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.author-title b {
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.author-main p {
+  margin: 4px 0 7px;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.author-main .info {
+  min-height: 16px;
+  font-size: 12px;
+  gap: 11px;
+}
+.author-note {
+  margin: 12px 0 0;
+}
+.author-note .notice {
+  font-size: 13px;
+}
+.author-more-wrap {
+  padding: 14px 0 2px;
+  text-align: center;
+}
+.author-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 60px 0;
+  color: var(--soft);
+}
+.author-error {
+  margin: 12px 0;
+}
+.author-page .empty {
+  padding: 70px 0;
+}
+.author-link {
+  padding: 0;
+  color: var(--soft);
+  font-size: 12px;
+}
+.author-link:hover {
+  color: var(--accent);
+  background: transparent;
+}
+.repo-head .compare-repo,
+.repo-head .share-repo {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+@media (max-width: 1080px) {
+  .author-hero {
+    min-height: 68px;
+  }
+  .author-hero > .avatar {
+    --s: 42px;
+  }
+  .author-heading h1 {
+    font-size: 19px;
+  }
+  .author-main p {
+    max-width: 62vw;
+  }
+}
+
+/* Clone progress stays in normal flow, clear of the About and branch controls. */
+.repo-head .clone-action {
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+}
+.clone-menu > summary {
+  position: relative;
+  justify-content: center;
+}
+.clone-menu.busy > summary {
+  color: var(--accent);
+}
+.clone-menu.busy > summary::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+#toolbar .clone-task-panel {
+  z-index: 32;
+  top: calc(100% + 8px);
+  bottom: auto;
+  width: min(356px, calc(100vw - 96px));
+  max-height: min(430px, calc(100vh - 80px));
+  padding: 0 14px 3px;
+  overscroll-behavior: contain;
+}
+.clone-task-heading,
+.clone-task-row-head,
+.clone-state {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.clone-task-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: space-between;
+  background: var(--sheet);
+  min-height: 42px;
+  font-size: 13px;
+}
+.clone-task-row {
+  padding: 12px 0 9px;
+  border-top: 1px solid var(--line);
+}
+.clone-task-row-head {
+  gap: 6px;
+  margin-bottom: 5px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.clone-task-name,
+.clone-task-branch {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clone-task-name {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.clone-task-row-head > svg {
+  margin-left: auto;
+}
+.clone-task-branch {
+  max-width: 38%;
+}
+.clone-state {
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--soft);
+}
+.clone-status {
+  padding: 4px 8px 4px 12px;
+  margin-top: 10px;
+  background: var(--paper);
+  border-radius: 9px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.clone-status::before {
+  content: '克隆';
+  flex: none;
+  padding-right: 9px;
+  border-right: 1px solid var(--border);
+  color: var(--dim);
+  font-weight: 550;
+}
+.clone-task-stage {
+  overflow-wrap: anywhere;
+}
+.clone-task-percent {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.clone-progress-line {
+  min-width: 30px;
+  flex: 1;
+  height: 4px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--line);
+}
+.clone-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transform-origin: left;
+}
+.clone-progress-line.unknown .clone-progress-fill {
+  opacity: 0.55;
+  transform: scaleX(0.25);
+  animation: clone-scan 1.45s ease-in-out infinite alternate;
+}
+@keyframes clone-scan {
+  to {
+    transform: translateX(75%) scaleX(0.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clone-progress-line.unknown .clone-progress-fill {
+    animation: none;
+    transform: none;
+    background: repeating-linear-gradient(115deg, var(--accent) 0 4px, transparent 4px 8px);
+  }
+}
+.clone-state .icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.clone-state .icon svg {
+  width: 15px;
+  height: 15px;
+}
+.clone-task-heading .link,
+.clone-state .link {
+  padding: 3px 5px;
+  font-size: 12px;
+  flex: none;
+  margin-left: auto;
+}
+.clone-state[data-phase='done'] {
+  color: var(--green);
+}
+.clone-state[data-phase='error'] {
+  color: var(--warn);
+}

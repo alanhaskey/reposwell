@@ -1,6 +1,8 @@
 import { createResearch } from './research.js';
 import { createReading, parallelText, preserve, anchor, restoreAnchor } from './reading.js';
 import { sessionManager } from './session.js';
+import { authorPage, authorIdentity, authorKey } from './authors.js';
+import { createClones } from './cloning.js';
 import { collectionPage } from './collections.js';
 import { syncMedia, mediaPreview, cachedMedia, closeViewer } from './media.js';
 import { createIntros } from './intros.js';
@@ -57,6 +59,7 @@ const navItems = {
   saved: ['Bookmark', '我的收藏'],
   stars: ['Star', '我的标星'],
   compare: ['Scale', '项目对比'],
+  author: ['Users', '作者仓库'],
 };
 function external(url) {
   return invoke('external', { url });
@@ -91,7 +94,13 @@ function toggleTheme() {
   if (page === 'settings') updateThemeButtons();
 }
 const pageTab = (kind) => tabs.find((t) => t.kind === kind);
-const feature = (kind) => ({ kind, name: navItems[kind][1], y: 0, positions: {} });
+const feature = (kind, detail = {}) => ({
+  kind,
+  ...detail,
+  name: kind === 'author' ? `${detail.owner} · ${provider(detail.source + ':x/y')}` : navItems[kind][1],
+  y: 0,
+  positions: {},
+});
 let visit = 0;
 const nextId = () => ++serial;
 const session = sessionManager({
@@ -99,7 +108,8 @@ const session = sessionManager({
   active: () => active,
   chosen,
   makeTab,
-  feature: (kind) => (Object.hasOwn(navItems, kind) ? feature(kind) : null),
+  feature: (kind, detail) =>
+    kind === 'author' ? feature(kind, detail) : Object.hasOwn(navItems, kind) ? feature(kind) : null,
   makeFile,
   select: selectTab,
   close: closeTab,
@@ -118,6 +128,7 @@ const workspace = {
 };
 const research = createResearch({ ...workspace, external, resize: preserve });
 const reading = createReading({ ...workspace, ask: research.open, redraw: refreshReadme });
+const clones = createClones({ invoke, nextId, listen: window.__TAURI__.event.listen });
 function rememberPosition() {
   if (!active) return;
   if (active.restore || (page === 'repo' && !active.data) || (page === 'file' && active.busy)) return;
@@ -145,6 +156,19 @@ function go(kind) {
   }
   selectTab(tab);
   return tab;
+}
+function openAuthor(name) {
+  const { owner, source } = authorIdentity(name);
+  const id = `@author:${source}:${encodeURIComponent(owner.toLowerCase())}`;
+  let t = tabs.find((x) => x.kind === 'author' && authorKey(x.source, x.owner) === authorKey(source, owner));
+  if (!t) {
+    t = feature('author', { owner, source });
+    tabs.push(t);
+    t.sessionKey = id;
+    saveSession();
+  }
+  selectTab(t);
+  return t;
 }
 function startPage(t) {
   if (t.started) return;
@@ -188,7 +212,10 @@ function selectTab(t) {
     if (page === 'repo') {
       syncStar(t);
       t.view.querySelector('.repo-about')?.resume?.();
-      if (mounted) releases.resume(t);
+      if (mounted) {
+        clones.syncProject();
+        releases.resume(t);
+      }
       for (const b of content.querySelectorAll('.refresh-repo,.regenerate'))
         b.disabled = !!(t.data?.revision ? t.data.briefBusy : t.busy);
     }
@@ -315,14 +342,16 @@ function setupChrome() {
     small('SunMoon', '切换深浅色', toggleTheme),
     shortcut('settings'),
   );
+  const tabMenu = menu('', 'ChevronDown', []);
+  tabMenu.classList.add('tab-menu');
   $('#toolbar').append(
     small('Search', '搜索 · ⌘K', () => finder.focus(), 'icon quick'),
-
-    menu('', 'ChevronDown', []),
+    tabMenu,
     research.toggle,
     notices.bell,
+    clones.toggle,
     div('separator'),
-    btn('compare', '项目对比', () => go('compare'), icon('Scale', 17), '对比', el('span', 'count', '0')),
+    btn('compare icon', '项目对比', () => go('compare'), icon('Scale', 17)),
   );
 }
 function chrome() {
@@ -332,14 +361,13 @@ function chrome() {
     item.setAttribute('aria-current', on ? 'page' : 'false');
   }
   notices.bell.classList.toggle('active', page === 'inbox');
-  $('#toolbar .count').textContent = chosen.size;
   $('#toolbar .compare').classList.toggle('active', page === 'compare');
   drawTabs();
   finder?.update();
 }
 function syncOverflow() {
   const bar = $('#tabs'),
-    overflow = $('#toolbar .menu');
+    overflow = $('#toolbar .tab-menu');
   if (!overflow) return;
   // Compare the natural tab width to the space available without the menu.
   const toolbar = $('#toolbar');
@@ -351,23 +379,37 @@ function syncOverflow() {
 }
 function drawTabs() {
   const bar = $('#tabs'),
-    overflow = $('#toolbar .menu');
+    overflow = $('#toolbar .tab-menu');
   const currentX = bar.scrollLeft;
   const rows = [];
   tabs.forEach((t, i) => {
     const repo = t.kind === 'repo',
       on = active === t;
-    const label = repo ? slug(t.name).split('/').pop() : t.name;
-    const full = repo ? repoLabel(t.name) : t.title || t.name;
+    const label = repo
+      ? slug(t.name).split('/').pop()
+      : t.kind === 'author'
+        ? `${t.owner} · ${platform(t.source + ':x/y')}`
+        : t.name;
+    const full = repo
+      ? repoLabel(t.name)
+      : t.kind === 'author'
+        ? `${platform(t.source + ':x/y')} · ${t.owner} 的仓库`
+        : t.title || t.name;
     const peers = tabs.filter(
       (o) => o !== t && o.kind === t.kind && same(repo ? slug(o.name).split('/').pop() : o.name, label),
     );
-    const id = repo ? t.name : t.repoId;
+    const id = repo ? t.name : t.repoId || (t.kind === 'author' ? t.source + ':' + t.owner : null);
     const collision = id && peers.some((o) => provider(o.repoId || o.name) !== provider(id));
     const qualified = repo && peers.some((o) => provider(o.name) === provider(t.name)) ? slug(t.name) : label;
     const text = collision ? `${platform(id)} · ${qualified}` : qualified;
     const symbol = () =>
-      repo ? avatar(t.name) : icon(t.kind === 'file' ? 'FileText' : navItems[t.kind][0], 16);
+      repo
+        ? avatar(t.name)
+        : t.kind === 'file'
+          ? icon('FileText', 16)
+          : t.kind === 'author'
+            ? icon('Users', 16)
+            : icon(navItems[t.kind][0], 16);
     const error = t.error || t.data?.briefError;
     const dirty = !!t.edits?.size;
     const caption =
@@ -399,6 +441,7 @@ function drawTabs() {
       );
       t.tab.dataset.kind = t.kind;
       if (repo || t.repoId) t.tab.dataset.source = provider(t.repoId || t.name);
+      else if (t.kind === 'author') t.tab.dataset.source = t.source;
       t.tab.oncontextmenu = (e) => session.options(t, e);
       t.tab.onauxclick = (e) => {
         if (e.button === 1) closeTab(t);
@@ -1714,11 +1757,11 @@ function renderRepo(t) {
     saved ? 'icon active' : 'icon',
   );
   const selected = chosen.has(r.name);
-  const compare = act(
-    selected ? 'Check' : 'Plus',
-    selected ? '已加入对比' : '加入对比',
+  const compare = small(
+    selected ? 'Check' : 'Scale',
+    selected ? '移出对比' : '加入对比',
     () => toggleCompare(r.name),
-    selected ? 'action active' : 'action',
+    `action ${selected ? 'active' : ''} compare-repo`,
   );
   compare.title = selected ? '移出对比' : '加入对比';
   compare.setAttribute('aria-label', compare.title);
@@ -1752,16 +1795,40 @@ function renderRepo(t) {
     act('ArrowDownToLine', '导出 PDF', () => exportPdf(t, invoke, date), 'navrow'),
   ]);
   more.firstChild.setAttribute('aria-label', '更多操作');
+  const clone = clones.controls(t);
   p.append(
     div(
       'repo-head' + (name.length > 24 ? ' wide-name' : ''),
       avatar(r.name),
-      div('identity', el('small', 'repo-owner', owner, badge(r.name)), el('h1', '', name)),
+      div(
+        'identity',
+        div(
+          'repo-owner',
+          btn('author-link', `查看 ${owner} 的公开仓库`, () => openAuthor(r.name), owner),
+          badge(r.name),
+        ),
+        el('h1', '', name),
+      ),
       space(),
       compare,
       save,
+      small(
+        'Copy',
+        '复制项目链接',
+        async () => {
+          try {
+            await navigator.clipboard.writeText(treeUrl(r));
+            toast('已复制项目链接');
+          } catch {
+            toast('无法复制项目链接');
+          }
+        },
+        'icon share-repo',
+      ),
+      clone.button,
       more,
     ),
+    clone.status,
     about(t),
     repoMetadata(t),
     projectStats(t),
@@ -2431,6 +2498,7 @@ function draw() {
     history: archive,
     saved: collection,
     stars: collection,
+    author: () => authorPage({ tab: active, invoke, openRepo }),
     compare,
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),
@@ -2532,6 +2600,7 @@ function workspaceAction(action) {
   else if (action === 'search' || action === 'new') finder.focus(action === 'new');
 }
 async function boot() {
+  await clones.attach();
   await window.__TAURI__.event.listen('download-progress', ({ payload }) => releases.progress(payload));
   await window.__TAURI__.event.listen('workspace-action', ({ payload }) => workspaceAction(payload));
   const { listen } = window.__TAURI__.event;

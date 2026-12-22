@@ -1,6 +1,6 @@
 [package]
 name = "reposwell"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2021"
 
 [build-dependencies]
@@ -8,6 +8,10 @@ cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 tempfile = "3"
 flate2 = "1"
 tar = { version = "0.4.46", default-features = false }

@@ -30,6 +30,13 @@
 - 翻译按原文 UTF-16 偏移发出分块结果，优先当前可见行，最终按源顺序拼接。`jobs.rs` 以任务类型和 ID 隔离暂停/继续/取消；排队后重查暂停状态。恢复时只允许读取完整译文缓存，未命中不得调用模型。`session.js` 用白名单保存工作区元数据，不保存选区、问答、搜索和表单输入。
 - `preview_readme`、`preview_cached`、`translate_first` 分别记录发出网络 README 预览、旧快照预览和首块翻译结果的耗时，非界面绘制耗时；`profile` 现包含排队，不应直接和旧版本均值比较。0.8.1 起 `research_grounded`、`research_partial`、`research_insufficient`、`research_cancel`、`research_incomplete` 区分有据、部分有据、证据不足、取消和调用失败。`research_retry` 是单次问答内的补查，不计为新提问。旧 `research` 完成数不等于有据回答，不能直接比较。用量仍按 `research` 汇总，统计不采集问题和源码。
 
+### 桌面端：克隆与作者页
+
+- `clone_repo/picker.rs` 在主线程用 AppKit 异步选择目录。回调块只发送一次 `Result<Option<String>, String>`，不跨语言强转通道指针或手动释放字符串。仅确认后更新 `prefs` 的父目录；路径不写入前端存储、统计和模型输入。
+- `clone_repo.rs` 校验仓库、分支和已选父目录，使用平台固定 HTTPS 地址、系统 Git 和独立进程组。`clone_repo/progress.rs` 并行读取 Git 标准错误流，按回车和换行分隔，只发送白名单阶段、中文短消息和可选阶段百分比；不转发原始输出。`ui/cloning.js` 按任务 ID 接收事件，最终以克隆命令返回值为准。
+- Git 只写入父目录内独立的临时目录。取消与保存互斥；取消时终止进程组并回收子进程。最终以 `RENAME_EXCL` 发布，不替换中途出现的目标。失败、取消后回收临时目录。
+- `provider::author_repositories` 按平台分别调用 GitHub 用户仓库 API 或 Gitee V5 用户仓库 API，最多 30 条一页并限制页数；GitHub 私有、非法标识及 Gitee 非明确公开的仓库不返回。平台凭据只交给对应 API origin，不与 clone URL 混用。作者卡片不写个人仓库清单到本机统计。克隆只计 `clone_start`、成功 `clone`、`clone_cancel` 与 `clone_error` 的汇总及耗时，不记仓库、分支或目录路径。
+
 ### 桌面端：源码索引与发布下载
 
 - `research/index.rs` 仅在提问且重新确认公开性后工作。按平台、仓库、提交 SHA 隔离，最多缓存 2 份索引，30 分钟后不再复用。GitHub 以固定提交匿名请求 codeload，不发送平台凭据、不跟随重定向。元数据超过 48 MiB、快照请求超过 8 秒或压缩包超过 12 MiB 等情形回退为逐文件读取。Gitee 直接按需索引。源码归档仅在内存顺序读取，不解包到磁盘，不执行项目代码。
