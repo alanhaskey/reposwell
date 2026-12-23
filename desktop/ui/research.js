@@ -1,5 +1,6 @@
 import { act, btn, div, el, icon, muted, small, space, toast } from './elements.js';
-import { platform, repoLabel, slug } from './platform.js';
+import { fileUrl, platform, repoLabel, slug } from './platform.js';
+import { renderMarkdown } from './markdown.js';
 
 // A file preview and the matching repository share a conversation, never a
 // selection from a different document. Only Rust can save an explicitly selected turn.
@@ -286,33 +287,72 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       return label;
     }
     const suggestions = ['项目从哪里启动？', '核心模块之间如何协作？', '本地运行需要哪些配置？'];
+    function answerNode(turn, sources) {
+      const repo = {
+        name: turn.name,
+        branch: c.branch,
+        revision: turn.revision || c.revision,
+        readmePath: c.path || 'README.md',
+      };
+      const root = renderMarkdown(turn.answer, {
+        repo,
+        path: c.path || 'README.md',
+        external,
+        lineBreaks: true,
+        openDocument: (path, hash) =>
+          external(fileUrl(repo, path) + (hash ? '#' + hash : '')).catch(toast),
+      });
+      root.classList.add('ask-answer');
+      // Numeric references remain citations, not Markdown links. Decorate them
+      // after parsing so code samples are never rewritten into controls.
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (const node of nodes) {
+        if (node.parentElement?.closest('pre, code, a')) continue;
+        const parts = node.nodeValue.split(/(\[\d{1,2}\])/g);
+        if (parts.length === 1) continue;
+        const fragment = document.createDocumentFragment();
+        let linked = false;
+        parts.forEach((part, i) => {
+          if (i % 2 === 0) {
+            fragment.append(part);
+            return;
+          }
+          const index = Number(part.slice(1, -1)) - 1;
+          const details = sources[index];
+          if (!details) {
+            fragment.append(part);
+            return;
+          }
+          const ref = turn.citations[index];
+          fragment.append(
+            btn(
+              'cite-ref',
+              `核对引用 ${index + 1} · ${ref.path}:${ref.line}`,
+              () => {
+                details.open = true;
+                details.scrollIntoView({ block: 'nearest' });
+                details.firstChild.focus({ preventScroll: true });
+              },
+              String(index + 1),
+            ),
+          );
+          linked = true;
+        });
+        if (linked) node.replaceWith(fragment);
+      }
+      return root;
+    }
     function render() {
       const expanded = [...history.querySelectorAll('.citation')].map((n) => n.open);
       const rows = thread.turns.map((turn) => {
-        const { question, answer, citations, name } = turn;
+        const { question, citations, name } = turn;
         const sources = citations.map((item, i) => citation(item, i, name));
-        // Only validated numeric references become controls. Treat all other model output as text.
-        const parts = answer.split(/(\[\d{1,2}\])/g).map((part, i) => {
-          if (i % 2 === 0) return part;
-          const index = Number(part.slice(1, -1)) - 1;
-          const details = sources[index];
-          if (!details) return part;
-          const ref = citations[index];
-          return btn(
-            'cite-ref',
-            `核对引用 ${index + 1} · ${ref.path}:${ref.line}`,
-            () => {
-              details.open = true;
-              details.scrollIntoView({ block: 'nearest' });
-              details.firstChild.focus({ preventScroll: true });
-            },
-            String(index + 1),
-          );
-        });
         return div(
           'ask-turn',
           el('p', 'ask-question', question),
-          el('p', 'ask-answer', parts),
+          answerNode(turn, sources),
           evidence(turn),
           sources,
         );

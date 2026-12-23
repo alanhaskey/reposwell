@@ -284,6 +284,7 @@
   }
   if (scenario === '?no-intro-key') state.hasKey = false;
   if (scenario === '?no-desc') state.noDescription = true;
+  if (scenario === '?long-files') state.longFiles = true;
   if (scenario === '?intro-error') state.introError = true;
   if (scenario === '?feeds') state.waitIntro = true;
   state.notices = {
@@ -658,6 +659,12 @@
         if (name === 'demo/error') throw Error('模拟解析失败');
         const full = data(name);
         if (state.noDescription) full.description = null;
+        if (state.longFiles)
+          full.files = Array.from({ length: 80 }, (_, i) => ({
+            name: `file-${String(i + 1).padStart(2, '0')}.txt`,
+            path: `src/file-${String(i + 1).padStart(2, '0')}.txt`,
+            size: 100 + i,
+          }));
         if (scenario === '?collections' && cards.has(name)) {
           const { brief, ...card } = cards.get(name);
           Object.assign(full, card);
@@ -888,6 +895,28 @@
             revision: sha,
             files: [path],
           };
+        const answer = state.markdownAnswer
+          ? [
+              '## 识别路径',
+              '',
+              '框选结束后：',
+              '',
+              '1. 应用把截图交给 **Vision** 框架 [1]。',
+              '2. 识别结果写入 `剪贴板` [2]。',
+              '',
+              '```swift',
+              'let request = VNRecognizeTextRequest() // [1] stays literal',
+              '```',
+              '',
+              '| 阶段 | 位置 |',
+              '| --- | --- |',
+              '| 识别 | 本机 |',
+              '',
+              '没有看到上传图片的调用。',
+            ].join('\n')
+          : question === '从哪一行开始？'
+            ? '识别请求从第 28 行开始。'
+            : '框选结束后，应用把截图交给系统的 Vision 框架，在本机识别文字 [1]。识别结果随后写入剪贴板 [2]。\n\n在这条处理路径里，没有看到上传图片的调用。';
         return {
           status: state.evidence || 'grounded',
           sampleId: state.omitSample || state.metrics === false ? undefined : 'turn-' + id,
@@ -896,10 +925,7 @@
           ...(state.researchEngine === 'dsh'
             ? { engine: 'dsh', sessionId: params.dshSession || 'session-fixture' }
             : {}),
-          answer:
-            question === '从哪一行开始？'
-              ? '识别请求从第 28 行开始。'
-              : '框选结束后，应用把截图交给系统的 Vision 框架，在本机识别文字 [1]。识别结果随后写入剪贴板 [2]。\n\n在这条处理路径里，没有看到上传图片的调用。',
+          answer,
           citations: [
             {
               path,

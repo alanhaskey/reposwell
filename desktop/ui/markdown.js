@@ -7,6 +7,7 @@ import { div, el, icon, btn, toast } from './elements.js';
 // Markdown and embedded HTML are both untrusted. Parse in a disconnected, inert
 // template. Only copy text and explicitly supported structures to the live DOM.
 const parser = new MarkdownIt({ html: true, linkify: true });
+const lineBreakParser = new MarkdownIt({ html: true, linkify: true, breaks: true });
 const allowed = new Set(
   'h1 h2 h3 h4 h5 h6 p br hr ul ol li dl dt dd blockquote pre code em strong del s b i u a img table caption thead tbody tfoot tr th td details summary div span sub sup kbd samp var ins mark small ruby rt abbr'.split(
     ' ',
@@ -24,9 +25,10 @@ const slug = (value) =>
     .replace(/[^\p{L}\p{N}_\-\s]/gu, '')
     .replace(/\s+/g, '-');
 
-function markdown(source) {
+function markdown(source, lineBreaks = false) {
+  const md = lineBreaks ? lineBreakParser : parser;
   const env = {},
-    tokens = parser.parse(source, env);
+    tokens = md.parse(source, env);
   for (const token of tokens) {
     if (!token.map) continue;
     const line = String(token.map[0] + 1);
@@ -35,7 +37,7 @@ function markdown(source) {
     if (token.type === 'html_block')
       token.content = token.content.replace(/^(\s*<[a-z][\w-]*)\b/i, `$1 data-line="${line}"`);
   }
-  return parser.renderer.render(tokens, parser.options, env);
+  return md.renderer.render(tokens, md.options, env);
 }
 function resolve(raw, repo, path, media = false) {
   if (!raw || raw.length > 2048 || raw.includes('\\')) return;
@@ -230,7 +232,7 @@ function copy(src, parent, ctx) {
 }
 export function renderMarkdown(
   source,
-  { repo, path = repo.readmePath || 'README.md', external, loadMedia, openDocument },
+  { repo, path = repo.readmePath || 'README.md', external, loadMedia, openDocument, lineBreaks = false },
 ) {
   const root = el('article', 'markdown');
   try {
@@ -245,7 +247,7 @@ export function renderMarkdown(
       anchors: new Map(),
     };
     const template = document.createElement('template');
-    template.innerHTML = markdown(text);
+    template.innerHTML = markdown(text, lineBreaks);
     for (const child of template.content.childNodes) copy(child, root, ctx);
     if (!root.textContent.trim() && !root.querySelector('img'))
       root.append(el('p', 'muted', '这份文档没有可显示的正文。'));

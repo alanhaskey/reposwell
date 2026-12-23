@@ -127,6 +127,52 @@
   line-height: 1.8;
   color: var(--ink);
 }
+.ask-answer.markdown {
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.75;
+  padding-bottom: 0;
+  color: var(--ink);
+}
+.ask-answer.markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.ask-answer.markdown > :first-child {
+  margin-top: 0;
+}
+.ask-answer.markdown :is(p, ul, ol, dl, blockquote, details, .codebox, .md-table) {
+  margin: 0 0 10px;
+}
+.ask-answer.markdown :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.ask-answer.markdown blockquote {
+  padding: 5px 11px;
+}
+.ask-answer.markdown hr {
+  margin: 14px 0;
+}
+.ask-answer.markdown .codebox pre {
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.ask-answer.markdown .md-table {
+  max-width: 100%;
+}
+.ask-answer.markdown .md-table table {
+  font-size: 13px;
+}
+.ask-answer.markdown .md-table :is(td, th) {
+  min-width: 70px;
+  padding: 6px 9px;
+}
 .cite-ref {
   padding: 0 5px;
   font: 550 11px/17px var(--mono);

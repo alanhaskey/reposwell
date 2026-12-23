@@ -2,6 +2,12 @@
 
 [安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md)
 
+## 0.9.5 · 2026-12-23
+
+- 「问项目」回答直接显示 Markdown 标题、列表、表格和代码块；验证后的数字引用继续是可点击的核对按钮，代码块内容不会被误识别成引用。
+- 「文件」目录列表默认收起，展开后最大高度限制为 420px 或视口的 55%，超出部分在列表内滚动。
+- DSH 提示词改为允许 Markdown 排版，同时要求来源引用保持 `[相对路径:行]` 格式。
+
 ## 0.9.4 · 2026-12-23
 
 - 修复 DSH 接入把 DeepSeek Chat Completions 地址直接作为 Messages API 根地址导致 HTTP 404 的问题；官方 `https://api.deepseek.com`（含 `/v1`）现在会映射到 DSH 使用的 `https://api.deepseek.com/anthropic`。

@@ -50,12 +50,17 @@ const fs = require('node:fs');
       current = () => find('.repo-head h1').innerText(),
       y = (s) => find(s).evaluate((n) => n.scrollTop),
       setY = (s, y) => find(s).evaluate((n, y) => (n.scrollTop = y), y),
+      expandFiles = async () => {
+        const toggle = find('.files-toggle');
+        if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) === 'false')
+          await toggle.click();
+      },
       fits = async () =>
         assert.deepEqual(
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.file-list',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -356,6 +361,12 @@ const fs = require('node:fs');
     await page.evaluate(() => fixture.waiting.get('demo/close')());
     assert.equal(await current(), 'pending');
     await click('.detailnav button:nth-child(3)');
+    await find('.files-toggle').waitFor();
+    assert.equal(await find('.file-list').isVisible(), false);
+    assert.equal(await find('.files-toggle').getAttribute('aria-expanded'), 'false');
+    await expandFiles();
+    assert.equal(await find('.file-list').isVisible(), true);
+    assert.equal(await find('.files-toggle').getAttribute('aria-expanded'), 'true');
     await click('.path');
     await find('.file-view pre').waitFor();
     const preview = await find('.file-view pre').elementHandle();
@@ -462,6 +473,7 @@ const fs = require('node:fs');
     };
     assert.equal((await calls('branches')).length, 0);
     await click('.detailnav button:nth-child(3)');
+    await expandFiles();
     await click('.branches > summary');
     await find('.branch-choice[title=develop]').waitFor();
     await fits();
@@ -526,6 +538,7 @@ const fs = require('node:fs');
     await submit('demo/race');
     await branch('develop');
     await page.evaluate(() => fixture.waiting.get('demo/race')());
+    await expandFiles();
     await find('[title="Package.swift"]').waitFor();
     assert.equal(await find('.branches > summary').innerText(), 'develop');
     await branch('main');
@@ -1027,6 +1040,7 @@ const fs = require('node:fs');
     assert.equal(await find('.read h1').innerText(), 'English edition');
     assert.equal((await calls('file')).at(-1).name, mirror);
     await click('.detailnav button:nth-child(3)');
+    await expandFiles();
     await page.evaluate(() => (fixture.failMedia = true));
     await click('[title="sample.png"]');
     await click('.media-fallback');
@@ -1949,6 +1963,7 @@ const fs = require('node:fs');
     await branch('main');
     assert.equal(await find('.ask-answer').count(), 2);
     await click('.detailnav [title="文件"]');
+    await expandFiles();
     await click('[title="main.js"]');
     await selectText('.file-view pre');
     await click('[title="用选区提问"]');
@@ -2102,6 +2117,7 @@ const fs = require('node:fs');
     });
     assert.equal(await find('.read h1').innerText(), 'develop');
     await click('.detailnav [title="文件"]');
+    await expandFiles();
     await click('[title="Sources"]');
     await click('[title="Sources/Model.swift"]');
     await page.reload();
@@ -2109,6 +2125,7 @@ const fs = require('node:fs');
     assert.equal(await countCalls('analyze'), 0);
     assert.equal((await calls('file'))[0].revision, '2'.repeat(40));
     await click('.file-context button');
+    await expandFiles();
     await find('[title="Sources/Model.swift"]').waitFor();
     assert.equal(await find('.branches > summary').innerText(), 'develop');
     await page.evaluate(() => (fixture.cachedPreview = true));
@@ -2337,6 +2354,7 @@ const fs = require('node:fs');
     await find('.repo-head h1').waitFor();
     await click('.detailnav [title=README]');
     await click('.ask-toggle');
+    await page.evaluate(() => (fixture.markdownAnswer = true));
     const dshInput = find('#research textarea');
     await dshInput.fill('从哪里开始？');
     await dshInput.press('Enter');
@@ -2345,6 +2363,14 @@ const fs = require('node:fs');
     assert.equal(dshAsks.length, 1);
     assert.equal(dshAsks[0].dshSession, null);
     assert.equal(await find('.ask-engine').innerText(), 'DSH');
+    assert.equal(await find('.ask-answer h2').innerText(), '识别路径');
+    assert.equal(await find('.ask-answer strong').innerText(), 'Vision');
+    assert.equal(await find('.ask-answer ol li').count(), 2);
+    assert.match(await find('.ask-answer .codebox pre').innerText(), /VNRecognizeTextRequest/);
+    assert.equal(await find('.ask-answer .codebox .cite-ref').count(), 0);
+    assert.match(await find('.ask-answer .md-table').innerText(), /识别\s+本机/);
+    assert.equal(await find('.ask-answer .cite-ref').count(), 2);
+    await snap('research-markdown');
     await dshInput.fill('接着解释返回值。');
     await dshInput.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 2);
@@ -2367,9 +2393,33 @@ const fs = require('node:fs');
     assert.equal(await find('.repo-about').count(), 0);
     assert.doesNotMatch(await find('.surface.repository').innerText(), /\bnull\b/i);
 
+    // Long file lists start collapsed and stay bounded when expanded.
+    await page.evaluate(() => localStorage.removeItem('session'));
+    await page.goto('https://desktop.invalid/index.html?long-files');
+    await find('.tile').first().waitFor();
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    await click('.detailnav [title="文件"]');
+    await find('.files-toggle').waitFor();
+    assert.equal(await find('.file-list').isVisible(), false);
+    assert.equal(await find('.file-list .path').count(), 80);
+    await click('.files-toggle');
+    assert.equal(await find('.file-list').isVisible(), true);
+    const fileListBox = await find('.file-list').evaluate((n) => ({
+      height: n.clientHeight,
+      scroll: n.scrollHeight,
+      overflow: getComputedStyle(n).overflowY,
+    }));
+    assert.equal(fileListBox.overflow, 'auto');
+    assert.ok(fileListBox.height <= 420);
+    assert.ok(fileListBox.scroll > fileListBox.height);
+    await snap('long-file-list');
+    await click('.files-toggle');
+    assert.equal(await find('.file-list').isVisible(), false);
+
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed file list, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

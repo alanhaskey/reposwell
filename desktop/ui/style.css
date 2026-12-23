@@ -1169,6 +1169,19 @@ summary {
   color: var(--soft);
   font-size: 11px;
 }
+.file-list {
+  max-height: min(420px, 55vh);
+  margin-top: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+}
+.file-list[hidden] {
+  display: none;
+}
+.files-toggle {
+  margin-top: 4px;
+}
 pre {
   padding: 15px;
   border-radius: 12px;
