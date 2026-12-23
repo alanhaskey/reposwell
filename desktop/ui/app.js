@@ -9,7 +9,7 @@ import { createIntros } from './intros.js';
 import { connection } from './verification.js';
 import { isGitee, platform, provider, slug, repoLabel, badge, treeUrl, fileUrl, target } from './platform.js';
 import { mediaPath, rawUrl, decodeMedia, isReadme, languageName, createReleases } from './resources.js';
-import { createTaskCenter, taskCenterPage } from './maintenance.js';
+import { createTaskCenter, taskCenterPage, storageSettings } from './maintenance.js';
 import {
   icon,
   el,
@@ -2133,8 +2133,8 @@ function settings() {
       }),
     ),
   );
-  const keys = { general: '模型与平台', watch: '动态提醒' };
-  const panels = { general: general(), watch: null };
+  const keys = { general: '模型与平台', storage: '存储与备份', watch: '动态提醒' };
+  const panels = { general: general(), storage: null, watch: null };
   const sections = div('seg pref-tabs');
   const y = {};
   let current;
@@ -2165,6 +2165,8 @@ function settings() {
       panels[current].remove();
     }
     current = key;
+    if (key === 'storage' && !panels.storage)
+      panels.storage = storageSettings({ invoke });
     if (key === 'watch' && !panels.watch)
       panels.watch = notices.settings(cfg.hasToken, (on) => dirty('watch', on));
     for (const b of sections.children) {
@@ -2434,7 +2436,7 @@ function draw() {
     history: archive,
     saved: collection,
     stars: collection,
-    tasks: () => taskCenterPage({ hub: taskCenter, invoke }),
+    tasks: () => taskCenterPage({ hub: taskCenter }),
     author: () => authorPage({ tab: active, invoke, openRepo }),
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),

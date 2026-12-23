@@ -55,7 +55,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-grid,.backup-row',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -2270,13 +2270,24 @@ const fs = require('node:fs');
     await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=clone]'));
     await find('.task-empty').waitFor();
 
-    await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('12 项'));
-    assert.match(await find('.storage-grid').innerText(), /可重建缓存.*12 项.*2\.2 MB/s);
-    assert.equal(await find('.backup-row').count(), 0);
+    assert.equal(await find('.storage-grid').count(), 0);
+    assert.doesNotMatch(await find('.maintenance').innerText(), /存储与备份|本地备份|清空可重建缓存/);
     await snap('task-center');
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
     await snap('task-center-narrow');
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await click('#nav [data-page=settings]');
+    await find('.general-prefs').waitFor();
+    await click('.pref-tabs [data-section=storage]');
+    await find('.storage-settings').waitFor();
+    await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('12 项'));
+    assert.match(await find('.storage-grid').innerText(), /可重建缓存.*12 项.*2\.2 MB/s);
+    assert.equal(await find('.backup-row').count(), 0);
+    await snap('storage-settings');
+    await page.setViewportSize({ width: 880, height: 580 });
+    await fits();
+    await snap('storage-settings-narrow');
     await page.setViewportSize({ width: 1250, height: 840 });
     await click('[title="清空可重建缓存"]');
     assert.equal(await countCalls('clear_cache'), 0);
@@ -2294,7 +2305,7 @@ const fs = require('node:fs');
     assert.equal(await countCalls('restore_backup'), 0);
     assert.equal(await find('.backup-restore').getAttribute('title'), '确认恢复');
     await Promise.all([page.waitForEvent('load'), click('.backup-restore')]);
-    await find('.maintenance').waitFor();
+    await find('.general-prefs').waitFor();
     assert.equal(
       await page.evaluate(() => sessionStorage.getItem('fixture-restored')),
       'RepoSwell-20261222-215500-001.sqlite3',
@@ -2358,7 +2369,7 @@ const fs = require('node:fs');
 
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

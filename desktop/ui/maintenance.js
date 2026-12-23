@@ -1,4 +1,4 @@
-import { box, btn, div, el, head, icon, muted, small, space, toast } from './elements.js';
+import { btn, div, el, head, icon, muted, small, space, toast } from './elements.js';
 
 const taskOrder = { clone: 0, download: 1, translate: 2, research: 3 };
 const taskState = {
@@ -82,7 +82,7 @@ function taskRow(task) {
   return row;
 }
 
-export function taskCenterPage({ hub, invoke }) {
+export function taskCenterPage({ hub }) {
   const root = div('surface maintenance');
   const taskCount = el('span', 'muted task-count');
   const taskList = div('task-list');
@@ -92,6 +92,65 @@ export function taskCenterPage({ hub, invoke }) {
     taskList,
   );
 
+  root.append(
+    head(
+      '任务中心',
+      small('RefreshCw', '刷新任务', () => paintTasks()),
+    ),
+    taskPanel,
+  );
+
+  function paintTasks() {
+    const tasks = hub.list();
+    taskCount.textContent = tasks.length ? `${tasks.length} 项进行中` : '';
+    if (!tasks.length) {
+      taskList.replaceChildren(
+        div('task-empty', icon('CircleCheck', 26), muted('当前没有后台任务')),
+      );
+      return;
+    }
+    taskList.replaceChildren(...tasks.map(taskRow));
+  }
+  root.refreshList = paintTasks;
+  paintTasks();
+  return root;
+}
+
+function storageButton(label, confirm, action, cls = 'action') {
+  let armed = false,
+    timer;
+  const reset = () => {
+    armed = false;
+    clearTimeout(timer);
+    if (!button.isConnected) return;
+    button.textContent = label;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.classList.remove('confirming');
+  };
+  const button = btn(cls, label, async () => {
+    if (confirm && !armed) {
+      armed = true;
+      button.textContent = confirm;
+      button.title = confirm;
+      button.setAttribute('aria-label', confirm);
+      button.classList.add('confirming');
+      timer = setTimeout(reset, 5000);
+      return;
+    }
+    reset();
+    button.disabled = true;
+    try {
+      await action();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+export function storageSettings({ invoke }) {
+  const root = div('pref-section storage-settings');
   const cacheCount = el('strong', '', '—');
   const cacheBytes = el('span', 'muted', '');
   const databaseBytes = el('strong', '', '—');
@@ -100,9 +159,14 @@ export function taskCenterPage({ hub, invoke }) {
   const cacheError = div('storage-error');
   const backupList = div('backup-list');
   const backupDir = el('code', 'backup-dir', '—');
-  const storagePanel = box(
-    'Database',
-    '存储与备份',
+
+  root.append(
+    div(
+      'line storage-heading',
+      el('h3', '', '存储与备份'),
+      space(),
+      small('RefreshCw', '刷新存储', () => loadStorage()),
+    ),
     div(
       'storage-grid',
       div('storage-card', muted('可重建缓存'), cacheCount, cacheBytes, cacheError),
@@ -129,65 +193,6 @@ export function taskCenterPage({ hub, invoke }) {
     backupList,
     div('backup-foot', muted('缓存只含可重新获取或生成的资料，不影响收藏、解析历史、设置和统计。备份不含钥匙串凭据与窗口布局。'), space(), backupDir),
   );
-
-  root.append(
-    head(
-      '任务中心',
-      small('RefreshCw', '刷新任务与存储', async () => {
-        paintTasks();
-        await loadStorage();
-      }),
-    ),
-    taskPanel,
-    storagePanel,
-  );
-
-  function paintTasks() {
-    const tasks = hub.list();
-    taskCount.textContent = tasks.length ? `${tasks.length} 项进行中` : '';
-    if (!tasks.length) {
-      taskList.replaceChildren(
-        div('task-empty', icon('CircleCheck', 26), muted('当前没有后台任务')),
-      );
-      return;
-    }
-    taskList.replaceChildren(...tasks.map(taskRow));
-  }
-  root.refreshList = paintTasks;
-  paintTasks();
-
-  function storageButton(label, confirm, action, cls = 'action') {
-    let armed = false,
-      timer;
-    const reset = () => {
-      armed = false;
-      clearTimeout(timer);
-      if (!button.isConnected) return;
-      button.textContent = label;
-      button.title = label;
-      button.setAttribute('aria-label', label);
-      button.classList.remove('confirming');
-    };
-    const button = btn(cls, label, async () => {
-      if (confirm && !armed) {
-        armed = true;
-        button.textContent = confirm;
-        button.title = confirm;
-        button.setAttribute('aria-label', confirm);
-        button.classList.add('confirming');
-        timer = setTimeout(reset, 5000);
-        return;
-      }
-      reset();
-      button.disabled = true;
-      try {
-        await action();
-      } finally {
-        button.disabled = false;
-      }
-    });
-    return button;
-  }
 
   let storage = null,
     request = 0;
