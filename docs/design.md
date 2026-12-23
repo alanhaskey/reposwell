@@ -33,9 +33,11 @@
 ### DSH 本机研究引擎
 
 - 设置项 `researchEngine` 默认 `builtin`，显式选择 `dsh` 才运行本地 DSH；`dshCommand` 可指定可执行文件，留空时依次检查环境、PATH 和 `/Applications` 中的 DSH Desktop。未找到或运行失败时不会回退并重复调用，避免双份计费；用户可切回内建引擎。
-- [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 使用 GitHub 文本快照。它以比内建研究更宽的下载预算建立独立的源码索引缓存，再把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入；DSH 使用 Messages API，因此官方 Chat Completions 地址 `https://api.deepseek.com`（或 `/v1`）映射为 `https://api.deepseek.com/anthropic`，其他接口地址原样传入。
+- [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 对小型仓库使用 GitHub 文本快照。它以比内建研究更宽的下载预算建立独立的源码索引缓存，再把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入；DSH 使用 Messages API，因此官方 Chat Completions 地址 `https://api.deepseek.com`（或 `/v1`）映射为 `https://api.deepseek.com/anthropic`，其他接口地址原样传入。
+- 大仓库走 [research/repo_tool.rs](../desktop/src-tauri/src/research/repo_tool.rs) 的渐进模式：元数据超过约 64 MiB、已有渐进工作区，或完整快照尝试返回空时使用。它不下载源码归档，而是以固定提交的 GitHub tree 路径清单建立 `RepoAccess` 状态和 `dsh-workspaces/<repo-hash>/progressive-v1/<sha>/` 工作区，在同一次 `--patch` 追加 `insert` 的 `@deepseek-ai/dsh-mcp-client` 行（同可执行文件的隐藏 `--reposwell-repo-tool` stdio 模式），并禁用 `tool-fs`、`tool-fs-search`。工具 `list_directory` / `search_paths` / `read_file` 都只接受该清单中的路径；`read_file` 从固定 SHA 的 raw.githubusercontent.com 取单个文件、应用同一 `clean_code`，每次最多 400 行或 96 KiB，单文件上限 1 MB，并缓存到渐进工作区。命令配置只在 `dsh-config/` 写公开的仓库路径状态，不写模型或平台密钥。
+- 渐进模式的工作区起初为空，提示词要求 DSH 先看目录再按行分段读取，不假设未读文件；完整快照仍走原 DSH 文件工具。`finish_response_from_workspace` 只从该工作区的已取文件核对 `[路径:行]`，不存在或越界的引用仍会让结果降为 `partial` / `insufficient`。sessionId 和 cwd 在同仓库/提交的追问中保持一致，因此可以续接 DSH session。
 - 同一仓库、分支和提交的对话把 DSH 返回的 sessionId 留在本窗口内存；追问传 `--session-id`，不再重复塞入最近 6 轮。首次对话仍会把已有对话作为背景输入。结束后的 DSH session 状态留在 DSH 自己的目录，不写入 RepoSwell 重启会话。
-- 只有退出码为 0 且 `final.reason.kind` 为 `completed` 才接受回答；DSH 的 `final.text` 中只接受 `[相对路径:行]` / `[相对路径:起始行-结束行]` 形式的来源标记，服务端按内存索引核对路径、行范围和原文；有效的改成可展开引用，无法核实的标记计数会让结果降为 `partial`（没有有效引用则是 `insufficient`）。`engine: "dsh"` 和 `sessionId` 随结果返回；`research_dsh` 记录次数和耗时，结果分类仍沿用 `research_*`。DSH 的文件读取不受内建逐文件白名单约束，这是用户在设置中显式选择 DSH 后的边界。
+- 只有退出码为 0 且 `final.reason.kind` 为 `completed` 才接受回答；DSH 的 `final.text` 中只接受 `[相对路径:行]` / `[相对路径:起始行-结束行]` 形式的来源标记，服务端按完整快照的内存索引或渐进工作区核对路径、行范围和原文；有效的改成可展开引用，无法核实的标记计数会让结果降为 `partial`（没有有效引用则是 `insufficient`）。`engine: "dsh"` 和 `sessionId` 随结果返回；`research_dsh` 记录次数和耗时，结果分类仍沿用 `research_*`。完整快照模式的 DSH 文件读取不受内建逐文件白名单约束；渐进模式禁用原生文件工具，仅能使用 RepoSwell 的只读仓库工具。
 
 ### 克隆与作者页
 

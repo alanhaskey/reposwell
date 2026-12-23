@@ -241,6 +241,9 @@ fn external(url: String) -> Result<(), String> {
     Ok(())
 }
 fn main() {
+    if research::repo_tool::serve_if_requested() {
+        return;
+    }
     tauri::Builder::default()
         .menu(menu::build)
         .on_menu_event(|app, event| {

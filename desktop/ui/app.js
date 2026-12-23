@@ -2381,7 +2381,7 @@ function settings() {
         el(
           'small',
           '',
-          'DSH 以 headless 只读沙箱运行，禁用 shell 与网页工具；沿用本应用的模型接口与密钥，不计入 Token 统计。目前仅支持 GitHub 公开仓库（源码包上限约 64 MB）；文件读取范围由 DSH 管理，请只对可信仓库启用。',
+          'DSH 以 headless 只读沙箱运行，禁用 shell 与网页工具；小仓库使用完整快照，大仓库自动切换为 RepoSwell 的只读仓库工具，按需列目录、分批读取源码。目前仅支持 GitHub 公开仓库；沿用本应用的模型接口与密钥，不计入 Token 统计。',
         ),
       ),
       div(

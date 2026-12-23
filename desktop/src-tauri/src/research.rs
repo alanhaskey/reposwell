@@ -8,6 +8,7 @@ use store::Config;
 mod answer;
 pub(super) mod dsh;
 pub(crate) mod index;
+pub(crate) mod repo_tool;
 mod retrieval;
 pub(crate) mod samples;
 
@@ -558,19 +559,34 @@ pub async fn ask_project(
         if path.is_some() && focus.is_none() && selection.is_some() {
             return Err("当前文件不在可读的公开源码范围内，未发送选区。请移除选区后重试".into());
         }
-        reader.index = if use_dsh {
-            index::prepare_dsh(&reader, &paths, &progress).await
-        } else {
-            index::prepare(&reader, &paths, meta["size"].as_u64(), &progress).await
-        };
         let context = json!({
             "name":name,"branch":branch,"revision":reader.sha,
             "question":clean_code(question.trim()),"history":history,"path":focus,
             "selection":clip(&clean_code(selection.as_deref().unwrap_or("")),3000)
         });
         if use_dsh {
-            dsh::ask(&reader, &context, dsh_session.as_deref(), &progress).await
+            if dsh::prefer_progressive(&reader, meta["size"].as_u64()) {
+                progress("源码较大，改用按需读取…");
+                dsh::ask_progressive(&reader, &paths, &context, dsh_session.as_deref(), &progress)
+                    .await
+            } else {
+                reader.index = index::prepare_dsh(&reader, &paths, &progress).await;
+                if reader.index.is_empty() {
+                    progress("完整快照不可用，改用按需读取…");
+                    dsh::ask_progressive(
+                        &reader,
+                        &paths,
+                        &context,
+                        dsh_session.as_deref(),
+                        &progress,
+                    )
+                    .await
+                } else {
+                    dsh::ask(&reader, &context, dsh_session.as_deref(), &progress).await
+                }
+            }
         } else {
+            reader.index = index::prepare(&reader, &paths, meta["size"].as_u64(), &progress).await;
             investigate(&reader, &paths, context, progress).await
         }
     };
