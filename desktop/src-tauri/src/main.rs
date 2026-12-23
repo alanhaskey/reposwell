@@ -176,6 +176,10 @@ fn usage(app: State<'_, App>, days: u32) -> Result<Value, String> {
     Ok(json!({"events":app.db.stats(days)?, "rows":app.db.token_rows(days)?}))
 }
 #[tauri::command]
+fn dsh_status(app: State<'_, App>) -> Value {
+    research::dsh::status(&app)
+}
+#[tauri::command]
 fn clear_usage(app: State<'_, App>) -> Result<(), String> {
     app.db.clear_stats()
 }
@@ -306,6 +310,7 @@ fn main() {
             taste::recommendations,
             research::ask_project,
             research::cancel_research,
+            dsh_status,
             research::samples::save_research_sample,
             research::samples::remove_research_sample,
             research::samples::clear_research_samples,

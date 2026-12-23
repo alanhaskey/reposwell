@@ -2299,10 +2299,56 @@ const fs = require('node:fs');
       await page.evaluate(() => sessionStorage.getItem('fixture-restored')),
       'RepoSwell-20261222-215500-001.sqlite3',
     );
+
+    // 0.9.0: DSH is opt-in and its session is reused for follow-up questions.
+    await page.evaluate(() => {
+      localStorage.removeItem('session');
+      localStorage.setItem('theme', 'light');
+    });
+    await page.setViewportSize({ width: 1250, height: 840 });
+    await page.goto('https://desktop.invalid/index.html?dsh');
+    await find('.tile').first().waitFor();
+    await click('#nav [data-page=settings]');
+    await find('.general-prefs').waitFor();
+    await page.getByText('已检测到 DSH Desktop').waitFor();
+    await page.getByLabel('问项目引擎').selectOption('dsh');
+    await page.getByLabel('DSH 可执行文件').fill('/opt/homebrew/bin/dsh');
+    await click('[title="保存设置"]');
+    await page.waitForFunction(
+      () =>
+        fixture.calls.filter(([key]) => key === 'save_settings').at(-1)?.[1].values
+          .researchEngine === 'dsh',
+    );
+    const dshPrefs = (await calls('save_settings')).at(-1).values;
+    assert.equal(dshPrefs.researchEngine, 'dsh');
+    assert.equal(dshPrefs.dshCommand, '/opt/homebrew/bin/dsh');
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    await click('.detailnav [title=README]');
+    await click('.ask-toggle');
+    const dshInput = find('#research textarea');
+    await dshInput.fill('从哪里开始？');
+    await dshInput.press('Enter');
+    await find('.ask-answer').waitFor();
+    let dshAsks = await calls('ask_project');
+    assert.equal(dshAsks.length, 1);
+    assert.equal(dshAsks[0].dshSession, null);
+    assert.equal(await find('.ask-engine').innerText(), 'DSH');
+    await dshInput.fill('接着解释返回值。');
+    await dshInput.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 2);
+    dshAsks = await calls('ask_project');
+    assert.equal(dshAsks.at(-1).dshSession, 'session-fixture');
+    assert.equal(await find('.ask-engine').count(), 2);
+    await click('[title="清空对话"]');
+    await dshInput.fill('新会话');
+    await dshInput.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 1);
+    assert.equal((await calls('ask_project')).at(-1).dshSession, null);
     await fits();
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, DSH research session, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

@@ -299,6 +299,11 @@
 .ask-caution {
   color: var(--warn);
 }
+.ask-engine {
+  color: var(--accent);
+  font: 600 11px/1.4 var(--mono);
+  letter-spacing: 0.03em;
+}
 .ask-meta .sample-toggle {
   width: 26px;
   height: 26px;

@@ -2205,6 +2205,39 @@ function settings() {
       autoIntro = toggle('默认显示中文简介（缺少时调用快模型，消耗额度）', cfg.autoIntro !== false),
       autoMedia = toggle('自动加载 README 中可见的图片和视频', cfg.autoMedia !== false),
       metrics = toggle('记录本机用量与耗时', cfg.metrics);
+    const engineSelect = el('select');
+    engineSelect.append(
+      new Option('内建只读检索', 'builtin'),
+      new Option('DSH 本机引擎', 'dsh'),
+    );
+    engineSelect.value = cfg.researchEngine === 'dsh' ? 'dsh' : 'builtin';
+    const engine = { node: el('label', '', '问项目引擎', engineSelect), input: engineSelect };
+    const dshCommand = field(
+      'DSH 可执行文件',
+      cfg.dshCommand || '',
+      'text',
+      '留空自动查找 dsh 或 DSH Desktop',
+    );
+    const dshState = el('small', 'dsh-state', '');
+    let dshRequest = 0;
+    async function refreshDsh() {
+      const id = ++dshRequest;
+      dshState.textContent = '正在检测 DSH…';
+      dshState.classList.remove('caution');
+      try {
+        const result = await invoke('dsh_status');
+        if (id !== dshRequest) return;
+        dshState.textContent = result.available
+          ? `已检测到 ${result.label}`
+          : result.message || '未找到 DSH';
+        dshState.classList.toggle('caution', !result.available);
+      } catch (e) {
+        if (id !== dshRequest) return;
+        dshState.textContent = String(e);
+        dshState.classList.add('caution');
+      }
+    }
+    void refreshDsh();
     const check = connection(invoke, 'gitee', cfg.hasGiteeToken, giteeToken.input, resetGitee.input);
     const github = connection(invoke, 'github', cfg.hasToken, token.input, resetToken.input);
     const save = btn('primary', '保存设置', async () => {
@@ -2218,6 +2251,8 @@ function settings() {
         autoMedia: autoMedia.input.checked,
         autoIntro: autoIntro.input.checked,
         metrics: metrics.input.checked,
+        researchEngine: engine.input.value,
+        dshCommand: dshCommand.input.value,
       };
       if (resetKey.input.checked) values.key = '';
       else if (key.input.value.trim()) values.key = key.input.value.trim();
@@ -2227,7 +2262,7 @@ function settings() {
       else if (giteeToken.input.value.trim()) values.giteeToken = giteeToken.input.value.trim();
       const previous = cfg;
       t.saving = true;
-      const controls = root.querySelectorAll('button,input');
+      const controls = root.querySelectorAll('button,input,select');
       controls.forEach((n) => (n.disabled = true));
       try {
         cfg = await invoke('save_settings', { values });
@@ -2333,6 +2368,21 @@ function settings() {
       ),
       div(
         'pref-section',
+        el('h3', '', '问项目'),
+        div(
+          'pref-group input-group',
+          engine.node,
+          dshCommand.node,
+          dshState,
+        ),
+        el(
+          'small',
+          '',
+          'DSH 以 headless 只读沙箱运行，禁用 shell 与网页工具；沿用本应用的模型接口与密钥，不计入 Token 统计。目前仅支持可取得源码快照的 GitHub 仓库；文件读取范围由 DSH 管理，请只对可信仓库启用。',
+        ),
+      ),
+      div(
+        'pref-section',
         div(
           'pref-group local-options',
           autoMedia.node,
@@ -2347,7 +2397,7 @@ function settings() {
       check.suspend();
       github.suspend();
     };
-    const fields = [...root.querySelectorAll('input')];
+    const fields = [...root.querySelectorAll('input,select')];
     const value = (input) => (input.type === 'checkbox' ? input.checked : input.value);
     const initial = fields.map(value);
     root.oninput = root.onchange = () => {

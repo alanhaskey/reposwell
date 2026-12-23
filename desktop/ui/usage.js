@@ -9,6 +9,7 @@ const metricLabels = {
   preview_cached: '显示缓存快照',
   preview_readme: 'README 可读',
   research: '旧版问项目完成',
+  research_dsh: 'DSH 研究',
   research_grounded: '有据回答',
   research_partial: '部分有据',
   research_insufficient: '证据不足',

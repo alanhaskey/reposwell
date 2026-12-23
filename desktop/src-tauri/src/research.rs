@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Config;
 
 mod answer;
+pub(super) mod dsh;
 pub(crate) mod index;
 mod retrieval;
 pub(crate) mod samples;
@@ -514,6 +515,7 @@ pub async fn ask_project(
     history: Option<Vec<Turn>>,
     path: Option<String>,
     selection: Option<String>,
+    dsh_session: Option<String>,
     id: u64,
 ) -> Result<Value, String> {
     let job = app.jobs.start(Kind::Research, id)?;
@@ -525,6 +527,7 @@ pub async fn ask_project(
     if cfg.key.is_empty() {
         return Err("请先在设置中填写模型密钥".into());
     }
+    let use_dsh = app.db.research_engine() == "dsh";
     let progress = |message: &str| {
         let _ = window.emit("research-progress", json!({"id":id,"message":message}));
     };
@@ -561,11 +564,18 @@ pub async fn ask_project(
             "question":clean_code(question.trim()),"history":history,"path":focus,
             "selection":clip(&clean_code(selection.as_deref().unwrap_or("")),3000)
         });
-        investigate(&reader, &paths, context, progress).await
+        if use_dsh {
+            dsh::ask(&reader, &context, dsh_session.as_deref(), &progress).await
+        } else {
+            investigate(&reader, &paths, context, progress).await
+        }
     };
     let mut result = job.run(work).await;
-    app.db
-        .stat(outcome(&result), start.elapsed().as_millis() as u64);
+    let elapsed = start.elapsed().as_millis() as u64;
+    app.db.stat(outcome(&result), elapsed);
+    if use_dsh {
+        app.db.stat("research_dsh", elapsed);
+    }
     if let Ok(v) = &mut result {
         app.samples.attach(&app.db, &question, v);
     }

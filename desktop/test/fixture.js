@@ -391,6 +391,9 @@
         state.autoMedia = params.values.autoMedia;
         state.autoIntro = params.values.autoIntro;
         state.autoRelease = params.values.autoRelease;
+        if (params.values.researchEngine != null)
+          state.researchEngine = params.values.researchEngine;
+        if (params.values.dshCommand != null) state.dshCommand = params.values.dshCommand;
         return invoke('settings');
       case 'show_about':
         return;
@@ -407,7 +410,11 @@
           canQueryBalance: true,
           model: '示例模型',
           endpoint: 'https://example.invalid',
+          researchEngine: state.researchEngine || 'builtin',
+          dshCommand: state.dshCommand || '',
         };
+      case 'dsh_status':
+        return state.dshStatus || { available: true, label: 'DSH Desktop' };
       case 'library':
         return [...cards.values()].reverse();
       case 'bookmark':
@@ -884,6 +891,9 @@
           sampleId: state.omitSample || state.metrics === false ? undefined : 'turn-' + id,
           revision: sha,
           files: ['README.md', path, 'Sources/Clipboard.swift'],
+          ...(state.researchEngine === 'dsh'
+            ? { engine: 'dsh', sessionId: params.dshSession || 'session-fixture' }
+            : {}),
           answer:
             question === '从哪一行开始？'
               ? '识别请求从第 28 行开始。'

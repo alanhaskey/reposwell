@@ -30,6 +30,13 @@
 - 翻译按原文 UTF-16 偏移发出分块结果，优先当前可见行，最终按源顺序拼接。`jobs.rs` 以任务类型和 ID 隔离暂停/继续/取消；排队后重查暂停状态。恢复时只允许读取完整译文缓存，未命中不得调用模型。`session.js` 用白名单保存工作区元数据，不保存选区、问答、搜索和表单输入。
 - `preview_readme`、`preview_cached`、`translate_first` 分别记录发出网络 README 预览、旧快照预览和首块翻译结果的耗时，非界面绘制耗时；`profile` 现包含排队，不应直接和旧版本均值比较。0.8.1 起 `research_grounded`、`research_partial`、`research_insufficient`、`research_cancel`、`research_incomplete` 区分有据、部分有据、证据不足、取消和调用失败。`research_retry` 是单次问答内的补查，不计为新提问。旧 `research` 完成数不等于有据回答，不能直接比较。用量仍按 `research` 汇总，统计不采集问题和源码。
 
+### DSH 本机研究引擎
+
+- 设置项 `researchEngine` 默认 `builtin`，显式选择 `dsh` 才运行本地 DSH；`dshCommand` 可指定可执行文件，留空时依次检查环境、PATH 和 `/Applications` 中的 DSH Desktop。未找到或运行失败时不会回退并重复调用，避免双份计费；用户可切回内建引擎。
+- [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 只接受内建内存索引中的 GitHub 文本快照。它把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入。
+- 同一仓库、分支和提交的对话把 DSH 返回的 sessionId 留在本窗口内存；追问传 `--session-id`，不再重复塞入最近 6 轮。首次对话仍会把已有对话作为背景输入。结束后的 DSH session 状态留在 DSH 自己的目录，不写入 RepoSwell 重启会话。
+- 只有退出码为 0 且 `final.reason.kind` 为 `completed` 才接受回答；DSH 的 `final.text` 中只接受 `[相对路径:行]` / `[相对路径:起始行-结束行]` 形式的来源标记，服务端按内存索引核对路径、行范围和原文；有效的改成可展开引用，无法核实的标记计数会让结果降为 `partial`（没有有效引用则是 `insufficient`）。`engine: "dsh"` 和 `sessionId` 随结果返回；`research_dsh` 记录次数和耗时，结果分类仍沿用 `research_*`。DSH 的文件读取不受内建逐文件白名单约束，这是用户在设置中显式选择 DSH 后的边界。
+
 ### 克隆与作者页
 
 - `clone_repo/picker.rs` 在主线程用 AppKit 异步选择目录。回调块只发送一次 `Result<Option<String>, String>`，不跨语言强转通道指针或手动释放字符串。仅确认后更新 `prefs` 的父目录；路径不写入前端存储、统计和模型输入。
@@ -65,4 +72,4 @@
 
 ## 验证
 
-桌面端按[构建与测试](../desktop/BUILD.md)运行 Rust、界面回归和签名检查。真实 GitHub、模型、浏览器导出另行验收；历史测试数量与时延不是当前保证。
+桌面端按[构建与测试](../desktop/BUILD.md)运行 Rust、界面回归和签名检查。DSH 子进程回归使用本机假 CLI 与模拟事件，不调用模型；真实 DSH、GitHub、模型、浏览器导出另行验收。历史测试数量与时延不是当前保证。

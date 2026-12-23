@@ -431,8 +431,22 @@
   border-radius: 7px;
   padding: 7px 9px;
 }
+.form .input-group select {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--sheet);
+}
 .form .input-group label {
   margin-top: 11px;
+}
+.form .input-group .dsh-state {
+  display: block;
+  margin-top: 9px;
+}
+.form .input-group .dsh-state.caution {
+  color: var(--warn);
 }
 .form .pref-section > small {
   margin: 7px 3px;

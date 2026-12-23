@@ -194,6 +194,12 @@ impl Store {
         // preference now governs display as well as generation; leave the old key for rollback.
         self.pref("chinese_intros", "1") == "1"
     }
+    pub fn research_engine(&self) -> String {
+        self.pref("research_engine", "builtin")
+    }
+    pub fn dsh_command(&self) -> String {
+        self.pref("dsh_command", "")
+    }
     pub fn settings(&self) -> Value {
         let base = self.pref("endpoint", ENDPOINT);
         json!({
@@ -202,7 +208,8 @@ impl Store {
             "autoRelease":self.pref("auto_release","1")=="1", "canQueryBalance":balance::supported(&base),
             "hasKey":self.pref("key_host","")==base, "endpoint":base,"model":self.pref("model","deepseek-flash"),
             "fast":self.pref("fast",""),"hasGiteeToken":self.pref("gitee_token","0")=="1",
-            "hasToken":self.pref("token","0")=="1","metrics":self.pref("metrics","1")=="1"
+            "hasToken":self.pref("token","0")=="1","metrics":self.pref("metrics","1")=="1",
+            "researchEngine":self.research_engine(),"dshCommand":self.dsh_command()
         })
     }
     pub fn local_summary(&self, name: &str) -> Option<String> {
@@ -274,6 +281,19 @@ impl Store {
             if let Some(on) = v[field].as_bool() {
                 self.set(key, if on { "1" } else { "0" })?;
             }
+        }
+        if let Some(engine) = v["researchEngine"].as_str() {
+            if !matches!(engine, "builtin" | "dsh") {
+                return Err("无效的问项目引擎".into());
+            }
+            self.set("research_engine", engine)?;
+        }
+        if let Some(command) = v["dshCommand"].as_str() {
+            let command = command.trim();
+            if command.len() > 1024 || command.contains(['\n', '\r', '\0']) {
+                return Err("请检查 DSH 可执行文件路径".into());
+            }
+            self.set("dsh_command", command)?;
         }
         self.set("metrics", if v["metrics"] == false { "0" } else { "1" })?;
         Ok(self.settings())

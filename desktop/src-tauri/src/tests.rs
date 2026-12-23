@@ -100,6 +100,29 @@ fn settings_hide_secrets() {
     assert_eq!(saved["autoIntro"], false);
 }
 #[test]
+fn research_engine_settings_are_validated_and_saved() {
+    let db = Store::open(std::path::Path::new(":memory:")).unwrap();
+    assert_eq!(db.settings()["researchEngine"], "builtin");
+    let saved = db
+        .save(json!({
+            "endpoint": "https://api.deepseek.com",
+            "model": "test",
+            "researchEngine": "dsh",
+            "dshCommand": " /opt/homebrew/bin/dsh ",
+        }))
+        .unwrap();
+    assert_eq!(saved["researchEngine"], "dsh");
+    assert_eq!(saved["dshCommand"], "/opt/homebrew/bin/dsh");
+    assert!(db
+        .save(json!({"model": "test", "researchEngine": "other"}))
+        .is_err());
+    assert!(db
+        .save(json!({"model": "test", "dshCommand": "bad\npath"}))
+        .is_err());
+    assert_eq!(db.settings()["researchEngine"], "dsh");
+    assert_eq!(db.settings()["dshCommand"], "/opt/homebrew/bin/dsh");
+}
+#[test]
 fn intro_default_upgrades_old_settings_and_respects_new_opt_out() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("test.sqlite3");

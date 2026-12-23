@@ -1,5 +1,6 @@
-//! In-memory symbol/line index scoped to a verified public commit. No checkout,
-//! executable hooks, archive extraction or source text persisted in SQLite.
+//! In-memory symbol/line index scoped to a verified public commit. The optional
+//! DSH engine may materialize the filtered corpus into a temporary workspace;
+//! no source text or executable hook is persisted in SQLite.
 use super::*;
 use std::{
     collections::{HashMap, VecDeque},
@@ -185,6 +186,35 @@ impl Index {
     pub(super) fn body(&self, path: &str) -> Option<String> {
         let c = self.0.lock().unwrap();
         c.ids.get(path).map(|&id| c.docs[id].1.to_string())
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().docs.is_empty()
+    }
+    pub(super) fn write_snapshot(&self, root: &std::path::Path) -> Result<usize, String> {
+        let docs = {
+            let c = self.0.lock().unwrap();
+            c.docs
+                .iter()
+                .map(|(path, body)| (path.clone(), body.clone()))
+                .collect::<Vec<_>>()
+        };
+        for (path, body) in &docs {
+            let rel = std::path::Path::new(path);
+            if rel.is_absolute()
+                || rel
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err("源码快照包含无效路径".into());
+            }
+            let target = root.join(rel);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|_| "无法写入 DSH 源码快照".to_string())?;
+            }
+            std::fs::write(&target, body.as_bytes())
+                .map_err(|_| "无法写入 DSH 源码快照".to_string())?;
+        }
+        Ok(docs.len())
     }
     pub(super) fn learn(&self, path: &str, body: &str) {
         if allowed(path) {

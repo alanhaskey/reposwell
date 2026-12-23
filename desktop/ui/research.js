@@ -156,8 +156,8 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       div(
         'popup',
         el('b', '', trigger.title),
-        el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给已配置的模型。'),
-        el('p', '', '研究可能多次调用模型，消耗 Token。可在「Token 统计」查看用量。'),
+        el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给当前研究引擎（内建模型或本机 DSH）。'),
+        el('p', '', '内建模式可能多次调用模型，消耗 Token，可在「Token 统计」查看；DSH 模式的用量不计入本应用的 Token 统计。'),
         el('p', '', '仅手动标记的问答会作为改进样本保留在本机 14 天，不上传。可在设置中清空。'),
       ),
     );
@@ -187,6 +187,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     );
     return div(
       'ask-meta',
+      turn.engine === 'dsh' && el('span', 'ask-engine', 'DSH'),
       caution && el('span', 'ask-caution', caution),
       source,
       space(),
@@ -255,6 +256,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const clear = small('Trash2', '清空对话', () => {
       thread.turns = [];
       thread.failure = null;
+      thread.dshSession = null;
       render();
     });
     const guide = btn('action', '配置模型', configure);
@@ -424,6 +426,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         history: thread.turns.slice(-6).map(({ question, answer }) => ({ question, answer })),
         path: thread.selection ? thread.selectionPath : doc.path,
         selection: thread.selection || null,
+        dshSession: thread.dshSession || null,
       };
       if (!retry) {
         input.value = '';
@@ -440,6 +443,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         const result = await invoke('ask_project', { ...request, id });
         if (thread.job?.id !== id) return;
         thread.turns.push({ ...result, question, name: request.name });
+        if (result.sessionId) thread.dshSession = result.sessionId;
         if (thread.turns.length > 24) thread.turns.shift();
       } catch (e) {
         if (thread.job?.id === id) thread.failure = { request, error: String(e) };
