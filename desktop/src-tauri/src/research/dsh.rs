@@ -255,6 +255,20 @@ fn build_prompt(context: &Value, has_session: bool) -> String {
     prompt
 }
 
+fn messages_base(endpoint: &str) -> String {
+    let base = endpoint.trim().trim_end_matches('/');
+    let Ok(url) = reqwest::Url::parse(base) else {
+        return base.to_string();
+    };
+    if url.host_str() == Some("api.deepseek.com") {
+        let path = url.path().trim_end_matches('/');
+        if path.is_empty() || path == "/v1" {
+            return "https://api.deepseek.com/anthropic".into();
+        }
+    }
+    base.to_string()
+}
+
 fn friendly_tool(name: &str) -> &'static str {
     match name {
         "read" | "read_image" => "读取文件",
@@ -381,6 +395,7 @@ async fn run_dsh(
     let dsh_home = data_base(reader.app).join("dsh-home");
     std::fs::create_dir_all(&dsh_home).map_err(|_| "无法创建 DSH 本地目录".to_string())?;
     let prompt = build_prompt(context, session.is_some());
+    let base = messages_base(&reader.cfg.endpoint);
     let mut command = Command::new(&runner.program);
     command.args(&runner.prefix);
     if runner.electron {
@@ -393,7 +408,7 @@ async fn run_dsh(
         .env("DSH_TELEMETRY_DISABLED", "1")
         .env("DSH_PERMISSION_MODE", "read-only")
         .env("DEEPSEEK_API_KEY", &reader.cfg.key)
-        .env("DEEPSEEK_BASE_URL", &reader.cfg.endpoint)
+        .env("DEEPSEEK_BASE_URL", &base)
         .arg("--profile")
         .arg("headless")
         .arg("--patch")
@@ -578,6 +593,26 @@ mod tests {
         assert_eq!(partial["citations"].as_array().unwrap().len(), 1);
         let unsupported = finish_response(&reader, "没有位置标记的回答。", None);
         assert_eq!(unsupported["status"], "insufficient");
+    }
+
+    #[test]
+    fn deepseek_chat_endpoint_maps_to_the_messages_api_root() {
+        assert_eq!(
+            messages_base("https://api.deepseek.com"),
+            "https://api.deepseek.com/anthropic"
+        );
+        assert_eq!(
+            messages_base("https://api.deepseek.com/v1"),
+            "https://api.deepseek.com/anthropic"
+        );
+        assert_eq!(
+            messages_base("https://api.deepseek.com/anthropic/"),
+            "https://api.deepseek.com/anthropic"
+        );
+        assert_eq!(
+            messages_base("https://gateway.example/v1"),
+            "https://gateway.example/v1"
+        );
     }
 
     #[cfg(unix)]

@@ -2,6 +2,10 @@
 
 [安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md)
 
+## 0.9.4 · 2026-12-23
+
+- 修复 DSH 接入把 DeepSeek Chat Completions 地址直接作为 Messages API 根地址导致 HTTP 404 的问题；官方 `https://api.deepseek.com`（含 `/v1`）现在会映射到 DSH 使用的 `https://api.deepseek.com/anthropic`。
+
 ## 0.9.3 · 2026-12-23
 
 - 放宽 DSH 引擎的 GitHub 快照预算：源码包上限 64 MB、解包上限 128 MB、下载超时 60 秒，并使用独立的源码索引缓存；修复中等仓库（如 53 MB 源码包）提示「DSH 引擎需要可用的源码快照」的问题。
