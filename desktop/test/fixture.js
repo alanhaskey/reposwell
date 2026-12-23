@@ -283,6 +283,7 @@
     }
   }
   if (scenario === '?no-intro-key') state.hasKey = false;
+  if (scenario === '?no-desc') state.noDescription = true;
   if (scenario === '?intro-error') state.introError = true;
   if (scenario === '?feeds') state.waitIntro = true;
   state.notices = {
@@ -656,6 +657,7 @@
         const { name, id } = params;
         if (name === 'demo/error') throw Error('模拟解析失败');
         const full = data(name);
+        if (state.noDescription) full.description = null;
         if (scenario === '?collections' && cards.has(name)) {
           const { brief, ...card } = cards.get(name);
           Object.assign(full, card);

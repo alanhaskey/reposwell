@@ -2346,9 +2346,19 @@ const fs = require('node:fs');
     await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 1);
     assert.equal((await calls('ask_project')).at(-1).dshSession, null);
     await fits();
+
+    // A repository without a description must not pass null to Element.append().
+    await page.evaluate(() => localStorage.removeItem('session'));
+    await page.goto('https://desktop.invalid/index.html?no-desc');
+    await find('.tile').first().waitFor();
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    assert.equal(await find('.repo-about').count(), 0);
+    assert.doesNotMatch(await find('.surface.repository').innerText(), /\bnull\b/i);
+
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, DSH research session, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

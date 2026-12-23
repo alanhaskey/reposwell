@@ -1683,6 +1683,7 @@ function renderRepo(t) {
   ]);
   more.firstChild.setAttribute('aria-label', '更多操作');
   const clone = clones.controls(t);
+  const description = about(t);
   p.append(
     div(
       'repo-head' + (name.length > 24 ? ' wide-name' : ''),
@@ -1715,7 +1716,7 @@ function renderRepo(t) {
       more,
     ),
     clone.status,
-    about(t),
+    ...(description ? [description] : []),
     repoMetadata(t),
     projectStats(t),
   );
