@@ -331,6 +331,8 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
               'cite-ref',
               `核对引用 ${index + 1} · ${ref.path}:${ref.line}`,
               () => {
+                const list = details.closest('details.ask-sources');
+                if (list) list.open = true;
                 details.open = true;
                 details.scrollIntoView({ block: 'nearest' });
                 details.firstChild.focus({ preventScroll: true });
@@ -344,17 +346,37 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       }
       return root;
     }
+    function sourceList(turn, sources) {
+      const list = el('details', 'ask-sources');
+      list.open = !!turn.sourcesOpen;
+      list.append(
+        el(
+          'summary',
+          '',
+          icon('ListTree', 14),
+          el('b', '', '引用文件'),
+          el('span', 'ask-sources-count', `${sources.length} 项`),
+          icon('ChevronRight', 14),
+        ),
+        div('ask-source-list', sources),
+      );
+      list.addEventListener('toggle', () => {
+        turn.sourcesOpen = list.open;
+      });
+      return list;
+    }
     function render() {
       const expanded = [...history.querySelectorAll('.citation')].map((n) => n.open);
       const rows = thread.turns.map((turn) => {
         const { question, citations, name } = turn;
         const sources = citations.map((item, i) => citation(item, i, name));
+        const sourceBlock = sources.length ? sourceList(turn, sources) : null;
         return div(
           'ask-turn',
           el('p', 'ask-question', question),
           answerNode(turn, sources),
           evidence(turn),
-          sources,
+          sourceBlock,
         );
       });
       if (thread.job) rows.push(el('p', 'ask-question', thread.job.question));

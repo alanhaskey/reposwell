@@ -1935,24 +1935,10 @@ function files(t) {
     );
   if (t.loadingDir) p.append(div('notice', icon('LoaderCircle', 14), t.loadingDir));
   if (!list.length) p.append(muted('没有可显示的文件。'));
-  if (list.length) {
-    const sorted = [...list].sort(
-      (a, b) => (b.kind === 'dir') - (a.kind === 'dir') || a.name.localeCompare(b.name),
-    );
-    const expanded = !!t.filesOpen;
-    const listId = `file-list-${t.id}`;
-    const toggle = btn(
-      'action files-toggle',
-      expanded ? '收起文件列表' : `展开文件列表（${sorted.length} 项）`,
-      () => {
-        t.filesOpen = !expanded;
-        invalidate(t);
-      },
-    );
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.setAttribute('aria-controls', listId);
-    p.append(toggle);
-    const fileList = div('file-list', sorted.map((f) =>
+  for (const f of [...list].sort(
+    (a, b) => (b.kind === 'dir') - (a.kind === 'dir') || a.name.localeCompare(b.name),
+  ))
+    p.append(
       btn(
         'path',
         f.path,
@@ -1966,13 +1952,7 @@ function files(t) {
           f.kind === 'dir' ? '›' : f.size > 1024 ? `${(f.size / 1024).toFixed(1)} KB` : `${f.size} B`,
         ),
       ),
-    ));
-    fileList.id = listId;
-    fileList.hidden = !expanded;
-    fileList.tabIndex = 0;
-    fileList.setAttribute('aria-label', '文件列表');
-    p.append(fileList);
-  }
+    );
   return p;
 }
 // File previews are independent, session-only documents. Keep the revision from
