@@ -10,6 +10,12 @@ use std::{
 
 const MAX_ARCHIVE: usize = 12 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 80 * 1024 * 1024;
+// DSH needs a working tree, not just candidate excerpts for its own code search.
+// It gets a wider download budget and its own cache key; the built-in engine's
+// interactive fallback path stays unchanged.
+const DSH_MAX_ARCHIVE: usize = 64 * 1024 * 1024;
+const DSH_MAX_EXPANDED: u64 = 128 * 1024 * 1024;
+const DSH_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_SOURCE: usize = 16 * 1024 * 1024;
 const MAX_POSTINGS: usize = 650_000;
 const MAX_TERMS: usize = 120_000;
@@ -259,9 +265,13 @@ impl Index {
             .collect()
     }
 }
-fn archive(bytes: &[u8], paths: &BTreeSet<String>) -> std::io::Result<Index> {
+fn archive_with_limit(
+    bytes: &[u8],
+    paths: &BTreeSet<String>,
+    max_expanded: u64,
+) -> std::io::Result<Index> {
     let gzip = flate2::read::GzDecoder::new(bytes);
-    let mut tar = tar::Archive::new(gzip.take(MAX_EXPANDED));
+    let mut tar = tar::Archive::new(gzip.take(max_expanded));
     let mut corpus = Corpus::default();
     for entry in tar.entries()?.take(40000) {
         let mut entry = entry?;
@@ -304,6 +314,10 @@ fn archive(bytes: &[u8], paths: &BTreeSet<String>) -> std::io::Result<Index> {
     }
     Ok(Index(Mutex::new(corpus)))
 }
+#[cfg(test)]
+fn archive(bytes: &[u8], paths: &BTreeSet<String>) -> std::io::Result<Index> {
+    archive_with_limit(bytes, paths, MAX_EXPANDED)
+}
 fn archive_url(repo: Repo<'_>, sha: &str) -> Option<reqwest::Url> {
     if repo.platform != Platform::Github || !provider::valid_sha(sha) {
         return None;
@@ -312,31 +326,49 @@ fn archive_url(repo: Repo<'_>, sha: &str) -> Option<reqwest::Url> {
         .parse()
         .ok()
 }
-async fn fetch(reader: &Reader<'_>, paths: &BTreeSet<String>) -> Option<Index> {
+async fn fetch(reader: &Reader<'_>, paths: &BTreeSet<String>, for_dsh: bool) -> Option<Index> {
     let url = archive_url(reader.repo, &reader.sha)?;
     let slot = reader.app.index_slots.clone().try_acquire_owned().ok()?;
+    let archive_limit = if for_dsh {
+        DSH_MAX_ARCHIVE
+    } else {
+        MAX_ARCHIVE
+    };
+    let timeout = if for_dsh {
+        DSH_FETCH_TIMEOUT
+    } else {
+        Duration::from_secs(8)
+    };
     // An anonymous, non-redirecting client. The API token is never sent to codeload.
     let response = reader
         .app
         .http
         .get(url)
         .header("Accept-Encoding", "identity")
-        .timeout(Duration::from_secs(8))
+        .timeout(timeout)
         .send()
         .await
         .ok()?;
     if !response.status().is_success()
         || response
             .content_length()
-            .is_some_and(|n| n > MAX_ARCHIVE as u64)
+            .is_some_and(|n| n > archive_limit as u64)
     {
         return None;
     }
-    let bytes = limited(response, MAX_ARCHIVE).await.ok()?;
+    let bytes = limited(response, archive_limit).await.ok()?;
     let paths = paths.clone();
     let index = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        archive(&bytes, &paths)
+        archive_with_limit(
+            &bytes,
+            &paths,
+            if for_dsh {
+                DSH_MAX_EXPANDED
+            } else {
+                MAX_EXPANDED
+            },
+        )
     })
     .await
     .ok()?
@@ -350,8 +382,29 @@ pub(super) async fn prepare(
     size_kb: Option<u64>,
     progress: &impl Fn(&str),
 ) -> Arc<Index> {
+    prepare_with(reader, paths, size_kb, progress, false).await
+}
+pub(super) async fn prepare_dsh(
+    reader: &Reader<'_>,
+    paths: &BTreeSet<String>,
+    progress: &impl Fn(&str),
+) -> Arc<Index> {
+    prepare_with(reader, paths, None, progress, true).await
+}
+async fn prepare_with(
+    reader: &Reader<'_>,
+    paths: &BTreeSet<String>,
+    size_kb: Option<u64>,
+    progress: &impl Fn(&str),
+    for_dsh: bool,
+) -> Arc<Index> {
     let cache = &reader.app.source_index;
-    let key = format!("{}:{}", reader.repo.id.to_ascii_lowercase(), reader.sha);
+    let key = format!(
+        "{}:{}{}",
+        reader.repo.id.to_ascii_lowercase(),
+        reader.sha,
+        if for_dsh { ":dsh" } else { "" }
+    );
     let start = Instant::now();
     if let Some(index) = cache.get(&key) {
         reader.app.db.stat("source_index_hit", 0);
@@ -366,13 +419,14 @@ pub(super) async fn prepare(
             .stat("source_index_hit", start.elapsed().as_millis() as u64);
         return index;
     }
-    let index =
-        if reader.repo.platform == Platform::Github && size_kb.is_none_or(|n| n <= 48 * 1024) {
-            progress("建立源码索引…");
-            fetch(reader, paths).await
-        } else {
-            None
-        };
+    let index = if reader.repo.platform == Platform::Github
+        && (for_dsh || size_kb.is_none_or(|n| n <= 48 * 1024))
+    {
+        progress("建立源码索引…");
+        fetch(reader, paths, for_dsh).await
+    } else {
+        None
+    };
     let metric = if index.is_some() {
         "source_index_build"
     } else {
@@ -542,5 +596,29 @@ mod tests {
             hits.len()
         );
         assert!(app.db.token_rows(1).unwrap().is_empty());
+    }
+    #[tokio::test]
+    #[ignore = "anonymous large public source snapshot, no local data or model"]
+    async fn dsh_snapshot_uses_the_larger_archive_budget() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        let cfg = Config::default();
+        let repo = Repo::parse("lightorigins/LightNav-0.5").unwrap();
+        let sha = resolve(&app, repo, &cfg, "main", None).await.unwrap();
+        let reader = Reader {
+            app: &app,
+            cfg: &cfg,
+            repo,
+            sha,
+            index: Default::default(),
+        };
+        let paths = reader.paths().await.unwrap();
+        let idx = prepare_dsh(&reader, &paths, &|_| {}).await;
+        assert!(!idx.is_empty());
+        assert!(idx.body("README.md").is_some());
+        let workspace = tempfile::tempdir().unwrap();
+        assert_eq!(
+            idx.write_snapshot(workspace.path()).unwrap(),
+            idx.0.lock().unwrap().docs.len()
+        );
     }
 }

@@ -558,7 +558,11 @@ pub async fn ask_project(
         if path.is_some() && focus.is_none() && selection.is_some() {
             return Err("当前文件不在可读的公开源码范围内，未发送选区。请移除选区后重试".into());
         }
-        reader.index = index::prepare(&reader, &paths, meta["size"].as_u64(), &progress).await;
+        reader.index = if use_dsh {
+            index::prepare_dsh(&reader, &paths, &progress).await
+        } else {
+            index::prepare(&reader, &paths, meta["size"].as_u64(), &progress).await
+        };
         let context = json!({
             "name":name,"branch":branch,"revision":reader.sha,
             "question":clean_code(question.trim()),"history":history,"path":focus,

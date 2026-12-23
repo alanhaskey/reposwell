@@ -33,7 +33,7 @@
 ### DSH 本机研究引擎
 
 - 设置项 `researchEngine` 默认 `builtin`，显式选择 `dsh` 才运行本地 DSH；`dshCommand` 可指定可执行文件，留空时依次检查环境、PATH 和 `/Applications` 中的 DSH Desktop。未找到或运行失败时不会回退并重复调用，避免双份计费；用户可切回内建引擎。
-- [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 只接受内建内存索引中的 GitHub 文本快照。它把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入。
+- [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 使用 GitHub 文本快照。它以比内建研究更宽的下载预算建立独立的源码索引缓存，再把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入。
 - 同一仓库、分支和提交的对话把 DSH 返回的 sessionId 留在本窗口内存；追问传 `--session-id`，不再重复塞入最近 6 轮。首次对话仍会把已有对话作为背景输入。结束后的 DSH session 状态留在 DSH 自己的目录，不写入 RepoSwell 重启会话。
 - 只有退出码为 0 且 `final.reason.kind` 为 `completed` 才接受回答；DSH 的 `final.text` 中只接受 `[相对路径:行]` / `[相对路径:起始行-结束行]` 形式的来源标记，服务端按内存索引核对路径、行范围和原文；有效的改成可展开引用，无法核实的标记计数会让结果降为 `partial`（没有有效引用则是 `insufficient`）。`engine: "dsh"` 和 `sessionId` 随结果返回；`research_dsh` 记录次数和耗时，结果分类仍沿用 `research_*`。DSH 的文件读取不受内建逐文件白名单约束，这是用户在设置中显式选择 DSH 后的边界。
 
@@ -46,7 +46,7 @@
 
 ### 源码索引与发布下载
 
-- `research/index.rs` 仅在提问且重新确认公开性后工作。按平台、仓库、提交 SHA 隔离，最多缓存 2 份索引，30 分钟后不再复用。GitHub 以固定提交匿名请求 codeload，不发送平台凭据、不跟随重定向。元数据超过 48 MiB、快照请求超过 8 秒或压缩包超过 12 MiB 等情形回退为逐文件读取。Gitee 直接按需索引。源码归档仅在内存顺序读取，不解包到磁盘，不执行项目代码。
+- `research/index.rs` 仅在提问且重新确认公开性后工作。按平台、仓库、提交 SHA 隔离，最多缓存 2 份索引，30 分钟后不再复用。GitHub 以固定提交匿名请求 codeload，不发送平台凭据、不跟随重定向。内建引擎在元数据超过 48 MiB、快照请求超过 8 秒或压缩包超过 12 MiB 等情形回退为逐文件读取；DSH 使用单独的缓存键（`<repo>:<sha>:dsh`）与预算：忽略 48 MiB 元数据门槛，源码包上限 64 MiB、解包上限 128 MiB、请求超时 60 秒。Gitee 直接按需索引。源码归档仅在内存顺序读取，不解包到磁盘，不执行项目代码。
 - 只索引已取得目录内、通过路径过滤的普通文本，跳过软链接、二进制和 LFS 指针。安全边界为展开流 80 MiB、源码 16 MiB、最多 5,000 个文件和 65 万个词项位置。索引按标识符、驼峰和下划线分词，优先定义和低频词；命中行只参与检索，引用仍经 `research/answer.rs` 校验。`source_index_build`、`source_index_hit`、`source_index_fallback` 分别计快照构建、内存复用和按需模式，不代表答案质量。
 - `download.rs` 用独立任务 ID 关联连接、传输、校验、保存。取消与最终发布互斥，受理后丢弃网络响应及临时文件。完成以原下载命令为准，进度不能宣布成功。只在 Rust 计 `download_start` 与终态 `download`、`download_cancel`、`download_error`。0.8.1 及更早仅有成功次数，不能据此计算取消率或下载耗时。
 

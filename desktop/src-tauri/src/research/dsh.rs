@@ -153,7 +153,7 @@ fn data_base(app: &App) -> PathBuf {
 fn ensure_workspace(reader: &Reader<'_>, progress: &impl Fn(&str)) -> Result<PathBuf, String> {
     if reader.index.is_empty() {
         return Err(
-            "DSH 引擎需要可用的源码快照。Gitee、超大大仓库或快照暂不可用时请切换内建引擎".into(),
+            "DSH 引擎需要可用的源码快照：目前仅支持 GitHub（源码包上限约 64 MB）；Gitee、超大仓库或下载失败时请切换内建引擎".into(),
         );
     }
     let root = data_base(reader.app).join("dsh-workspaces");
