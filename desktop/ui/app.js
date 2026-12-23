@@ -2113,6 +2113,14 @@ function toggle(label, checked) {
   n.checked = checked;
   return { node: el('label', 'toggle', n, label), input: n };
 }
+function settingNote(title, text) {
+  return el(
+    'details',
+    'pref-note',
+    el('summary', '', icon('Info', 14), el('span', '', title)),
+    el('p', '', text),
+  );
+}
 function updateThemeButtons() {
   document.querySelectorAll('.form > .sectionhead .seg button').forEach((b, i) => {
     if (i < 3) b.classList.toggle('on', ['system', 'light', 'dark'][i] === theme);
@@ -2166,7 +2174,10 @@ function settings() {
     }
     current = key;
     if (key === 'storage' && !panels.storage)
-      panels.storage = storageSettings({ invoke, onCacheCleared: () => research.clearConversations() });
+      panels.storage = storageSettings({
+        invoke,
+        onConversationsCleared: () => research.clearConversations(),
+      });
     if (key === 'watch' && !panels.watch)
       panels.watch = notices.settings(cfg.hasToken, (on) => dirty('watch', on));
     for (const b of sections.children) {
@@ -2357,7 +2368,7 @@ function settings() {
           key.node,
           cfg.hasKey && resetKey.node,
         ),
-        el('small', '', '使用 HTTPS Chat Completions 接口。语义搜索需求和公开项目资料将发送至该接口。'),
+        settingNote('接口说明', '使用 HTTPS Chat Completions 接口。语义搜索需求和公开项目资料将发送至该接口。'),
       ),
       div(
         'pref-section',
@@ -2367,7 +2378,7 @@ function settings() {
           div('', token.node, github.node, cfg.hasToken && resetToken.node),
           div('', giteeToken.node, check.node, cfg.hasGiteeToken && resetGitee.node),
         ),
-        el('small', '', '密钥保存在 macOS 钥匙串。Star 会同步到 GitHub。'),
+        settingNote('凭据说明', '密钥保存在 macOS 钥匙串。Star 会同步到 GitHub。'),
       ),
       div(
         'pref-section',
@@ -2378,9 +2389,8 @@ function settings() {
           dshCommand.node,
           dshState,
         ),
-        el(
-          'small',
-          '',
+        settingNote(
+          'DSH 说明',
           'DSH 以 headless 只读沙箱运行，禁用 shell 与网页工具；小仓库使用完整快照，大仓库自动切换为 RepoSwell 的只读仓库工具，按需列目录、分批读取源码。目前仅支持 GitHub 公开仓库；沿用本应用的模型接口与密钥，不计入 Token 统计。',
         ),
       ),

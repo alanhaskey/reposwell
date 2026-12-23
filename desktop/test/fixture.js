@@ -544,6 +544,9 @@
         state.clearedCache = true;
         state.storage.cacheEntries = 0;
         state.storage.cacheBytes = 0;
+        return structuredClone(state.storage);
+      case 'clear_research_threads':
+        state.clearedThreads = true;
         for (const key of Object.keys(researchThreads)) delete researchThreads[key];
         sessionStorage.setItem('fixture-research-threads', JSON.stringify(researchThreads));
         threadStats();
@@ -560,6 +563,11 @@
         if (state.restoreError) throw '模拟恢复失败';
         state.restoredBackup = params.file;
         sessionStorage.setItem('fixture-restored', params.file);
+        return structuredClone(state.storage);
+      case 'delete_backup':
+        if (state.deleteBackupError) throw '模拟删除备份失败';
+        state.deletedBackup = params.file;
+        state.storage.backups = state.storage.backups.filter((b) => b.name !== params.file);
         return structuredClone(state.storage);
       case 'project_intros':
         if (state.waitIntro) await deferred('intro');

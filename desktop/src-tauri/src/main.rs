@@ -352,8 +352,10 @@ fn main() {
             clear_usage,
             storage::storage_overview,
             storage::clear_cache,
+            storage::clear_research_threads,
             storage::backup_now,
             storage::restore_backup,
+            storage::delete_backup,
             track,
             external
         ])

@@ -116,40 +116,43 @@ export function taskCenterPage({ hub }) {
   return root;
 }
 
-function storageButton(label, confirm, action, cls = 'action') {
+function storageIconButton(name, label, confirm, action, cls = 'icon') {
   let armed = false,
     timer;
   const reset = () => {
     armed = false;
     clearTimeout(timer);
     if (!button.isConnected) return;
-    button.textContent = label;
     button.title = label;
     button.setAttribute('aria-label', label);
     button.classList.remove('confirming');
   };
-  const button = btn(cls, label, async () => {
-    if (confirm && !armed) {
-      armed = true;
-      button.textContent = confirm;
-      button.title = confirm;
-      button.setAttribute('aria-label', confirm);
-      button.classList.add('confirming');
-      timer = setTimeout(reset, 5000);
-      return;
-    }
-    reset();
-    button.disabled = true;
-    try {
-      await action();
-    } finally {
-      button.disabled = false;
-    }
-  });
+  const button = btn(
+    cls,
+    label,
+    async () => {
+      if (confirm && !armed) {
+        armed = true;
+        button.title = confirm;
+        button.setAttribute('aria-label', confirm);
+        button.classList.add('confirming');
+        timer = setTimeout(reset, 5000);
+        return;
+      }
+      reset();
+      button.disabled = true;
+      try {
+        await action();
+      } finally {
+        button.disabled = false;
+      }
+    },
+    icon(name, 15),
+  );
   return button;
 }
 
-export function storageSettings({ invoke, onCacheCleared }) {
+export function storageSettings({ invoke, onConversationsCleared }) {
   const root = div('pref-section storage-settings');
   const cacheCount = el('strong', '', '—');
   const cacheBytes = el('span', 'muted', '');
@@ -161,6 +164,38 @@ export function storageSettings({ invoke, onCacheCleared }) {
   const cacheError = div('storage-error');
   const backupList = div('backup-list');
   const backupDir = el('code', 'backup-dir', '—');
+  const clearCache = storageIconButton(
+    'Trash2',
+    '清空可重建缓存',
+    '确认清空可重建缓存',
+    async () => {
+      applyStorage(await invoke('clear_cache'));
+      toast('已清空可重建缓存');
+    },
+    'icon storage-clear',
+  );
+  const clearThreads = storageIconButton(
+    'Trash2',
+    '清空问项目对话',
+    '确认清空问项目对话',
+    async () => {
+      applyStorage(await invoke('clear_research_threads'));
+      onConversationsCleared?.();
+      toast('已清空问项目对话');
+    },
+    'icon storage-clear',
+  );
+  const backupNow = storageIconButton(
+    'Archive',
+    '立即备份',
+    null,
+    async () => {
+      const next = await invoke('backup_now');
+      applyStorage(next);
+      toast(`已创建备份 ${next.file}`);
+    },
+    'icon primary',
+  );
 
   root.append(
     div(
@@ -171,31 +206,39 @@ export function storageSettings({ invoke, onCacheCleared }) {
     ),
     div(
       'storage-grid',
-      div('storage-card', muted('可重建缓存'), cacheCount, cacheBytes, cacheError),
-      div('storage-card', muted('问项目对话'), threadCount, threadBytes),
+      div(
+        'storage-card',
+        div('storage-card-head', muted('可重建缓存'), clearCache),
+        cacheCount,
+        cacheBytes,
+        cacheError,
+      ),
+      div(
+        'storage-card',
+        div('storage-card-head', muted('问项目对话'), clearThreads),
+        threadCount,
+        threadBytes,
+      ),
       div('storage-card', muted('本机数据库'), databaseBytes, muted('desktop.sqlite3')),
       div('storage-card', muted('本地备份'), backupCount, backupKeep),
     ),
-    div(
-      'storage-actions',
-      storageButton('清空缓存与对话', '确认清空缓存与对话', async () => {
-        applyStorage(await invoke('clear_cache'));
-        onCacheCleared?.();
-        toast('已清空缓存与对话');
-      }),
-      storageButton('立即备份', null, async () => {
-        const next = await invoke('backup_now');
-        applyStorage(next);
-        toast(`已创建备份 ${next.file}`);
-      }, 'primary'),
-    ),
-    div(
-      'backup-head',
-      el('strong', '', '本地备份'),
-      muted('最多保留 7 份 · 恢复前会自动备份当前数据'),
-    ),
+    div('backup-head', el('strong', '', '本地备份'), space(), backupNow),
     backupList,
-    div('backup-foot', muted('问项目对话会保留在本机，直到手动清空或这里统一清理。缓存和对话都不影响收藏、解析历史、设置和统计；备份含已保存的对话，但不含钥匙串凭据与窗口布局。'), space(), backupDir),
+    div(
+      'backup-foot',
+      el(
+        'details',
+        'pref-note storage-note',
+        el('summary', '', icon('Info', 14), el('span', '', '存储说明')),
+        div(
+          'pref-note-body',
+          el('p', '', '问项目对话会保留在本机，直到手动清空或在这里清空问项目对话。历史缓存可以重新获取。'),
+          el('p', '', '最多保留 7 份备份；恢复前会自动备份当前数据。备份含已保存的问项目对话，但不含钥匙串凭据与窗口布局，也不影响收藏、解析历史、设置和统计。'),
+        ),
+      ),
+      space(),
+      backupDir,
+    ),
   );
 
   let storage = null,
@@ -229,11 +272,30 @@ export function storageSettings({ invoke, onCacheCleared }) {
         return div(
           'backup-row',
           div('backup-main', el('strong', '', backup.name), muted(`${when} · ${size(backup.bytes)}`)),
-          storageButton('恢复', '确认恢复', async () => {
-            await invoke('restore_backup', { file: backup.name });
-            toast('已恢复备份，正在重新载入…');
-            location.reload();
-          }, 'link backup-restore'),
+          div(
+            'backup-actions',
+            storageIconButton(
+              'RotateCcw',
+              '恢复此备份',
+              '确认恢复',
+              async () => {
+                await invoke('restore_backup', { file: backup.name });
+                toast('已恢复备份，正在重新载入…');
+                location.reload();
+              },
+              'icon backup-restore',
+            ),
+            storageIconButton(
+              'Trash2',
+              '删除此备份',
+              '确认删除',
+              async () => {
+                applyStorage(await invoke('delete_backup', { file: backup.name }));
+                toast(`已删除备份 ${backup.name}`);
+              },
+              'icon backup-delete',
+            ),
+          ),
         );
       }),
     );

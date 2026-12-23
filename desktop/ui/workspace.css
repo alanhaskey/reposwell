@@ -452,6 +452,35 @@
   margin: 7px 3px;
   line-height: 1.5;
 }
+.pref-note {
+  margin: 7px 3px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.pref-note > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 4px;
+  border-radius: 6px;
+  list-style: none;
+  font-size: 12px;
+}
+.pref-note > summary::-webkit-details-marker {
+  display: none;
+}
+.pref-note[open] > summary {
+  color: var(--accent);
+}
+.pref-note > p,
+.pref-note .pref-note-body > p {
+  margin: 6px 0 0;
+  line-height: 1.55;
+}
+.pref-note .pref-note-body > p:first-child {
+  margin-top: 0;
+}
 .local-options label {
   padding: 11px 0;
 }

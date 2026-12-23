@@ -225,10 +225,17 @@ export function usagePage(invoke, cfg, settings) {
   page.preferences(cfg, false);
   let request = 0;
   function render({ events, rows }) {
-    const clear = btn('link', '清空统计', async () => {
-      if (clear.textContent !== '确认清空全部统计') {
-        clear.textContent = '确认清空全部统计';
-        clear.setAttribute('aria-label', clear.textContent);
+    const clear = small('Trash2', '清空统计', async () => {
+      if (!clear.classList.contains('confirming')) {
+        clear.classList.add('confirming');
+        clear.title = '确认清空全部统计';
+        clear.setAttribute('aria-label', clear.title);
+        setTimeout(() => {
+          if (!clear.isConnected) return;
+          clear.classList.remove('confirming');
+          clear.title = '清空统计';
+          clear.setAttribute('aria-label', '清空统计');
+        }, 5000);
         return;
       }
       clear.disabled = true;
@@ -236,9 +243,9 @@ export function usagePage(invoke, cfg, settings) {
         await invoke('clear_usage');
         await load();
       } finally {
-        clear.disabled = false;
+        if (clear.isConnected) clear.disabled = false;
       }
-    });
+    }, 'icon usage-clear');
     const entries = Object.entries(events).filter(([k]) => k !== 'tokens');
     const more = el(
       'details',

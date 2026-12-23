@@ -332,10 +332,12 @@ const fs = require('node:fs');
       await find('.usagegrid').innerText(),
       /开始下载.*取消下载.*下载失败.*源码索引命中.*源码索引构建.*源码按需读取/s,
     );
-    await click('.usage-footer .link');
+    await click('.usage-clear');
     assert.equal(await page.evaluate(() => !!fixture.cleared), false);
-    await click('.usage-footer .link');
+    assert.equal(await find('.usage-clear').getAttribute('title'), '确认清空全部统计');
+    await click('.usage-clear');
     await find('.no-usage').waitFor();
+    assert.equal(await page.evaluate(() => !!fixture.cleared), true);
     assert.equal(await find('[title="解析历史"]').count(), 1);
     await click('#nav > [title="解析历史"]');
     await find('.filter').waitFor();
@@ -1072,6 +1074,13 @@ const fs = require('node:fs');
     assert.equal((await calls('analyze'))[0].name, mirror);
     assert.equal(await countCalls('repo_star'), 0);
     await click('#nav [data-page=settings]');
+    await find('.general-prefs').waitFor();
+    assert.equal(await find('.general-prefs .pref-note').count(), 3);
+    assert.equal(await find('.general-prefs .pref-note').first().getAttribute('open'), null);
+    assert.equal(await find('.general-prefs .pref-note > p').first().isVisible(), false);
+    await click('.general-prefs .pref-note summary');
+    assert.ok(await find('.general-prefs .pref-note > p').first().isVisible());
+    await click('.general-prefs .pref-note summary');
     const gitee = page.getByLabel('Gitee Token', { exact: true });
     const connection = page.getByRole('button', { name: '验证 Gitee 连接' });
     const tokenState = find('[data-provider=gitee] .connection-state');
@@ -2028,6 +2037,7 @@ const fs = require('node:fs');
     await find('.sample-toggle[aria-pressed=true]').waitFor();
     await tab('settings');
     await find('.clear-samples').scrollIntoViewIfNeeded();
+    assert.equal(await find('.clear-samples').innerText(), '');
     await fits();
     await find('#toast').evaluate((n) => (n.hidden = true));
     await snap('research-settings');
@@ -2312,36 +2322,84 @@ const fs = require('node:fs');
     await find('.task-empty').waitFor();
 
     assert.equal(await find('.storage-grid').count(), 0);
-    assert.doesNotMatch(await find('.maintenance').innerText(), /存储与备份|本地备份|清空缓存与对话/);
+    assert.doesNotMatch(await find('.maintenance').innerText(), /存储与备份|本地备份|清空问项目对话/);
     await snap('task-center');
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
     await snap('task-center-narrow');
     await page.setViewportSize({ width: 1250, height: 840 });
+    await page.evaluate(() => {
+      const data = {
+        v: 1,
+        turns: [
+          {
+            question: '保留记录',
+            answer: '答',
+            status: 'grounded',
+            revision: 'a'.repeat(40),
+            files: [],
+            citations: [],
+            name: 'northlab/Lenskit',
+          },
+        ],
+        dshSession: null,
+        wide: false,
+      };
+      fixture.researchThreads['["northlab/lenskit","main",null]'] = data;
+      fixture.storage.researchThreads = 1;
+      fixture.storage.researchThreadBytes = JSON.stringify(data).length;
+      sessionStorage.setItem('fixture-research-threads', JSON.stringify(fixture.researchThreads));
+    });
     await click('#nav [data-page=settings]');
     await find('.general-prefs').waitFor();
     await click('.pref-tabs [data-section=storage]');
     await find('.storage-settings').waitFor();
     await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('12 项'));
     assert.match(await find('.storage-grid').innerText(), /可重建缓存.*12 项.*2\.2 MB/s);
-    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*0 条\s*0 B/);
+    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*1 条/);
+    assert.equal(await find('.storage-clear').count(), 2);
+    assert.equal(await find('.storage-clear').first().innerText(), '');
+    assert.equal(await find('.storage-note').getAttribute('open'), null);
+    assert.equal(await find('.storage-note p').first().isVisible(), false);
+    await click('.storage-note summary');
+    assert.ok(await find('.storage-note p').first().isVisible());
+    await click('.storage-note summary');
     assert.equal(await find('.backup-row').count(), 0);
     await snap('storage-settings');
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
     await snap('storage-settings-narrow');
     await page.setViewportSize({ width: 1250, height: 840 });
-    await click('[title="清空缓存与对话"]');
+    await click('[title="清空可重建缓存"]');
     assert.equal(await countCalls('clear_cache'), 0);
-    assert.equal(await find('[title="确认清空缓存与对话"]').count(), 1);
-    await click('[title="确认清空缓存与对话"]');
+    assert.equal(await find('[title="确认清空可重建缓存"]').count(), 1);
+    await click('[title="确认清空可重建缓存"]');
     await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('0 项'));
     assert.equal(await countCalls('clear_cache'), 1);
     assert.match(await find('.storage-grid').innerText(), /0 项.*0 B/s);
-    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*0 条\s*0 B/);
+    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*1 条/);
+    assert.equal(await countCalls('clear_research_threads'), 0);
+    await click('[title="清空问项目对话"]');
+    assert.equal(await find('[title="确认清空问项目对话"]').count(), 1);
+    await click('[title="确认清空问项目对话"]');
+    await page.waitForFunction(() => document.querySelector('.storage-card:nth-child(2)')?.innerText.includes('0 条'));
+    assert.equal(await countCalls('clear_research_threads'), 1);
+    assert.equal(await page.evaluate(() => Object.keys(fixture.researchThreads).length), 0);
     await click('[title="立即备份"]');
     await find('.backup-row').waitFor();
     assert.equal(await countCalls('backup_now'), 1);
+    assert.match(await find('.backup-row').innerText(), /RepoSwell-20261222-215500-001\.sqlite3/);
+    assert.equal(await page.evaluate(() => fixture.storage.backups.length), 1);
+    await click('[title="立即备份"]');
+    await page.waitForFunction(() => document.querySelectorAll('.backup-row').length === 2);
+    assert.equal(await countCalls('backup_now'), 2);
+    assert.equal(await find('.backup-delete').first().innerText(), '');
+    await click('.backup-delete');
+    assert.equal(await countCalls('delete_backup'), 0);
+    assert.equal(await find('.backup-delete').first().getAttribute('title'), '确认删除');
+    await click('.backup-delete');
+    await page.waitForFunction(() => document.querySelectorAll('.backup-row').length === 1);
+    assert.equal(await countCalls('delete_backup'), 1);
     assert.match(await find('.backup-row').innerText(), /RepoSwell-20261222-215500-001\.sqlite3/);
     assert.equal(await page.evaluate(() => fixture.storage.backups.length), 1);
     await click('.backup-restore');
@@ -2459,8 +2517,8 @@ const fs = require('node:fs');
     await page.waitForFunction(() =>
       document.querySelector('.storage-card:nth-child(2)')?.innerText.includes('1 条'),
     );
-    await click('[title="清空缓存与对话"]');
-    await click('[title="确认清空缓存与对话"]');
+    await click('[title="清空问项目对话"]');
+    await click('[title="确认清空问项目对话"]');
     await page.waitForFunction(() => Object.keys(fixture.researchThreads).length === 0);
     await tab('repo');
     await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 0);

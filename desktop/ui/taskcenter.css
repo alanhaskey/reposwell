@@ -136,6 +136,24 @@
   font-weight: 620;
   line-height: 1.25;
 }
+.storage-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.storage-card-head > .muted {
+  font-size: 12.5px;
+}
+.storage-clear {
+  width: 28px;
+  height: 28px;
+  margin: -4px -5px -4px 0;
+  color: var(--soft);
+}
+.storage-clear.confirming {
+  color: var(--warn);
+}
 .storage-error:empty {
   display: none;
 }
@@ -158,7 +176,7 @@
 .backup-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 5px 10px;
   margin-top: 4px;
 }
@@ -198,6 +216,18 @@
 .backup-restore {
   flex: none;
 }
+.backup-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.backup-actions .icon {
+  color: var(--soft);
+}
+.backup-actions .confirming {
+  color: var(--warn);
+}
 .backup-foot {
   display: flex;
   flex-wrap: wrap;
@@ -211,6 +241,10 @@
 .backup-foot > .muted {
   flex: 1 1 320px;
   font-size: 12px;
+}
+.storage-note {
+  flex: 1 1 320px;
+  margin: 0;
 }
 .backup-dir {
   max-width: 100%;

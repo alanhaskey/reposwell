@@ -192,7 +192,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     return turn.control;
   }
   function clearButton() {
-    const b = btn('link clear-samples', '清空问答样本', async () => {
+    const b = small('Trash2', '清空问答样本', async () => {
       if (mutating) return toast('正在更新样本，请稍后再试');
       if (!(await confirmSample(true)) || mutating) return;
       b.disabled = mutating = true;
@@ -206,7 +206,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         b.disabled = mutating = false;
         refreshSamples();
       }
-    });
+    }, 'icon clear-samples');
     return b;
   }
   function information() {
@@ -222,7 +222,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         el('b', '', trigger.title),
         el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给当前研究引擎（内建模型或本机 DSH）。'),
         el('p', '', '内建模式可能多次调用模型，消耗 Token，可在「Token 统计」查看；DSH 模式的用量不计入本应用的 Token 统计。'),
-        el('p', '', '问项目对话会保留在本机，关闭项目页签或重启后仍可继续，直到你点「清空对话」或「清空缓存与对话」。'),
+        el('p', '', '问项目对话会保留在本机，关闭项目页签或重启后仍可继续，直到你点「清空对话」或「清空问项目对话」。'),
         el('p', '', '仅手动标记的问答会作为改进样本保留在本机 14 天，不上传。可在设置中清空。'),
       ),
     );

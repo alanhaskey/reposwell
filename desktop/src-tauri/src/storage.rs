@@ -96,8 +96,12 @@ pub fn overview(app: &App) -> Result<Value, String> {
 
 pub fn clear_cache_impl(app: &App) -> Result<Value, String> {
     app.db.clear_cache()?;
-    app.db.clear_research_threads()?;
     app.source_index.clear();
+    overview(app)
+}
+
+pub fn clear_research_threads_impl(app: &App) -> Result<Value, String> {
+    app.db.clear_research_threads()?;
     overview(app)
 }
 
@@ -218,6 +222,14 @@ pub fn restore_backup_impl(app: &App, name: &str) -> Result<Value, String> {
     Ok(info)
 }
 
+pub fn delete_backup_impl(app: &App, name: &str) -> Result<Value, String> {
+    let path = backup_path(app, name)?;
+    fs::remove_file(&path).map_err(|_| "无法删除备份文件".to_string())?;
+    let mut info = overview(app)?;
+    info["file"] = json!(name);
+    Ok(info)
+}
+
 #[tauri::command]
 pub fn storage_overview(app: State<'_, App>) -> Result<Value, String> {
     overview(&app)
@@ -229,6 +241,11 @@ pub fn clear_cache(app: State<'_, App>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub fn clear_research_threads(app: State<'_, App>) -> Result<Value, String> {
+    clear_research_threads_impl(&app)
+}
+
+#[tauri::command]
 pub fn backup_now(app: State<'_, App>) -> Result<Value, String> {
     backup_now_impl(&app)
 }
@@ -236,6 +253,11 @@ pub fn backup_now(app: State<'_, App>) -> Result<Value, String> {
 #[tauri::command]
 pub fn restore_backup(app: State<'_, App>, file: String) -> Result<Value, String> {
     restore_backup_impl(&app, &file)
+}
+
+#[tauri::command]
+pub fn delete_backup(app: State<'_, App>, file: String) -> Result<Value, String> {
+    delete_backup_impl(&app, &file)
 }
 
 #[cfg(test)]
@@ -267,11 +289,15 @@ mod tests {
         let after = clear_cache_impl(&app).unwrap();
         assert_eq!(after["cacheEntries"], 0);
         assert_eq!(after["cacheBytes"], 0);
-        assert_eq!(after["researchThreads"], 0);
-        assert_eq!(after["researchThreadBytes"], 0);
+        assert_eq!(after["researchThreads"], 1);
+        assert!(after["researchThreadBytes"].as_u64().unwrap() > 0);
         assert!(app.db.cache("test:cache", 60).is_none());
         assert_eq!(app.db.settings()["endpoint"], "https://old.example");
         assert_eq!(app.db.library().unwrap()[0]["saved"], true);
+        let after_threads = clear_research_threads_impl(&app).unwrap();
+        assert_eq!(after_threads["researchThreads"], 0);
+        assert_eq!(after_threads["researchThreadBytes"], 0);
+        assert_eq!(app.db.settings()["endpoint"], "https://old.example");
     }
 
     #[test]
@@ -308,5 +334,14 @@ mod tests {
             overview(&app).unwrap()["backups"].as_array().unwrap().len(),
             BACKUP_KEEP
         );
+        let backups = overview(&app).unwrap();
+        let victim = backups["backups"][0]["name"].as_str().unwrap().to_owned();
+        let removed = delete_backup_impl(&app, &victim).unwrap();
+        assert_eq!(
+            removed["backups"].as_array().unwrap().len(),
+            BACKUP_KEEP - 1
+        );
+        assert!(!backup_dir(&app).join(&victim).exists());
+        assert!(delete_backup_impl(&app, "../desktop.sqlite3").is_err());
     }
 }
