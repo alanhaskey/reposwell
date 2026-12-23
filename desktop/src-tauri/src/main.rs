@@ -180,6 +180,10 @@ fn dsh_status(app: State<'_, App>) -> Value {
     research::dsh::status(&app)
 }
 #[tauri::command]
+fn codex_status(app: State<'_, App>) -> Value {
+    research::codex::status(&app)
+}
+#[tauri::command]
 fn clear_usage(app: State<'_, App>) -> Result<(), String> {
     app.db.clear_stats()
 }
@@ -317,6 +321,7 @@ fn main() {
             research::save_research_thread,
             research::delete_research_thread,
             dsh_status,
+            codex_status,
             research::samples::save_research_sample,
             research::samples::remove_research_sample,
             research::samples::clear_research_samples,

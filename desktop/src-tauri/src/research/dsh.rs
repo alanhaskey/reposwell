@@ -20,13 +20,13 @@ struct Runner {
     electron: bool,
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
+pub(super) fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let dirs = std::env::split_paths(&path);
     dirs.map(|dir| dir.join(name)).find(|path| path.is_file())
 }
 
-fn expand_path(value: &str) -> PathBuf {
+pub(super) fn expand_path(value: &str) -> PathBuf {
     if value == "~" {
         return std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -150,7 +150,10 @@ fn data_base(app: &App) -> PathBuf {
     }
 }
 
-fn ensure_workspace(reader: &Reader<'_>, progress: &impl Fn(&str)) -> Result<PathBuf, String> {
+pub(super) fn ensure_workspace(
+    reader: &Reader<'_>,
+    progress: &impl Fn(&str),
+) -> Result<PathBuf, String> {
     if reader.index.is_empty() {
         return Err(
             "DSH 引擎需要可用的源码快照：目前仅支持 GitHub（源码包上限约 64 MB）；Gitee、超大仓库或下载失败时请切换内建引擎".into(),
@@ -184,9 +187,10 @@ fn ensure_workspace(reader: &Reader<'_>, progress: &impl Fn(&str)) -> Result<Pat
 
 const DSH_SNAPSHOT_META_LIMIT_KB: u64 = 64 * 1024;
 
-struct Progressive {
-    workspace: PathBuf,
-    patch: PathBuf,
+pub(super) struct Progressive {
+    pub(super) workspace: PathBuf,
+    pub(super) patch: PathBuf,
+    pub(super) state_path: PathBuf,
 }
 
 fn progressive_workspace(reader: &Reader<'_>) -> PathBuf {
@@ -207,7 +211,7 @@ pub(super) fn prefer_progressive(reader: &Reader<'_>, size_kb: Option<u64>) -> b
             || size_kb.is_some_and(|size| size > DSH_SNAPSHOT_META_LIMIT_KB))
 }
 
-fn prepare_progressive(
+pub(super) fn prepare_progressive(
     reader: &Reader<'_>,
     paths: &BTreeSet<String>,
     lazy_tree: bool,
@@ -275,7 +279,11 @@ fn prepare_progressive(
     );
     let patch = config_dir.join(format!("repo-access-{digest}.yml"));
     std::fs::write(&patch, body).map_err(|_| "无法写入 DSH 仓库工具配置".to_string())?;
-    Ok(Progressive { workspace, patch })
+    Ok(Progressive {
+        workspace,
+        patch,
+        state_path,
+    })
 }
 
 fn restriction_patch(app: &App, model: &str) -> Result<PathBuf, String> {
@@ -392,11 +400,11 @@ fn friendly_tool(name: &str) -> &'static str {
     }
 }
 
-fn finish_response(reader: &Reader<'_>, raw: &str, session: Option<String>) -> Value {
+pub(super) fn finish_response(reader: &Reader<'_>, raw: &str, session: Option<String>) -> Value {
     finish_response_with(reader, raw, session, |path| reader.index.body(path))
 }
 
-fn finish_response_from_workspace(
+pub(super) fn finish_response_from_workspace(
     reader: &Reader<'_>,
     raw: &str,
     session: Option<String>,

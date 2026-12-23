@@ -2223,8 +2223,11 @@ function settings() {
     engineSelect.append(
       new Option('内建只读检索', 'builtin'),
       new Option('DSH 本机引擎', 'dsh'),
+      new Option('Codex 本机引擎', 'codex'),
     );
-    engineSelect.value = cfg.researchEngine === 'dsh' ? 'dsh' : 'builtin';
+    engineSelect.value = ['builtin', 'dsh', 'codex'].includes(cfg.researchEngine)
+      ? cfg.researchEngine
+      : 'builtin';
     const engine = { node: el('label', '', '问项目引擎', engineSelect), input: engineSelect };
     const dshCommand = field(
       'DSH 可执行文件',
@@ -2252,6 +2255,41 @@ function settings() {
       }
     }
     void refreshDsh();
+    const codexCommand = field(
+      'Codex 可执行文件',
+      cfg.codexCommand || '',
+      'text',
+      '留空自动查找 codex',
+    );
+    const codexState = el('small', 'dsh-state', '');
+    let codexRequest = 0;
+    async function refreshCodex() {
+      const id = ++codexRequest;
+      codexState.textContent = '正在检测 Codex…';
+      codexState.classList.remove('caution');
+      try {
+        const result = await invoke('codex_status');
+        if (id !== codexRequest) return;
+        codexState.textContent = result.available
+          ? `已检测到 ${result.label}`
+          : result.message || '未找到 Codex CLI';
+        codexState.classList.toggle('caution', !result.available);
+      } catch (e) {
+        if (id !== codexRequest) return;
+        codexState.textContent = String(e);
+        codexState.classList.add('caution');
+      }
+    }
+    void refreshCodex();
+    function syncEngineFields() {
+      const mode = engineSelect.value;
+      dshCommand.node.hidden = mode !== 'dsh';
+      dshState.hidden = mode !== 'dsh';
+      codexCommand.node.hidden = mode !== 'codex';
+      codexState.hidden = mode !== 'codex';
+    }
+    engineSelect.addEventListener('change', syncEngineFields);
+    syncEngineFields();
     const check = connection(invoke, 'gitee', cfg.hasGiteeToken, giteeToken.input, resetGitee.input);
     const github = connection(invoke, 'github', cfg.hasToken, token.input, resetToken.input);
     const save = btn('primary', '保存设置', async () => {
@@ -2267,6 +2305,7 @@ function settings() {
         metrics: metrics.input.checked,
         researchEngine: engine.input.value,
         dshCommand: dshCommand.input.value,
+        codexCommand: codexCommand.input.value,
       };
       if (resetKey.input.checked) values.key = '';
       else if (key.input.value.trim()) values.key = key.input.value.trim();
@@ -2388,10 +2427,16 @@ function settings() {
           engine.node,
           dshCommand.node,
           dshState,
+          codexCommand.node,
+          codexState,
         ),
         settingNote(
           'DSH 说明',
           'DSH 以 headless 只读沙箱运行，禁用 shell 与网页工具；小仓库使用完整快照，大仓库自动切换为 RepoSwell 的只读仓库工具，按需列目录、分批读取源码。目前仅支持 GitHub 公开仓库；沿用本应用的模型接口与密钥，不计入 Token 统计。',
+        ),
+        settingNote(
+          'Codex 说明',
+          'Codex 使用本机 Codex CLI 自己的登录、默认模型与额度，RepoSwell 不读取或保存其凭据。它以只读沙箱运行；小仓库使用完整快照，大仓库也接入 RepoSwell 的按需源码工具。目前仅支持 GitHub 公开仓库，调用不计入本应用的 Token 统计。',
         ),
       ),
       div(

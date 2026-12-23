@@ -1075,7 +1075,7 @@ const fs = require('node:fs');
     assert.equal(await countCalls('repo_star'), 0);
     await click('#nav [data-page=settings]');
     await find('.general-prefs').waitFor();
-    assert.equal(await find('.general-prefs .pref-note').count(), 3);
+    assert.equal(await find('.general-prefs .pref-note').count(), 4);
     assert.equal(await find('.general-prefs .pref-note').first().getAttribute('open'), null);
     assert.equal(await find('.general-prefs .pref-note > p').first().isVisible(), false);
     await click('.general-prefs .pref-note summary');
@@ -2422,8 +2422,8 @@ const fs = require('node:fs');
     await find('.tile').first().waitFor();
     await click('#nav [data-page=settings]');
     await find('.general-prefs').waitFor();
-    await page.getByText('已检测到 DSH Desktop').waitFor();
     await page.getByLabel('问项目引擎').selectOption('dsh');
+    await page.getByText('已检测到 DSH Desktop').waitFor();
     await page.getByLabel('DSH 可执行文件').fill('/opt/homebrew/bin/dsh');
     await click('[title="保存设置"]');
     await page.waitForFunction(
@@ -2466,6 +2466,38 @@ const fs = require('node:fs');
     await dshInput.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 1);
     assert.equal((await calls('ask_project')).at(-1).dshSession, null);
+    await fits();
+
+    // 0.14.0: Codex is another optional local engine; it keeps its own thread
+    // and does not use the app's model key or DSH session.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await click('#nav [data-page=settings]');
+    await find('.general-prefs').waitFor();
+    await page.getByLabel('问项目引擎').selectOption('codex');
+    await page.getByText('已检测到 Codex CLI').waitFor();
+    await page.getByLabel('Codex 可执行文件').fill('/opt/homebrew/bin/codex');
+    assert.equal(await page.getByLabel('DSH 可执行文件').isVisible(), false);
+    await page.evaluate(() => (fixture.hasKey = false));
+    await click('[title="保存设置"]');
+    await page.waitForFunction(
+      () =>
+        fixture.calls.filter(([key]) => key === 'save_settings').at(-1)?.[1].values
+          .researchEngine === 'codex',
+    );
+    await tab('repo');
+    await find('#research textarea').waitFor();
+    const codexInput = find('#research textarea');
+    await codexInput.fill('Codex 也会引用吗？');
+    await codexInput.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 2);
+    let codexAsks = await calls('ask_project');
+    assert.equal(codexAsks.at(-1).codexSession, null);
+    assert.equal(await find('.ask-engine').last().innerText(), 'Codex');
+    await codexInput.fill('接着解释返回值。');
+    await codexInput.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 3);
+    codexAsks = await calls('ask_project');
+    assert.equal(codexAsks.at(-1).codexSession, 'codex-fixture');
     await fits();
 
     // A repository without a description must not pass null to Element.append().
@@ -2526,7 +2558,7 @@ const fs = require('node:fs');
 
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, streamed research drafts, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, streamed research drafts, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, Codex research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

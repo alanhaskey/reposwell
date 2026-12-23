@@ -205,6 +205,9 @@ impl Store {
     pub fn dsh_command(&self) -> String {
         self.pref("dsh_command", "")
     }
+    pub fn codex_command(&self) -> String {
+        self.pref("codex_command", "")
+    }
     pub fn settings(&self) -> Value {
         let base = self.pref("endpoint", ENDPOINT);
         json!({
@@ -214,7 +217,7 @@ impl Store {
             "hasKey":self.pref("key_host","")==base, "endpoint":base,"model":self.pref("model","deepseek-flash"),
             "fast":self.pref("fast",""),"hasGiteeToken":self.pref("gitee_token","0")=="1",
             "hasToken":self.pref("token","0")=="1","metrics":self.pref("metrics","1")=="1",
-            "researchEngine":self.research_engine(),"dshCommand":self.dsh_command()
+            "researchEngine":self.research_engine(),"dshCommand":self.dsh_command(),"codexCommand":self.codex_command()
         })
     }
     pub fn local_summary(&self, name: &str) -> Option<String> {
@@ -288,7 +291,7 @@ impl Store {
             }
         }
         if let Some(engine) = v["researchEngine"].as_str() {
-            if !matches!(engine, "builtin" | "dsh") {
+            if !matches!(engine, "builtin" | "dsh" | "codex") {
                 return Err("无效的问项目引擎".into());
             }
             self.set("research_engine", engine)?;
@@ -299,6 +302,13 @@ impl Store {
                 return Err("请检查 DSH 可执行文件路径".into());
             }
             self.set("dsh_command", command)?;
+        }
+        if let Some(command) = v["codexCommand"].as_str() {
+            let command = command.trim();
+            if command.len() > 1024 || command.contains(['\n', '\r', '\0']) {
+                return Err("请检查 Codex 可执行文件路径".into());
+            }
+            self.set("codex_command", command)?;
         }
         self.set("metrics", if v["metrics"] == false { "0" } else { "1" })?;
         Ok(self.settings())

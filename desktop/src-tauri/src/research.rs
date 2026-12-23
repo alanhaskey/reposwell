@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::Config;
 
 mod answer;
+pub(super) mod codex;
 pub(super) mod dsh;
 pub(crate) mod index;
 pub(crate) mod repo_tool;
@@ -534,6 +535,7 @@ pub async fn ask_project(
     path: Option<String>,
     selection: Option<String>,
     dsh_session: Option<String>,
+    codex_session: Option<String>,
     id: u64,
 ) -> Result<Value, String> {
     let job = app.jobs.start(Kind::Research, id)?;
@@ -541,11 +543,11 @@ pub async fn ask_project(
     if question.trim().is_empty() || question.chars().count() > 4000 {
         return Err("请输入 1–4000 字的问题".into());
     }
-    let cfg = app.db.platform_config(repo.platform, true)?;
-    if cfg.key.is_empty() {
+    let engine = app.db.research_engine();
+    let cfg = app.db.platform_config(repo.platform, engine != "codex")?;
+    if engine != "codex" && cfg.key.is_empty() {
         return Err("请先在设置中填写模型密钥".into());
     }
-    let use_dsh = app.db.research_engine() == "dsh";
     let progress = |message: &str| {
         let _ = window.emit("research-progress", json!({"id":id,"message":message}));
     };
@@ -584,23 +586,10 @@ pub async fn ask_project(
             "question":clean_code(question.trim()),"history":history,"path":focus,
             "selection":clip(&clean_code(selection.as_deref().unwrap_or("")),3000)
         });
-        if use_dsh {
+        if engine == "dsh" || engine == "codex" {
             if dsh::prefer_progressive(&reader, meta["size"].as_u64()) {
                 progress("源码较大，改用按需读取…");
-                dsh::ask_progressive(
-                    &reader,
-                    &paths,
-                    lazy_tree,
-                    &context,
-                    dsh_session.as_deref(),
-                    &progress,
-                    &stream,
-                )
-                .await
-            } else {
-                reader.index = index::prepare_dsh(&reader, &paths, &progress).await;
-                if reader.index.is_empty() {
-                    progress("完整快照不可用，改用按需读取…");
+                if engine == "dsh" {
                     dsh::ask_progressive(
                         &reader,
                         &paths,
@@ -612,10 +601,58 @@ pub async fn ask_project(
                     )
                     .await
                 } else {
+                    codex::ask_progressive(
+                        &reader,
+                        &paths,
+                        lazy_tree,
+                        &context,
+                        codex_session.as_deref(),
+                        &progress,
+                        &stream,
+                    )
+                    .await
+                }
+            } else {
+                reader.index = index::prepare_dsh(&reader, &paths, &progress).await;
+                if reader.index.is_empty() {
+                    progress("完整快照不可用，改用按需读取…");
+                    if engine == "dsh" {
+                        dsh::ask_progressive(
+                            &reader,
+                            &paths,
+                            lazy_tree,
+                            &context,
+                            dsh_session.as_deref(),
+                            &progress,
+                            &stream,
+                        )
+                        .await
+                    } else {
+                        codex::ask_progressive(
+                            &reader,
+                            &paths,
+                            lazy_tree,
+                            &context,
+                            codex_session.as_deref(),
+                            &progress,
+                            &stream,
+                        )
+                        .await
+                    }
+                } else if engine == "dsh" {
                     dsh::ask(
                         &reader,
                         &context,
                         dsh_session.as_deref(),
+                        &progress,
+                        &stream,
+                    )
+                    .await
+                } else {
+                    codex::ask(
+                        &reader,
+                        &context,
+                        codex_session.as_deref(),
                         &progress,
                         &stream,
                     )
@@ -630,8 +667,10 @@ pub async fn ask_project(
     let mut result = job.run(work).await;
     let elapsed = start.elapsed().as_millis() as u64;
     app.db.stat(outcome(&result), elapsed);
-    if use_dsh {
+    if engine == "dsh" {
         app.db.stat("research_dsh", elapsed);
+    } else if engine == "codex" {
+        app.db.stat("research_codex", elapsed);
     }
     if let Ok(v) = &mut result {
         app.samples.attach(&app.db, &question, v);

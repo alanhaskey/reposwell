@@ -408,6 +408,7 @@
         if (params.values.researchEngine != null)
           state.researchEngine = params.values.researchEngine;
         if (params.values.dshCommand != null) state.dshCommand = params.values.dshCommand;
+        if (params.values.codexCommand != null) state.codexCommand = params.values.codexCommand;
         return invoke('settings');
       case 'show_about':
         return;
@@ -426,9 +427,12 @@
           endpoint: 'https://example.invalid',
           researchEngine: state.researchEngine || 'builtin',
           dshCommand: state.dshCommand || '',
+          codexCommand: state.codexCommand || '',
         };
       case 'dsh_status':
         return state.dshStatus || { available: true, label: 'DSH Desktop' };
+      case 'codex_status':
+        return state.codexStatus || { available: true, label: 'Codex CLI' };
       case 'library':
         return [...cards.values()].reverse();
       case 'bookmark':
@@ -972,6 +976,8 @@
           files: ['README.md', path, 'Sources/Clipboard.swift'],
           ...(state.researchEngine === 'dsh'
             ? { engine: 'dsh', sessionId: params.dshSession || 'session-fixture' }
+            : state.researchEngine === 'codex'
+              ? { engine: 'codex', sessionId: params.codexSession || 'codex-fixture' }
             : {}),
           answer,
           citations,

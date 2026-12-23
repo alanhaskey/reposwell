@@ -121,6 +121,20 @@ fn research_engine_settings_are_validated_and_saved() {
         .is_err());
     assert_eq!(db.settings()["researchEngine"], "dsh");
     assert_eq!(db.settings()["dshCommand"], "/opt/homebrew/bin/dsh");
+    let saved = db
+        .save(json!({
+            "model": "test",
+            "researchEngine": "codex",
+            "codexCommand": " /opt/homebrew/bin/codex ",
+        }))
+        .unwrap();
+    assert_eq!(saved["researchEngine"], "codex");
+    assert_eq!(saved["codexCommand"], "/opt/homebrew/bin/codex");
+    assert!(db
+        .save(json!({"model": "test", "codexCommand": "bad\npath"}))
+        .is_err());
+    assert_eq!(db.settings()["researchEngine"], "codex");
+    assert_eq!(db.settings()["codexCommand"], "/opt/homebrew/bin/codex");
 }
 #[test]
 fn intro_default_upgrades_old_settings_and_respects_new_opt_out() {

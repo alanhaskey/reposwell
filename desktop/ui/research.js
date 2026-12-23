@@ -33,6 +33,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const path = t.filePath || (t.pane === 'readme' ? t.language || r.readmePath || 'README.md' : null);
     return { name, branch, revision, path, key: JSON.stringify([name.toLowerCase(), branch, revision]) };
   };
+  const engineReady = () => settings().hasKey || settings().researchEngine === 'codex';
   const stored = new Map();
   let saveWarning = false;
   function restoreThread(data) {
@@ -55,6 +56,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     return {
       turns,
       dshSession: typeof data.dshSession === 'string' ? data.dshSession : null,
+      codexSession: typeof data.codexSession === 'string' ? data.codexSession : null,
       wide: data.wide === true,
     };
   }
@@ -73,6 +75,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         ...(turn.sourcesOpen ? { sourcesOpen: true } : {}),
       })),
       dshSession: thread.dshSession || null,
+      codexSession: thread.codexSession || null,
       wide: !!thread.wide,
     };
   }
@@ -220,8 +223,8 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       div(
         'popup',
         el('b', '', trigger.title),
-        el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给当前研究引擎（内建模型或本机 DSH）。'),
-        el('p', '', '内建模式可能多次调用模型，消耗 Token，可在「Token 统计」查看；DSH 模式的用量不计入本应用的 Token 统计。'),
+        el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给当前研究引擎（内建模型、本机 DSH 或 Codex）。'),
+        el('p', '', '内建模式可能多次调用模型，消耗 Token，可在「Token 统计」查看；DSH 和 Codex 的用量不计入本应用的 Token 统计，Codex 使用本机 CLI 的登录与默认模型。'),
         el('p', '', '问项目对话会保留在本机，关闭项目页签或重启后仍可继续，直到你点「清空对话」或「清空问项目对话」。'),
         el('p', '', '仅手动标记的问答会作为改进样本保留在本机 14 天，不上传。可在设置中清空。'),
       ),
@@ -241,6 +244,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
   function evidence(turn) {
     const { status, files, revision } = turn;
     const caution = status === 'partial' ? '部分有据' : status === 'insufficient' ? '证据不足' : null;
+    const engine = turn.engine === 'dsh' ? 'DSH' : turn.engine === 'codex' ? 'Codex' : null;
     const source = Object.assign(
       el(
         'span',
@@ -252,7 +256,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     );
     return div(
       'ask-meta',
-      turn.engine === 'dsh' && el('span', 'ask-engine', 'DSH'),
+      engine && el('span', 'ask-engine', engine),
       caution && el('span', 'ask-caution', caution),
       source,
       space(),
@@ -276,7 +280,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         current.selectionPath = doc.path;
         current.renderContext();
       }
-      if (settings().hasKey) current.input.focus({ preventScroll: true });
+      if (engineReady()) current.input.focus({ preventScroll: true });
     }
     save();
   }
@@ -310,6 +314,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       key: c.key,
       turns: initial?.turns || [],
       dshSession: initial?.dshSession || null,
+      codexSession: initial?.codexSession || null,
       wide: !!initial?.wide,
     };
     const input = (thread.input = el('textarea'));
@@ -328,6 +333,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       thread.turns = [];
       thread.failure = null;
       thread.dshSession = null;
+      thread.codexSession = null;
       thread.wide = false;
       forgetThread(thread);
       render();
@@ -527,7 +533,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       send.disabled = !input.value.trim();
       send.hidden = running;
       stop.hidden = !running;
-      composer.hidden = !settings().hasKey && !running;
+      composer.hidden = !engineReady() && !running;
       guide.hidden = !composer.hidden;
       progress.hidden = !running;
       if (running)
@@ -576,7 +582,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       }
     };
     async function submit(retry) {
-      if (current !== thread || thread.job || !settings().hasKey) return;
+      if (current !== thread || thread.job || !engineReady()) return;
       const question = retry?.question || input.value.trim();
       if (!question) return;
       const request = retry || {
@@ -588,6 +594,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         path: thread.selection ? thread.selectionPath : doc.path,
         selection: thread.selection || null,
         dshSession: thread.dshSession || null,
+        codexSession: thread.codexSession || null,
       };
       if (!retry) {
         input.value = '';
@@ -604,7 +611,13 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         const result = await invoke('ask_project', { ...request, id });
         if (thread.job?.id !== id) return;
         thread.turns.push({ ...result, question, name: request.name });
-        if (result.sessionId) thread.dshSession = result.sessionId;
+        if (result.engine === 'codex') {
+          thread.codexSession = result.sessionId || thread.codexSession || null;
+          thread.dshSession = null;
+        } else if (result.sessionId) {
+          thread.dshSession = result.sessionId;
+          thread.codexSession = null;
+        }
         if (thread.turns.length > 24) thread.turns.shift();
         rememberThread(thread);
       } catch (e) {
@@ -712,6 +725,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       if (!data) continue;
       thread.turns = data.turns;
       thread.dshSession = data.dshSession;
+      thread.codexSession = data.codexSession;
       thread.wide = data.wide;
       thread.render();
     }
@@ -729,6 +743,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       thread.turns = [];
       thread.failure = null;
       thread.dshSession = null;
+      thread.codexSession = null;
       thread.wide = false;
       thread.render();
     }
