@@ -22,7 +22,7 @@ const MAX_EXCERPTS: usize = 18;
 fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
-fn allowed(path: &str) -> bool {
+fn browsable_path(path: &str) -> bool {
     if path.is_empty()
         || path.len() > 512
         || path.contains(['\\', '%', '?', '#'])
@@ -41,6 +41,13 @@ fn allowed(path: &str) -> bool {
     }) {
         return false;
     }
+    true
+}
+fn allowed(path: &str) -> bool {
+    if !browsable_path(path) {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
     let file = lower.rsplit('/').next().unwrap_or("");
     if [
         "secret",
@@ -173,15 +180,19 @@ struct Reader<'a> {
     index: std::sync::Arc<index::Index>,
 }
 impl Reader<'_> {
-    async fn paths(&self) -> Result<BTreeSet<String>, String> {
-        let key = hash(&format!("research-tree:1:{}:{}", self.repo.id, self.sha));
+    async fn paths_info(&self) -> Result<(BTreeSet<String>, bool), String> {
+        let key = hash(&format!("research-tree:2:{}:{}", self.repo.id, self.sha));
         if let Some(hit) = self.app.db.cache(&key, 86400) {
-            return Ok(array(&hit)
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|p| allowed(p))
-                .map(str::to_owned)
-                .collect());
+            if let Some(rows) = hit.get("paths").and_then(Value::as_array) {
+                return Ok((
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|p| allowed(p))
+                        .map(str::to_owned)
+                        .collect(),
+                    hit["lazy"].as_bool().unwrap_or(false),
+                ));
+            }
         }
         let request = self
             .repo
@@ -206,11 +217,12 @@ impl Reader<'_> {
                 }
             }
             if !paths.is_empty() && t["truncated"] != true {
-                let _ = self.app.db.put(&key, &json!(paths));
-                return Ok(paths);
+                let _ = self.app.db.put(&key, &json!({"paths":paths,"lazy":false}));
+                return Ok((paths, false));
             }
         }
         // Oversized/truncated trees: browse a few real directories, not guessed files.
+        // The progressive DSH tools can expand this seed directory-by-directory later.
         let mut queue = std::collections::VecDeque::from([String::new()]);
         for _ in 0..12 {
             let Some(dir) = queue.pop_front() else { break };
@@ -249,7 +261,12 @@ impl Reader<'_> {
         if paths.is_empty() {
             return Err("当前版本没有可读取的公开源码或文档".into());
         }
-        Ok(paths)
+        let _ = self.app.db.put(&key, &json!({"paths":paths,"lazy":true}));
+        Ok((paths, true))
+    }
+    #[cfg(test)]
+    async fn paths(&self) -> Result<BTreeSet<String>, String> {
+        Ok(self.paths_info().await?.0)
     }
     async fn read(&self, path: &str) -> Result<String, String> {
         if !allowed(path) {
@@ -532,6 +549,9 @@ pub async fn ask_project(
     let progress = |message: &str| {
         let _ = window.emit("research-progress", json!({"id":id,"message":message}));
     };
+    let stream = |text: &str| {
+        let _ = window.emit("research-stream", json!({"id":id,"text":text}));
+    };
     let start = Instant::now();
     let work = async {
         progress("确认公开仓库与版本…");
@@ -550,7 +570,7 @@ pub async fn ask_project(
             sha,
         };
         progress("查找相关文件…");
-        let paths = reader.paths().await?;
+        let (paths, lazy_tree) = reader.paths_info().await?;
         let history = history.unwrap_or_default();
         let history = history.iter().skip(history.len().saturating_sub(6)).map(|t| {
             json!({"question":clip(&clean_code(&t.question),1000),"answer":clip(&clean_code(&t.answer),1600)})
@@ -567,8 +587,16 @@ pub async fn ask_project(
         if use_dsh {
             if dsh::prefer_progressive(&reader, meta["size"].as_u64()) {
                 progress("源码较大，改用按需读取…");
-                dsh::ask_progressive(&reader, &paths, &context, dsh_session.as_deref(), &progress)
-                    .await
+                dsh::ask_progressive(
+                    &reader,
+                    &paths,
+                    lazy_tree,
+                    &context,
+                    dsh_session.as_deref(),
+                    &progress,
+                    &stream,
+                )
+                .await
             } else {
                 reader.index = index::prepare_dsh(&reader, &paths, &progress).await;
                 if reader.index.is_empty() {
@@ -576,13 +604,22 @@ pub async fn ask_project(
                     dsh::ask_progressive(
                         &reader,
                         &paths,
+                        lazy_tree,
                         &context,
                         dsh_session.as_deref(),
                         &progress,
+                        &stream,
                     )
                     .await
                 } else {
-                    dsh::ask(&reader, &context, dsh_session.as_deref(), &progress).await
+                    dsh::ask(
+                        &reader,
+                        &context,
+                        dsh_session.as_deref(),
+                        &progress,
+                        &stream,
+                    )
+                    .await
                 }
             }
         } else {

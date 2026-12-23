@@ -892,6 +892,8 @@
       case 'ask_project': {
         const { id, name, revision, question } = params;
         state['research-progress']({ payload: { id, message: '阅读 Sources/Recognition.swift' } });
+        if (state.streamAnswer)
+          state['research-stream']?.({ payload: { id, text: '实时草稿：正在核对实现。' } });
         if (state.holdQuestion) await deferred('ask-' + id);
         if (state.failQuestion) throw '模拟研究失败';
         const sha = revision || 'a49bc12'.padEnd(40, '0');

@@ -598,9 +598,23 @@ body.research-wide .ask-thread {
 }
 .ask-wide {
   color: var(--soft);
-  font-size: 12px;
-  white-space: nowrap;
 }
 .ask-wide[aria-pressed='true'] {
   color: var(--accent);
+}
+.ask-draft {
+  margin: 4px 0 18px;
+}
+.ask-draft-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.ask-draft-text {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }

@@ -3,7 +3,7 @@
 //! starts. DSH can list paths and fetch one bounded file range at a time; it
 //! never needs a full repository snapshot.
 use super::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,6 +16,8 @@ const LIST_DEFAULT: usize = 80;
 const LIST_MAX: usize = 300;
 const SEARCH_DEFAULT: usize = 40;
 const SEARCH_MAX: usize = 120;
+const CODE_SEARCH_DEFAULT: usize = 20;
+const CODE_SEARCH_MAX: usize = 30;
 const BATCH_MAX_FILES: usize = 6;
 const BATCH_MAX_BYTES: usize = 64 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -28,41 +30,21 @@ pub(super) struct RepoAccess {
     pub(super) sha: String,
     pub(super) workspace: PathBuf,
     pub(super) paths: Vec<String>,
-}
-
-fn clean_relative(path: &str) -> Option<&str> {
-    if path.is_empty()
-        || path.len() > 512
-        || path.starts_with('/')
-        || path.contains(['\\', '\0'])
-        || path.chars().any(char::is_control)
-    {
-        return None;
-    }
-    path.split('/')
-        .all(|part| !part.is_empty() && part != "." && part != "..")
-        .then_some(path)
+    #[serde(default)]
+    pub(super) lazy: bool,
+    #[serde(default)]
+    pub(super) dirs: Vec<String>,
 }
 
 fn directory(
     paths: &BTreeSet<String>,
+    dirs: &BTreeSet<String>,
     raw: &str,
     offset: usize,
     limit: usize,
 ) -> Result<String, String> {
-    let raw = raw.trim();
-    let dir = if raw == "." {
-        ""
-    } else {
-        raw.trim_matches('/')
-    };
-    if dir == ".." || dir.starts_with("../") || dir.contains("/../") || dir.contains("//") {
-        return Err("目录路径无效".into());
-    }
-    if !dir.is_empty() && clean_relative(dir).is_none() {
-        return Err("目录路径无效".into());
-    }
-    if !dir.is_empty() && paths.contains(dir) {
+    let dir = normalize_directory(raw)?;
+    if !dir.is_empty() && paths.contains(dir.as_str()) {
         return Err(format!("{dir} 是文件，不是目录"));
     }
     let prefix = if dir.is_empty() {
@@ -85,7 +67,16 @@ fn directory(
             files.push(path.clone());
         }
     }
-    if !dir.is_empty() && directories.is_empty() && files.is_empty() {
+    for path in dirs {
+        let Some(rest) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !rest.is_empty() && !rest.contains('/') {
+            directories.insert(format!("{prefix}{rest}/"));
+        }
+    }
+    if !dir.is_empty() && directories.is_empty() && files.is_empty() && !dirs.contains(dir.as_str())
+    {
         return Err(format!("目录不存在或没有可读文件：{dir}"));
     }
     let total = directories.len() + files.len();
@@ -102,7 +93,7 @@ fn directory(
         .collect::<Vec<_>>();
     let next = (offset + entries.len() < total).then_some(offset + entries.len());
     Ok(json!({
-        "directory": if dir.is_empty() { "." } else { dir },
+        "directory": if dir.is_empty() { "." } else { &dir },
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -110,6 +101,22 @@ fn directory(
         "entries": entries,
     })
     .to_string())
+}
+
+fn normalize_directory(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    let dir = if raw == "." {
+        String::new()
+    } else {
+        raw.trim_matches('/').to_string()
+    };
+    if dir == ".." || dir.starts_with("../") || dir.contains("/../") || dir.contains("//") {
+        return Err("目录路径无效".into());
+    }
+    if !dir.is_empty() && !browsable_path(&dir) {
+        return Err("目录路径无效".into());
+    }
+    Ok(dir)
 }
 
 fn search(
@@ -207,11 +214,82 @@ fn usize_arg(args: &Value, key: &str, default: usize) -> Result<usize, String> {
     }
 }
 
+fn raw_url(repo: &str, sha: &str, path: &str) -> Result<reqwest::Url, String> {
+    let mut url = reqwest::Url::parse("https://raw.githubusercontent.com/")
+        .map_err(|_| "源码地址无效".to_string())?;
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| "源码地址无效".to_string())?;
+        segments.pop_if_empty();
+        for part in repo
+            .split('/')
+            .chain(std::iter::once(sha))
+            .chain(path.split('/'))
+        {
+            segments.push(part);
+        }
+    }
+    Ok(url)
+}
+
+async fn fetch_text(
+    client: &reqwest::Client,
+    repo: &str,
+    sha: &str,
+    path: &str,
+) -> Result<String, String> {
+    let url = raw_url(repo, sha, path)?;
+    let response = client
+        .get(url)
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+        .map_err(|_| format!("无法从 GitHub 获取 {path}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "无法从 GitHub 获取 {path}（HTTP {}）",
+            response.status().as_u16()
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_FILE as u64)
+    {
+        return Err(format!("{path} 超过单文件 1 MB 上限"));
+    }
+    let mut bytes = Vec::new();
+    let mut response = response;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| format!("读取 {path} 中断"))?
+    {
+        if bytes.len() + chunk.len() > MAX_FILE {
+            return Err(format!("{path} 超过单文件 1 MB 上限"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.contains(&0) {
+        return Err(format!("{path} 不是可读的文本文件"));
+    }
+    let body = String::from_utf8(bytes).map_err(|_| format!("{path} 不是 UTF-8 文本"))?;
+    if body.starts_with("version https://git-lfs.github.com/spec/") {
+        return Err(format!("{path} 是 Git LFS 指针，当前无法读取"));
+    }
+    Ok(clean_code(&body))
+}
+
 struct Server {
     state: RepoAccess,
     allowed: BTreeSet<String>,
+    dirs: BTreeSet<String>,
+    lazy: bool,
+    listed: HashSet<String>,
     cache: HashMap<String, String>,
     client: reqwest::Client,
+    auth: Option<String>,
+    state_path: Option<PathBuf>,
 }
 
 impl Server {
@@ -219,7 +297,7 @@ impl Server {
         let allowed = state
             .paths
             .iter()
-            .filter(|path| clean_relative(path).is_some())
+            .filter(|path| allowed(path))
             .cloned()
             .collect::<BTreeSet<_>>();
         if allowed.is_empty() {
@@ -232,7 +310,21 @@ impl Server {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "无法初始化源码读取客户端".to_string())?;
+        let dirs = state
+            .dirs
+            .iter()
+            .filter(|path| browsable_path(path))
+            .cloned()
+            .collect();
+        let auth = std::env::var("REPOSWELL_GITHUB_AUTH")
+            .ok()
+            .filter(|token| !token.trim().is_empty());
         Ok(Self {
+            lazy: state.lazy,
+            dirs,
+            listed: HashSet::new(),
+            auth,
+            state_path: None,
             state,
             allowed,
             cache: HashMap::new(),
@@ -271,12 +363,25 @@ impl Server {
                 }
             },
             {
+                "name": "search_code",
+                "description": "按内容查找候选源码文件（GitHub 代码搜索，需要设置 GitHub Token）。搜索针对默认分支，已保留当前提交可读取的候选；结果不是证据，需用 read_file 在固定提交中核实。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "要搜索的代码关键词或符号，例如 VNRecognizeTextRequest。"},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": CODE_SEARCH_MAX, "description": "最多返回多少条候选路径；默认 20。"}
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            },
+            {
                 "name": "read_file",
                 "description": "读取这个提交中的一段纯文本源码或文档。返回真实行号；大文件用 start_line / line_count 分段读取。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "list_directory 或 search_paths 返回的仓库相对路径。"},
+                        "path": {"type": "string", "description": "list_directory、search_paths 或 search_code 返回的仓库相对路径。"},
                         "start_line": {"type": "integer", "minimum": 1, "description": "起始行号，1-based；默认 1。"},
                         "line_count": {"type": "integer", "minimum": 1, "maximum": READ_MAX_LINES, "description": "最多读取多少行；默认 200。"}
                     },
@@ -313,14 +418,18 @@ impl Server {
         ])
     }
 
-    fn list_paths(&self, args: &Value) -> Result<String, String> {
-        let dir = args.get("path").and_then(Value::as_str).unwrap_or("");
+    async fn list_paths(&mut self, args: &Value) -> Result<String, String> {
+        let raw = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let dir = normalize_directory(raw)?;
         let offset = usize_arg(args, "offset", 0)?;
         let limit = usize_arg(args, "limit", LIST_DEFAULT)?.min(LIST_MAX);
         if limit == 0 {
             return Err("limit 必须大于 0".into());
         }
-        directory(&self.allowed, dir, offset, limit)
+        if self.lazy && (dir.is_empty() || !self.allowed.contains(&dir)) {
+            self.fetch_directory(&dir).await?;
+        }
+        directory(&self.allowed, &self.dirs, &dir, offset, limit)
     }
 
     fn find_paths(&self, args: &Value) -> Result<String, String> {
@@ -336,6 +445,177 @@ impl Server {
         search(&self.allowed, query, offset, limit)
     }
 
+    fn save_state(&self) {
+        let Some(path) = &self.state_path else {
+            return;
+        };
+        let mut state = self.state.clone();
+        state.paths = self.allowed.iter().cloned().collect();
+        state.dirs = self.dirs.iter().cloned().collect();
+        if let Ok(encoded) = serde_json::to_vec(&state) {
+            let _ = std::fs::write(path, encoded);
+        }
+    }
+
+    fn contents_url(&self, dir: &str) -> Result<reqwest::Url, String> {
+        let mut url = reqwest::Url::parse("https://api.github.com/repos/")
+            .map_err(|_| "GitHub 地址无效".to_string())?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| "GitHub 地址无效".to_string())?;
+            segments.pop_if_empty();
+            segments.extend(self.state.repo.split('/'));
+            segments.push("contents");
+            for part in dir.split('/').filter(|part| !part.is_empty()) {
+                segments.push(part);
+            }
+        }
+        url.query_pairs_mut().append_pair("ref", &self.state.sha);
+        Ok(url)
+    }
+
+    async fn github_json(&self, url: reqwest::Url) -> Result<Value, String> {
+        let mut request = self
+            .client
+            .get(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(auth) = &self.auth {
+            request = request.bearer_auth(auth);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| "无法连接 GitHub 目录接口".to_string())?;
+        let status = response.status();
+        let value = response.json::<Value>().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let message = value["message"].as_str().unwrap_or("").trim();
+            return Err(if message.is_empty() {
+                format!("GitHub 目录接口请求失败（HTTP {}）", status.as_u16())
+            } else {
+                format!(
+                    "GitHub 目录接口请求失败（HTTP {}）：{}",
+                    status.as_u16(),
+                    clip(message, 200)
+                )
+            });
+        }
+        Ok(value)
+    }
+
+    async fn fetch_directory(&mut self, dir: &str) -> Result<(), String> {
+        if !self.lazy || self.listed.contains(dir) {
+            return Ok(());
+        }
+        let url = self.contents_url(dir)?;
+        let value = self.github_json(url).await?;
+        let rows = value
+            .as_array()
+            .ok_or_else(|| format!("不是目录：{}", if dir.is_empty() { "." } else { dir }))?;
+        for row in rows {
+            let kind = row["type"].as_str().unwrap_or("");
+            let path = row["path"].as_str().unwrap_or("");
+            if kind == "dir" && browsable_path(path) {
+                self.dirs.insert(path.to_owned());
+            } else if kind == "file"
+                && allowed(path)
+                && row["size"].as_u64().unwrap_or(0) <= MAX_FILE as u64
+            {
+                self.allowed.insert(path.to_owned());
+            }
+        }
+        self.listed.insert(dir.to_owned());
+        if !dir.is_empty() {
+            self.dirs.insert(dir.to_owned());
+        }
+        self.save_state();
+        Ok(())
+    }
+
+    async fn allow_search_path(&mut self, path: &str) -> bool {
+        if !allowed(path) {
+            return false;
+        }
+        if self.allowed.contains(path) {
+            return true;
+        }
+        if !self.lazy {
+            return false;
+        }
+        let Ok(url) = raw_url(&self.state.repo, &self.state.sha, path) else {
+            return false;
+        };
+        match self.client.head(url).send().await {
+            Ok(response)
+                if response.status().is_success()
+                    && response
+                        .content_length()
+                        .is_none_or(|size| size <= MAX_FILE as u64) =>
+            {
+                self.allowed.insert(path.to_owned());
+                self.save_state();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    async fn search_code(&mut self, args: &Value) -> Result<String, String> {
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if query.is_empty() || query.chars().count() > 240 {
+            return Err("query 必须是 1–240 字的内容检索词".into());
+        }
+        if self.auth.is_none() {
+            return Err(
+                "按内容搜索需要 GitHub 授权：请在设置中填写 GitHub Token 后重试；也可先用 search_paths 按路径查找"
+                    .into(),
+            );
+        }
+        let limit = usize_arg(args, "limit", CODE_SEARCH_DEFAULT)?.min(CODE_SEARCH_MAX);
+        if limit == 0 {
+            return Err("limit 必须大于 0".into());
+        }
+        let mut url = reqwest::Url::parse("https://api.github.com/search/code")
+            .map_err(|_| "GitHub 搜索地址无效".to_string())?;
+        url.query_pairs_mut()
+            .append_pair("q", &format!("{query} repo:{}", self.state.repo))
+            .append_pair("per_page", &limit.to_string());
+        let value = self.github_json(url).await.map_err(|error| {
+            if error.contains("HTTP 401") {
+                "GitHub 授权无效，无法进行内容搜索；请在设置中检查 GitHub Token".to_string()
+            } else {
+                error
+            }
+        })?;
+        let mut paths = Vec::new();
+        for item in array(&value["items"]) {
+            let path = text(item, "path");
+            if !allowed(&path) || paths.contains(&path) {
+                continue;
+            }
+            if self.allow_search_path(&path).await {
+                paths.push(path);
+            }
+        }
+        Ok(json!({
+            "query": query,
+            "total": value["total_count"].as_u64().unwrap_or(paths.len() as u64),
+            "paths": paths,
+            "source": "GitHub code search · 默认分支候选",
+            "incomplete": value["incomplete_results"].as_bool().unwrap_or(false),
+            "hint": "这是按正文搜索的候选路径，不是证据；搜索来自默认分支，已仅保留这个提交可读取的路径。请用 read_file 读取固定提交并核对引用。"
+        })
+        .to_string())
+    }
+
     async fn load_text(&mut self, path: &str) -> Result<String, String> {
         if let Some(text) = self.cache.get(path) {
             return Ok(text.clone());
@@ -345,62 +625,12 @@ impl Server {
             self.cache.insert(path.to_owned(), text.clone());
             return Ok(text);
         }
-        let mut url = reqwest::Url::parse("https://raw.githubusercontent.com/")
-            .map_err(|_| "源码地址无效".to_string())?;
-        {
-            let mut segments = url
-                .path_segments_mut()
-                .map_err(|_| "源码地址无效".to_string())?;
-            segments.pop_if_empty();
-            for part in self
-                .state
-                .repo
-                .split('/')
-                .chain(std::iter::once(self.state.sha.as_str()))
-                .chain(path.split('/'))
-            {
-                segments.push(part);
-            }
-        }
-        let response = self
-            .client
-            .get(url)
-            .header("Accept-Encoding", "identity")
-            .send()
-            .await
-            .map_err(|_| format!("无法从 GitHub 获取 {path}"))?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "无法从 GitHub 获取 {path}（HTTP {}）",
-                response.status().as_u16()
-            ));
-        }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_FILE as u64)
-        {
-            return Err(format!("{path} 超过单文件 1 MB 上限"));
-        }
-        let mut bytes = Vec::new();
-        let mut response = response;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| format!("读取 {path} 中断"))?
-        {
-            if bytes.len() + chunk.len() > MAX_FILE {
-                return Err(format!("{path} 超过单文件 1 MB 上限"));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        if bytes.contains(&0) {
-            return Err(format!("{path} 不是可读的文本文件"));
-        }
-        let body = String::from_utf8(bytes).map_err(|_| format!("{path} 不是 UTF-8 文本"))?;
-        if body.starts_with("version https://git-lfs.github.com/spec/") {
-            return Err(format!("{path} 是 Git LFS 指针，当前无法读取"));
-        }
-        let body = clean_code(&body);
+        let body = fetch_text(&self.client, &self.state.repo, &self.state.sha, path).await?;
+        self.store_text(path, body)
+    }
+
+    fn store_text(&mut self, path: &str, body: String) -> Result<String, String> {
+        let destination = self.state.workspace.join(path);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|_| "无法写入按需源码缓存".to_string())?;
         }
@@ -408,6 +638,32 @@ impl Server {
             .map_err(|_| "无法写入按需源码缓存".to_string())?;
         self.cache.insert(path.to_owned(), body.clone());
         Ok(body)
+    }
+
+    async fn prefetch_files(&mut self, paths: &[String]) {
+        let mut queued = HashSet::new();
+        let mut tasks = tokio::task::JoinSet::new();
+        for path in paths {
+            if !self.allowed.contains(path) || !queued.insert(path.clone()) {
+                continue;
+            }
+            if self.cache.contains_key(path) || self.state.workspace.join(path).is_file() {
+                continue;
+            }
+            let client = self.client.clone();
+            let repo = self.state.repo.clone();
+            let sha = self.state.sha.clone();
+            let path = path.clone();
+            tasks.spawn(async move {
+                let result = fetch_text(&client, &repo, &sha, &path).await;
+                (path, result)
+            });
+        }
+        while let Some(done) = tasks.join_next().await {
+            if let Ok((path, Ok(body))) = done {
+                let _ = self.store_text(&path, body);
+            }
+        }
     }
 
     async fn read_file(&mut self, args: &Value) -> Result<String, String> {
@@ -438,6 +694,12 @@ impl Server {
         if files.len() > BATCH_MAX_FILES {
             return Err(format!("一次最多批量读取 {BATCH_MAX_FILES} 个文件"));
         }
+        let paths = files
+            .iter()
+            .filter_map(|item| item.get("path").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        self.prefetch_files(&paths).await;
         let mut out = String::new();
         let mut pending = Vec::new();
         let mut full = false;
@@ -487,7 +749,7 @@ impl Server {
                     "protocolVersion": request["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "reposwell-repo", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "RepoSwell 只读 GitHub 仓库工具。工作区不会预载源码；请先 list_directory 查看目录、用 search_paths 找路径，再用 read_file 按行段读取；相关小文件可用 read_files 批量读取。不要假设未读取的文件内容。"
+                    "instructions": "RepoSwell 只读 GitHub 仓库工具。工作区不会预载源码；请先 list_directory 查看目录、用 search_paths 找路径，或用 search_code 按内容找候选（需要 GitHub Token，默认分支候选），再用 read_file 按行段读取；相关小文件可用 read_files 并行批量读取。不要假设未读取的文件内容。"
                 }
             })),
             "ping" => Some(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
@@ -502,8 +764,9 @@ impl Server {
                     .cloned()
                     .unwrap_or(Value::Null);
                 let result = match name {
-                    "list_directory" => self.list_paths(&args),
+                    "list_directory" => self.list_paths(&args).await,
                     "search_paths" => self.find_paths(&args),
+                    "search_code" => self.search_code(&args).await,
                     "read_file" => self.read_file(&args).await,
                     "read_files" => self.read_files(&args).await,
                     _ => Err(format!("未知的 RepoSwell 工具：{name}")),
@@ -530,7 +793,7 @@ impl Server {
     }
 }
 
-fn serve(state: RepoAccess) {
+fn serve(state: RepoAccess, state_path: PathBuf) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -545,6 +808,7 @@ fn serve(state: RepoAccess) {
             return;
         }
     };
+    server.state_path = Some(state_path);
     let stdin = std::io::stdin();
     let mut stdout = std::io::BufWriter::new(std::io::stdout());
     for line in stdin.lock().lines() {
@@ -592,7 +856,7 @@ pub(crate) fn serve_if_requested() -> bool {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<RepoAccess>(&bytes).ok());
     match state {
-        Some(state) => serve(state),
+        Some(state) => serve(state, Path::new(path).to_path_buf()),
         None => eprintln!("reposwell repo tool: invalid state file"),
     }
     true
@@ -618,21 +882,41 @@ mod tests {
     #[test]
     fn directory_listing_is_bounded_and_parent_safe() {
         let paths = paths();
-        let root = directory(&paths, "", 0, 20).unwrap();
+        let dirs = BTreeSet::new();
+        let root = directory(&paths, &dirs, "", 0, 20).unwrap();
         let root: Value = serde_json::from_str(&root).unwrap();
         assert_eq!(root["total"], 3);
         assert_eq!(root["entries"][0]["path"], "docs/");
         assert_eq!(root["entries"][1]["path"], "src/");
         assert_eq!(root["entries"][2]["path"], "README.md");
-        let dotted: Value = serde_json::from_str(&directory(&paths, ".", 0, 20).unwrap()).unwrap();
+        let dotted: Value =
+            serde_json::from_str(&directory(&paths, &dirs, ".", 0, 20).unwrap()).unwrap();
         assert_eq!(dotted["directory"], ".");
         assert_eq!(dotted["total"], 3);
-        let src: Value = serde_json::from_str(&directory(&paths, "src", 0, 1).unwrap()).unwrap();
+        let src: Value =
+            serde_json::from_str(&directory(&paths, &dirs, "src", 0, 1).unwrap()).unwrap();
         assert_eq!(src["total"], 3);
         assert_eq!(src["entries"][0]["path"], "src/deep/");
         assert_eq!(src["next_offset"], 1);
-        assert!(directory(&paths, "../outside", 0, 20).is_err());
-        assert!(directory(&paths, "src/main.rs", 0, 20).is_err());
+        assert!(directory(&paths, &dirs, "../outside", 0, 20).is_err());
+        assert!(directory(&paths, &dirs, "src/main.rs", 0, 20).is_err());
+    }
+
+    #[test]
+    fn lazy_directory_keeps_known_empty_directories_visible() {
+        let paths = BTreeSet::new();
+        let dirs = BTreeSet::from(["empty".to_string(), "empty/inner".to_string()]);
+        let root: Value =
+            serde_json::from_str(&directory(&paths, &dirs, "", 0, 20).unwrap()).unwrap();
+        assert_eq!(root["total"], 1);
+        assert_eq!(root["entries"][0]["path"], "empty/");
+        let nested: Value =
+            serde_json::from_str(&directory(&paths, &dirs, "empty", 0, 20).unwrap()).unwrap();
+        assert_eq!(nested["total"], 1);
+        assert_eq!(nested["entries"][0]["path"], "empty/inner/");
+        let inner: Value =
+            serde_json::from_str(&directory(&paths, &dirs, "empty/inner", 0, 20).unwrap()).unwrap();
+        assert_eq!(inner["total"], 0);
     }
 
     #[test]
@@ -676,9 +960,12 @@ mod tests {
             sha: "0123456789012345678901234567890123456789".into(),
             workspace: dir.path().to_path_buf(),
             paths: paths().into_iter().collect(),
+            lazy: false,
+            dirs: Vec::new(),
         };
         let runtime = Runtime::new().unwrap();
         let mut server = Server::new(state).unwrap();
+        server.auth = None;
         let initialize = runtime
             .block_on(server.handle(&json!({
                 "jsonrpc":"2.0","id":1,"method":"initialize",
@@ -697,7 +984,13 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             names,
-            ["list_directory", "search_paths", "read_file", "read_files"]
+            [
+                "list_directory",
+                "search_paths",
+                "search_code",
+                "read_file",
+                "read_files"
+            ]
         );
         let empty = runtime
             .block_on(server.handle(&json!({
@@ -710,6 +1003,17 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("不能为空"));
+        let refused = runtime
+            .block_on(server.handle(&json!({
+                "jsonrpc":"2.0","id":3,"method":"tools/call",
+                "params":{"name":"search_code","arguments":{"query":"fn main"}}
+            })))
+            .unwrap();
+        assert_eq!(refused["result"]["isError"], true);
+        assert!(refused["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("GitHub 授权"));
         let batched = runtime
             .block_on(server.handle(&json!({
                 "jsonrpc":"2.0","id":4,"method":"tools/call",

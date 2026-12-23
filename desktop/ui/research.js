@@ -333,11 +333,11 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       render();
       sync();
     });
-    const wide = btn('link ask-wide', '全宽显示', () => {
+    const wide = small('Maximize2', '全宽显示问项目', () => {
       thread.wide = !thread.wide;
       rememberThread(thread);
       sync();
-    });
+    }, 'icon ask-wide');
     const guide = btn('action', '配置模型', configure);
     const pathLabel = el('span', 'ask-path');
     const composer = div('ask-composer', input, div('line', contextBar, space(), stop, send));
@@ -459,7 +459,17 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
           sourceBlock,
         );
       });
-      if (thread.job) rows.push(el('p', 'ask-question', thread.job.question));
+      if (thread.job) {
+        rows.push(el('p', 'ask-question', thread.job.question));
+        if (thread.job.draft)
+          rows.push(
+            div(
+              'ask-draft',
+              div('ask-draft-label', icon('LoaderCircle', 14), el('span', '', '实时预览 · 尚未核验')),
+              div('ask-draft-text', thread.job.draft),
+            ),
+          );
+      }
       if (thread.failure) {
         const { request, error } = thread.failure;
         rows.push(
@@ -505,7 +515,11 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     function update() {
       const running = !!thread.job;
       const wideTitle = thread.wide ? '返回项目页分栏' : '全宽显示问项目';
-      wide.textContent = thread.wide ? '返回分栏' : '全宽显示';
+      const wideIcon = thread.wide ? 'Minimize2' : 'Maximize2';
+      if (wide.dataset.icon !== wideIcon) {
+        wide.replaceChildren(icon(wideIcon));
+        wide.dataset.icon = wideIcon;
+      }
       wide.title = wideTitle;
       wide.setAttribute('aria-label', wideTitle);
       wide.setAttribute('aria-pressed', String(!!thread.wide));
@@ -582,7 +596,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       }
       const id = nextId();
       thread.failure = null;
-      thread.job = { id, request, question, message: '正在定位相关源码…' };
+      thread.job = { id, request, question, message: '正在定位相关源码…', draft: '' };
       jobs.set(id, thread);
       render();
       taskCenter.changed();
@@ -667,6 +681,13 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       taskCenter.changed();
     }
   }
+  function stream({ id, text }) {
+    const thread = jobs.get(id);
+    if (!thread || thread.job?.id !== id || typeof text !== 'string' || !text) return;
+    const draft = `${thread.job.draft || ''}${text}`;
+    thread.job.draft = draft.length > 20000 ? draft.slice(-20000) : draft;
+    thread.render();
+  }
   function release(t, tabs) {
     const name = (t.repoId || t.name).toLowerCase();
     if (tabs.some((other) => (other.repoId || other.name).toLowerCase() === name)) return;
@@ -715,5 +736,15 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     sync();
   }
   void loadStoredThreads();
-  return { sync, toggle, open, progress, release, clearButton, refreshSamples, clearConversations };
+  return {
+    sync,
+    toggle,
+    open,
+    progress,
+    stream,
+    release,
+    clearButton,
+    refreshSamples,
+    clearConversations,
+  };
 }

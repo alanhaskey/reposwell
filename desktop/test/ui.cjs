@@ -1848,9 +1848,13 @@ const fs = require('node:fs');
     await page.evaluate(() => {
       fixture.holdQuestion = true;
       fixture.manyCitations = true;
+      fixture.streamAnswer = true;
     });
     await ask('截图里的文字是怎么识别的？会上传图片吗？');
     await find('.ask-progress').waitFor();
+    await find('.ask-draft').waitFor();
+    assert.match(await find('.ask-draft').innerText(), /实时预览.*实时草稿/s);
+    await snap('research-stream');
     await fits();
     await snap('research-progress');
     const firstAsk = (await calls('ask_project'))[0];
@@ -1867,6 +1871,8 @@ const fs = require('node:fs');
     assert.ok(await find('.home').isVisible());
     await tab('repo');
     await find('.ask-answer').waitFor();
+    assert.equal(await find('.ask-draft').count(), 0);
+    await page.evaluate(() => (fixture.streamAnswer = false));
     assert.equal(await find('.ask-sources').getAttribute('open'), null);
     assert.equal(await find('.ask-sources-count').innerText(), '20 项');
     assert.equal(await find('.ask-source-list').isVisible(), false);
@@ -1891,6 +1897,9 @@ const fs = require('node:fs');
     const researchWidth = await page.evaluate(
       () => document.querySelector('#research').getBoundingClientRect().width,
     );
+    assert.equal(await find('.ask-wide').innerText(), '');
+    assert.equal(await find('.ask-wide svg').count(), 1);
+    assert.equal(await find('.ask-wide').getAttribute('aria-label'), '全宽显示问项目');
     await click('[title="全宽显示问项目"]');
     assert.equal(await page.evaluate(() => document.body.classList.contains('research-wide')), true);
     assert.ok(await find('#scroll').isHidden());
@@ -2459,7 +2468,7 @@ const fs = require('node:fs');
 
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, streamed research drafts, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

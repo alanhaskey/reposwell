@@ -42,7 +42,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 | `src-tauri/src/main.rs`、`menu.rs`、`about.m` | Tauri 命令、菜单和原生关于面板 |
 | `opening.rs`、`jobs.rs`、`research.rs`、`research/` | 同项目并发合并、前后台调度、任务取消、公开源码定位与引用验证 |
 | `research/dsh.rs` | 可选 DSH headless 引擎、只读快照与引用复核 |
-| `research/repo_tool.rs` | 大仓库的只读 MCP 工具：列目录、搜索路径、按行或批量读取固定提交源码 |
+| `research/repo_tool.rs` | 大仓库的只读 MCP 工具：列目录、按路径/内容搜索、按行或并发批量读取固定提交源码、Contents 懒加载 |
 | `ui/session.js`、`ui/reading.js`、`ui/research.js` | 工作区恢复、渐进式双语阅读、问项目侧栏 |
 | `src-tauri/src/clone_repo.rs`、`clone_repo/`、`ui/cloning.js` | 目录选择器、Git 子进程、进度解析与克隆任务列表 |
 | `provider.rs`（作者公开仓库与克隆来源）、`github.rs`、`github/stars.rs`、`gitee.rs`、`account.rs` | 平台和项目标识、联合搜索、标星同步、仓库数据、账号验证 |

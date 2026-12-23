@@ -2542,6 +2542,7 @@ async function boot() {
   await window.__TAURI__.event.listen('workspace-action', ({ payload }) => workspaceAction(payload));
   const { listen } = window.__TAURI__.event;
   await listen('research-progress', ({ payload }) => research.progress(payload));
+  await listen('research-stream', ({ payload }) => research.stream(payload));
   await listen('translation-progress', ({ payload }) => reading.progress(payload));
   await listen('repo-preview', ({ payload }) => receive(payload));
   await listen('repo-profile', ({ payload }) => receive({ ...payload, stage: 'profile' }));
