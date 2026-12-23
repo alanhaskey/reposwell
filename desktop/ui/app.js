@@ -335,7 +335,6 @@ function setupChrome() {
     shortcut('saved'),
     shortcut('stars'),
     shortcut('history'),
-    shortcut('tasks'),
     space(),
     shortcut('usage'),
     small('SunMoon', '切换深浅色', toggleTheme),
@@ -343,10 +342,13 @@ function setupChrome() {
   );
   const tabMenu = menu('', 'ChevronDown', []);
   tabMenu.classList.add('tab-menu');
+  const taskToggle = small('Activity', '任务中心', () => go('tasks'), 'icon task-toggle');
+  taskToggle.setAttribute('aria-pressed', 'false');
   $('#toolbar').append(
     small('Search', '搜索 · ⌘K', () => finder.focus(), 'icon quick'),
     tabMenu,
     research.toggle,
+    taskToggle,
     notices.bell,
     clones.toggle,
   );
@@ -358,6 +360,9 @@ function chrome() {
     item.setAttribute('aria-current', on ? 'page' : 'false');
   }
   notices.bell.classList.toggle('active', page === 'inbox');
+  const taskToggle = $('#toolbar .task-toggle');
+  taskToggle?.classList.toggle('active', page === 'tasks');
+  taskToggle?.setAttribute('aria-pressed', String(page === 'tasks'));
   drawTabs();
   finder?.update();
 }
