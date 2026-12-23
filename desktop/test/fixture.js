@@ -316,6 +316,19 @@
     backupDir: '/Users/fixture/Library/Application Support/local.ga.github-assistant/backups',
     backups: [],
   };
+  let researchThreads = {};
+  try {
+    researchThreads = JSON.parse(sessionStorage.getItem('fixture-research-threads') || '{}');
+  } catch {}
+  state.researchThreads = researchThreads;
+  function threadStats() {
+    state.storage.researchThreads = Object.keys(researchThreads).length;
+    state.storage.researchThreadBytes = Object.values(researchThreads).reduce(
+      (total, data) => total + JSON.stringify(data).length,
+      0,
+    );
+  }
+  threadStats();
   const invoke = async (cmd, params = {}) => {
     calls.push([cmd, params]);
     switch (cmd) {
@@ -531,6 +544,9 @@
         state.clearedCache = true;
         state.storage.cacheEntries = 0;
         state.storage.cacheBytes = 0;
+        for (const key of Object.keys(researchThreads)) delete researchThreads[key];
+        sessionStorage.setItem('fixture-research-threads', JSON.stringify(researchThreads));
+        threadStats();
         return structuredClone(state.storage);
       case 'backup_now': {
         if (state.backupError) throw '模拟备份失败';
@@ -959,6 +975,18 @@
         return;
       case 'cancel_research':
       case 'translation_control':
+        return;
+      case 'research_threads':
+        return Object.entries(researchThreads).map(([key, data]) => ({ key, data: structuredClone(data) }));
+      case 'save_research_thread':
+        researchThreads[params.key] = structuredClone(params.data);
+        sessionStorage.setItem('fixture-research-threads', JSON.stringify(researchThreads));
+        threadStats();
+        return;
+      case 'delete_research_thread':
+        delete researchThreads[params.key];
+        sessionStorage.setItem('fixture-research-threads', JSON.stringify(researchThreads));
+        threadStats();
         return;
       case 'translate_selection':
         return { text: '在本机识别屏幕上的文字。' };

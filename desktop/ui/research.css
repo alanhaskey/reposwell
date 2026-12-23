@@ -583,3 +583,24 @@
     font-size: 11.5px;
   }
 }
+body.research-wide #scroll {
+  display: none;
+}
+body.research-wide #research {
+  width: auto;
+  flex: 1;
+  border-left: 0;
+}
+body.research-wide .ask-thread {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+}
+.ask-wide {
+  color: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ask-wide[aria-pressed='true'] {
+  color: var(--accent);
+}

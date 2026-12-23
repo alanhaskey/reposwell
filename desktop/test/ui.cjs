@@ -1888,6 +1888,21 @@ const fs = require('node:fs');
     await setY('#scroll', 0);
     await fits();
     await snap('research');
+    const researchWidth = await page.evaluate(
+      () => document.querySelector('#research').getBoundingClientRect().width,
+    );
+    await click('[title="全宽显示问项目"]');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('research-wide')), true);
+    assert.ok(await find('#scroll').isHidden());
+    const wideResearchWidth = await page.evaluate(
+      () => document.querySelector('#research').getBoundingClientRect().width,
+    );
+    assert.ok(wideResearchWidth > researchWidth + 300);
+    await fits();
+    await snap('research-wide');
+    await click('[title="返回项目页分栏"]');
+    assert.equal(await page.evaluate(() => document.body.classList.contains('research-wide')), false);
+    assert.ok(await find('#scroll').isVisible());
     const flag = find('.sample-toggle').first();
     assert.equal(await countCalls('save_research_sample'), 0);
     assert.equal(await flag.getAttribute('aria-pressed'), 'false');
@@ -2288,7 +2303,7 @@ const fs = require('node:fs');
     await find('.task-empty').waitFor();
 
     assert.equal(await find('.storage-grid').count(), 0);
-    assert.doesNotMatch(await find('.maintenance').innerText(), /存储与备份|本地备份|清空可重建缓存/);
+    assert.doesNotMatch(await find('.maintenance').innerText(), /存储与备份|本地备份|清空缓存与对话/);
     await snap('task-center');
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
@@ -2300,19 +2315,21 @@ const fs = require('node:fs');
     await find('.storage-settings').waitFor();
     await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('12 项'));
     assert.match(await find('.storage-grid').innerText(), /可重建缓存.*12 项.*2\.2 MB/s);
+    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*0 条\s*0 B/);
     assert.equal(await find('.backup-row').count(), 0);
     await snap('storage-settings');
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
     await snap('storage-settings-narrow');
     await page.setViewportSize({ width: 1250, height: 840 });
-    await click('[title="清空可重建缓存"]');
+    await click('[title="清空缓存与对话"]');
     assert.equal(await countCalls('clear_cache'), 0);
-    assert.equal(await find('[title="确认清空缓存"]').count(), 1);
-    await click('[title="确认清空缓存"]');
+    assert.equal(await find('[title="确认清空缓存与对话"]').count(), 1);
+    await click('[title="确认清空缓存与对话"]');
     await page.waitForFunction(() => document.querySelector('.storage-grid')?.innerText.includes('0 项'));
     assert.equal(await countCalls('clear_cache'), 1);
     assert.match(await find('.storage-grid').innerText(), /0 项.*0 B/s);
+    assert.match(await find('.storage-card').nth(1).innerText(), /问项目对话\s*0 条\s*0 B/);
     await click('[title="立即备份"]');
     await find('.backup-row').waitFor();
     assert.equal(await countCalls('backup_now'), 1);
@@ -2393,9 +2410,56 @@ const fs = require('node:fs');
     assert.equal(await find('.repo-about').count(), 0);
     assert.doesNotMatch(await find('.surface.repository').innerText(), /\bnull\b/i);
 
+    // 0.11.0: project conversations survive tab close, reload and the dialog's
+    // explicit deletion. The storage switch can clear all conversations too.
+    await page.evaluate(() => {
+      localStorage.removeItem('session');
+      sessionStorage.removeItem('fixture-research-threads');
+    });
+    await page.goto('https://desktop.invalid/index.html?persist');
+    await find('.tile').first().waitFor();
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    await click('.ask-toggle');
+    const persistedInput = find('#research textarea');
+    await persistedInput.fill('关闭页签后还记得吗？');
+    await persistedInput.press('Enter');
+    await find('.ask-answer').waitFor();
+    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'save_research_thread'));
+    await press('Meta+w');
+    await press('Meta+Shift+t');
+    await find('.repo-head h1').waitFor();
+    await find('.ask-answer').waitFor();
+    assert.match(await find('.ask-question').last().innerText(), /关闭页签后还记得吗/);
+    await page.reload();
+    await find('.ask-answer').waitFor();
+    assert.match(await find('.ask-question').last().innerText(), /关闭页签后还记得吗/);
+    await click('[title="清空对话"]');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 0);
+    await page.waitForFunction(() => Object.keys(fixture.researchThreads).length === 0);
+    const clearInput = find('#research textarea');
+    await clearInput.fill('创建可清理的会话');
+    await clearInput.press('Enter');
+    await find('.ask-answer').waitFor();
+    await page.waitForFunction(() => Object.keys(fixture.researchThreads).length === 1);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await click('#nav [data-page=settings]');
+    await find('.general-prefs').waitFor();
+    await click('.pref-tabs [data-section=storage]');
+    await find('.storage-settings').waitFor();
+    await page.waitForFunction(() =>
+      document.querySelector('.storage-card:nth-child(2)')?.innerText.includes('1 条'),
+    );
+    await click('[title="清空缓存与对话"]');
+    await click('[title="确认清空缓存与对话"]');
+    await page.waitForFunction(() => Object.keys(fixture.researchThreads).length === 0);
+    await tab('repo');
+    await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 0);
+    await fits();
+
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
+      'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, missing description, saved/starred local search, large collections, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',
     );
   } finally {
     await browser.close();

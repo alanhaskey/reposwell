@@ -601,6 +601,22 @@ pub async fn ask_project(
     }
     result
 }
+
+#[tauri::command]
+pub fn research_threads(app: State<'_, App>) -> Result<Vec<Value>, String> {
+    app.db.research_threads()
+}
+
+#[tauri::command]
+pub fn save_research_thread(app: State<'_, App>, key: String, data: Value) -> Result<(), String> {
+    app.db.save_research_thread(&key, &data)
+}
+
+#[tauri::command]
+pub fn delete_research_thread(app: State<'_, App>, key: String) -> Result<(), String> {
+    app.db.delete_research_thread(&key)
+}
+
 async fn resolve(
     app: &App,
     repo: Repo<'_>,

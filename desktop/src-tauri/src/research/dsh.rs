@@ -326,7 +326,7 @@ fn build_prompt(context: &Value, has_session: bool, progressive: bool) -> String
     prompt.push_str(text(context, "question"));
     if progressive {
         prompt.push_str(
-            "\n\n源码访问：先调用 mcp__reposwell__list_directory（根目录传空字符串或 .）查看目录，需要时用 mcp__reposwell__search_paths 查找候选路径，再用 mcp__reposwell__read_file 读取。文件很大时用 start_line 和 line_count 分段读取；工具会返回真实行号。不要假设未读取文件的内容。请根据问题按需分批读取，不要尝试读取整个仓库。",
+            "\n\n源码访问：先调用 mcp__reposwell__list_directory（根目录传空字符串或 .）查看目录，需要时用 mcp__reposwell__search_paths 查找候选路径，再用 mcp__reposwell__read_file 读取。文件很大时用 start_line 和 line_count 分段读取；工具会返回真实行号。需要一起查看几个相关小文件时，可用 mcp__reposwell__read_files 一次批量读取（最多 6 个，总返回约 64 KiB；未展开的再逐个 read_file）。不要假设未读取文件的内容。请根据问题按需分批读取，不要尝试读取整个仓库。",
         );
     }
     prompt.push_str(

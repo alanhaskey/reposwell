@@ -16,6 +16,8 @@ const LIST_DEFAULT: usize = 80;
 const LIST_MAX: usize = 300;
 const SEARCH_DEFAULT: usize = 40;
 const SEARCH_MAX: usize = 120;
+const BATCH_MAX_FILES: usize = 6;
+const BATCH_MAX_BYTES: usize = 64 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) const TOOL_FLAG: &str = "--reposwell-repo-tool";
@@ -281,6 +283,32 @@ impl Server {
                     "required": ["path"],
                     "additionalProperties": false
                 }
+            },
+            {
+                "name": "read_files",
+                "description": "一次批量读取 1–6 个文件的行段。适合一起查看 README、清单和相关小文件；总返回约 64 KiB，未展开的项请单独用 read_file。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "files": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": BATCH_MAX_FILES,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "path": {"type": "string", "description": "仓库相对路径。"},
+                                    "start_line": {"type": "integer", "minimum": 1, "description": "起始行号，1-based；默认 1。"},
+                                    "line_count": {"type": "integer", "minimum": 1, "maximum": READ_MAX_LINES, "description": "最多读取多少行；默认 200。"}
+                                },
+                                "required": ["path"],
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "required": ["files"],
+                    "additionalProperties": false
+                }
             }
         ])
     }
@@ -399,6 +427,55 @@ impl Server {
         read_window(path, &text, start, count)
     }
 
+    async fn read_files(&mut self, args: &Value) -> Result<String, String> {
+        let files = args
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "缺少 files 数组".to_string())?;
+        if files.is_empty() {
+            return Err("files 不能为空".into());
+        }
+        if files.len() > BATCH_MAX_FILES {
+            return Err(format!("一次最多批量读取 {BATCH_MAX_FILES} 个文件"));
+        }
+        let mut out = String::new();
+        let mut pending = Vec::new();
+        let mut full = false;
+        for item in files {
+            let path = item
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string();
+            if full {
+                pending.push(path);
+                continue;
+            }
+            match self.read_file(item).await {
+                Ok(text) => {
+                    if !out.is_empty() && out.len() + text.len() > BATCH_MAX_BYTES {
+                        pending.push(path);
+                        full = true;
+                    } else {
+                        out.push_str(&text);
+                        out.push_str("\n\n");
+                        if out.len() >= BATCH_MAX_BYTES {
+                            full = true;
+                        }
+                    }
+                }
+                Err(error) => out.push_str(&format!("{path} · 读取失败：{error}\n\n")),
+            }
+        }
+        if !pending.is_empty() {
+            out.push_str(&format!(
+                "批量返回已达约 64 KiB 上限，以下文件未展开：{}。请逐个用 read_file 读取。",
+                pending.join("、")
+            ));
+        }
+        Ok(out)
+    }
+
     async fn handle(&mut self, request: &Value) -> Option<Value> {
         let id = request.get("id")?.clone();
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -410,7 +487,7 @@ impl Server {
                     "protocolVersion": request["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "reposwell-repo", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "RepoSwell 只读 GitHub 仓库工具。工作区不会预载源码；请先 list_directory 查看目录、用 search_paths 找路径，再用 read_file 按行段读取，不要假设未读取的文件内容。"
+                    "instructions": "RepoSwell 只读 GitHub 仓库工具。工作区不会预载源码；请先 list_directory 查看目录、用 search_paths 找路径，再用 read_file 按行段读取；相关小文件可用 read_files 批量读取。不要假设未读取的文件内容。"
                 }
             })),
             "ping" => Some(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
@@ -428,6 +505,7 @@ impl Server {
                     "list_directory" => self.list_paths(&args),
                     "search_paths" => self.find_paths(&args),
                     "read_file" => self.read_file(&args).await,
+                    "read_files" => self.read_files(&args).await,
                     _ => Err(format!("未知的 RepoSwell 工具：{name}")),
                 };
                 let (text, is_error) = match result {
@@ -587,9 +665,12 @@ mod tests {
     }
 
     #[test]
-    fn mcp_handshake_lists_the_three_tools() {
+    fn mcp_handshake_lists_the_read_tools_and_reads_a_batch() {
         use tokio::runtime::Runtime;
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("README.md"), "hello\nworld\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
         let state = RepoAccess {
             repo: "demo/editor".into(),
             sha: "0123456789012345678901234567890123456789".into(),
@@ -614,6 +695,30 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(names, ["list_directory", "search_paths", "read_file"]);
+        assert_eq!(
+            names,
+            ["list_directory", "search_paths", "read_file", "read_files"]
+        );
+        let empty = runtime
+            .block_on(server.handle(&json!({
+                "jsonrpc":"2.0","id":3,"method":"tools/call",
+                "params":{"name":"read_files","arguments":{"files":[]}}
+            })))
+            .unwrap();
+        assert_eq!(empty["result"]["isError"], true);
+        assert!(empty["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("不能为空"));
+        let batched = runtime
+            .block_on(server.handle(&json!({
+                "jsonrpc":"2.0","id":4,"method":"tools/call",
+                "params":{"name":"read_files","arguments":{"files":[{"path":"README.md"},{"path":"src/main.rs"}]}}
+            })))
+            .unwrap();
+        assert_eq!(batched["result"]["isError"], false);
+        let text = batched["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("README.md · 第 1–2 行"));
+        assert!(text.contains("src/main.rs · 第 1–1 行"));
     }
 }

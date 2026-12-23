@@ -149,10 +149,12 @@ function storageButton(label, confirm, action, cls = 'action') {
   return button;
 }
 
-export function storageSettings({ invoke }) {
+export function storageSettings({ invoke, onCacheCleared }) {
   const root = div('pref-section storage-settings');
   const cacheCount = el('strong', '', '—');
   const cacheBytes = el('span', 'muted', '');
+  const threadCount = el('strong', '', '—');
+  const threadBytes = el('span', 'muted', '');
   const databaseBytes = el('strong', '', '—');
   const backupCount = el('strong', '', '—');
   const backupKeep = el('span', 'muted', '');
@@ -170,14 +172,16 @@ export function storageSettings({ invoke }) {
     div(
       'storage-grid',
       div('storage-card', muted('可重建缓存'), cacheCount, cacheBytes, cacheError),
+      div('storage-card', muted('问项目对话'), threadCount, threadBytes),
       div('storage-card', muted('本机数据库'), databaseBytes, muted('desktop.sqlite3')),
       div('storage-card', muted('本地备份'), backupCount, backupKeep),
     ),
     div(
       'storage-actions',
-      storageButton('清空可重建缓存', '确认清空缓存', async () => {
+      storageButton('清空缓存与对话', '确认清空缓存与对话', async () => {
         applyStorage(await invoke('clear_cache'));
-        toast('已清空可重建缓存');
+        onCacheCleared?.();
+        toast('已清空缓存与对话');
       }),
       storageButton('立即备份', null, async () => {
         const next = await invoke('backup_now');
@@ -191,7 +195,7 @@ export function storageSettings({ invoke }) {
       muted('最多保留 7 份 · 恢复前会自动备份当前数据'),
     ),
     backupList,
-    div('backup-foot', muted('缓存只含可重新获取或生成的资料，不影响收藏、解析历史、设置和统计。备份不含钥匙串凭据与窗口布局。'), space(), backupDir),
+    div('backup-foot', muted('问项目对话会保留在本机，直到手动清空或这里统一清理。缓存和对话都不影响收藏、解析历史、设置和统计；备份含已保存的对话，但不含钥匙串凭据与窗口布局。'), space(), backupDir),
   );
 
   let storage = null,
@@ -200,6 +204,8 @@ export function storageSettings({ invoke }) {
     storage = next;
     cacheCount.textContent = `${storage.cacheEntries} 项`;
     cacheBytes.textContent = size(storage.cacheBytes);
+    threadCount.textContent = `${storage.researchThreads ?? 0} 条`;
+    threadBytes.textContent = size(storage.researchThreadBytes ?? 0);
     databaseBytes.textContent = size(storage.databaseBytes);
     backupCount.textContent = `${storage.backups.length} 份`;
     backupKeep.textContent = `最多保留 ${storage.backupKeep} 份`;

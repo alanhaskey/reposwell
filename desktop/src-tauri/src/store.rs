@@ -1,6 +1,7 @@
 use super::*;
 mod notices;
 mod samples;
+mod threads;
 use rusqlite::{params, Connection, OptionalExtension};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
@@ -66,6 +67,7 @@ impl Store {
         c.execute("DELETE FROM stats WHERE event='compare'", [])?;
         notices::migrate(&c)?;
         samples::migrate(&c)?;
+        threads::migrate(&c)?;
         Ok(Self(Mutex::new(c), Mutex::new(0), path.to_path_buf()))
     }
     pub fn database_path(&self) -> &Path {
@@ -104,6 +106,9 @@ impl Store {
         .map_err(|_| "无法恢复本地备份".to_string())?;
         c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=4000;")
             .map_err(sql)?;
+        notices::migrate(&c).map_err(sql)?;
+        samples::migrate(&c).map_err(sql)?;
+        threads::migrate(&c).map_err(sql)?;
         Ok(())
     }
     fn pref(&self, key: &str, default: &str) -> String {

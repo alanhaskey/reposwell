@@ -33,6 +33,69 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const path = t.filePath || (t.pane === 'readme' ? t.language || r.readmePath || 'README.md' : null);
     return { name, branch, revision, path, key: JSON.stringify([name.toLowerCase(), branch, revision]) };
   };
+  const stored = new Map();
+  let saveWarning = false;
+  function restoreThread(data) {
+    if (!data || typeof data !== 'object' || !Array.isArray(data.turns)) return null;
+    const turns = [];
+    for (const row of data.turns.slice(-24)) {
+      if (!row || typeof row.question !== 'string' || typeof row.answer !== 'string') continue;
+      turns.push({
+        question: row.question,
+        answer: row.answer,
+        status: typeof row.status === 'string' ? row.status : 'grounded',
+        revision: typeof row.revision === 'string' ? row.revision : '',
+        files: Array.isArray(row.files) ? row.files.filter((value) => typeof value === 'string') : [],
+        citations: Array.isArray(row.citations) ? row.citations : [],
+        name: typeof row.name === 'string' ? row.name : '',
+        ...(typeof row.engine === 'string' ? { engine: row.engine } : {}),
+        ...(row.sourcesOpen === true ? { sourcesOpen: true } : {}),
+      });
+    }
+    return {
+      turns,
+      dshSession: typeof data.dshSession === 'string' ? data.dshSession : null,
+      wide: data.wide === true,
+    };
+  }
+  function threadData(thread) {
+    return {
+      v: 1,
+      turns: thread.turns.map((turn) => ({
+        question: turn.question,
+        answer: turn.answer,
+        status: turn.status,
+        revision: turn.revision,
+        files: turn.files,
+        citations: turn.citations,
+        name: turn.name,
+        ...(turn.engine ? { engine: turn.engine } : {}),
+        ...(turn.sourcesOpen ? { sourcesOpen: true } : {}),
+      })),
+      dshSession: thread.dshSession || null,
+      wide: !!thread.wide,
+    };
+  }
+  function rememberThread(thread) {
+    if (!thread.key) return;
+    const data = threadData(thread);
+    stored.set(thread.key, data);
+    thread.writes = (thread.writes || Promise.resolve())
+      .then(() => invoke('save_research_thread', { key: thread.key, data }))
+      .catch(() => {
+        if (!saveWarning) {
+          saveWarning = true;
+          toast('无法保存问项目对话');
+        }
+      });
+  }
+  function forgetThread(thread) {
+    if (!thread.key) return;
+    stored.delete(thread.key);
+    thread.writes = (thread.writes || Promise.resolve())
+      .then(() => invoke('delete_research_thread', { key: thread.key }))
+      .catch(() => toast('无法删除本机对话'));
+  }
   let current, doc;
   let confirmed = false,
     mutating = false;
@@ -159,6 +222,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         el('b', '', trigger.title),
         el('p', '', '提问时，问题、近期对话、选区和必要的公开源码片段会发送给当前研究引擎（内建模型或本机 DSH）。'),
         el('p', '', '内建模式可能多次调用模型，消耗 Token，可在「Token 统计」查看；DSH 模式的用量不计入本应用的 Token 统计。'),
+        el('p', '', '问项目对话会保留在本机，关闭项目页签或重启后仍可继续，直到你点「清空对话」或「清空缓存与对话」。'),
         el('p', '', '仅手动标记的问答会作为改进样本保留在本机 14 天，不上传。可在设置中清空。'),
       ),
     );
@@ -240,8 +304,14 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     );
     return details;
   }
-  function conversation(c) {
-    const thread = { turns: [] };
+  function conversation(c, saved) {
+    const initial = restoreThread(saved);
+    const thread = {
+      key: c.key,
+      turns: initial?.turns || [],
+      dshSession: initial?.dshSession || null,
+      wide: !!initial?.wide,
+    };
     const input = (thread.input = el('textarea'));
     input.setAttribute('aria-label', '项目问题');
     input.maxLength = 4000;
@@ -258,7 +328,15 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       thread.turns = [];
       thread.failure = null;
       thread.dshSession = null;
+      thread.wide = false;
+      forgetThread(thread);
       render();
+      sync();
+    });
+    const wide = btn('link ask-wide', '全宽显示', () => {
+      thread.wide = !thread.wide;
+      rememberThread(thread);
+      sync();
     });
     const guide = btn('action', '配置模型', configure);
     const pathLabel = el('span', 'ask-path');
@@ -273,6 +351,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         el('b', '', '问项目'),
         info,
         space(),
+        wide,
         clear,
         small('X', '收起问项目', () => open(false)),
       ),
@@ -362,6 +441,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
       );
       list.addEventListener('toggle', () => {
         turn.sourcesOpen = list.open;
+        rememberThread(thread);
       });
       return list;
     }
@@ -424,6 +504,11 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     }
     function update() {
       const running = !!thread.job;
+      const wideTitle = thread.wide ? '返回项目页分栏' : '全宽显示问项目';
+      wide.textContent = thread.wide ? '返回分栏' : '全宽显示';
+      wide.title = wideTitle;
+      wide.setAttribute('aria-label', wideTitle);
+      wide.setAttribute('aria-pressed', String(!!thread.wide));
       clear.disabled = running || (!thread.turns.length && !thread.failure);
       send.disabled = !input.value.trim();
       send.hidden = running;
@@ -507,6 +592,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
         thread.turns.push({ ...result, question, name: request.name });
         if (result.sessionId) thread.dshSession = result.sessionId;
         if (thread.turns.length > 24) thread.turns.shift();
+        rememberThread(thread);
       } catch (e) {
         if (thread.job?.id === id) thread.failure = { request, error: String(e) };
       } finally {
@@ -547,7 +633,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     toggle.setAttribute('aria-expanded', String(visible));
     let next;
     if (visible) {
-      if (!threads.has(doc.key)) threads.set(doc.key, conversation(doc));
+      if (!threads.has(doc.key)) threads.set(doc.key, conversation(doc, stored.get(doc.key)));
       next = threads.get(doc.key);
     }
     if (next !== current) {
@@ -557,6 +643,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     }
     panel.hidden = !visible;
     document.body.classList.toggle('inquiring', visible);
+    document.body.classList.toggle('research-wide', !!(visible && current?.wide));
     syncFinder();
     if (current) {
       if (!current.root.isConnected) current.mount();
@@ -584,10 +671,49 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const name = (t.repoId || t.name).toLowerCase();
     if (tabs.some((other) => (other.repoId || other.name).toLowerCase() === name)) return;
     for (const [key, thread] of threads)
-      if (JSON.parse(key)[0] === name) {
-        if (thread.job) void cancel(thread);
-        threads.delete(key);
-      }
+      if (JSON.parse(key)[0] === name && thread.job) void cancel(thread);
   }
-  return { sync, toggle, open, progress, release, clearButton, refreshSamples };
+  async function loadStoredThreads() {
+    try {
+      const rows = await invoke('research_threads');
+      if (Array.isArray(rows))
+        for (const row of rows) {
+          if (!row || typeof row.key !== 'string') continue;
+          const data = restoreThread(row.data);
+          if (data) stored.set(row.key, data);
+        }
+    } catch {
+      return;
+    }
+    for (const [key, thread] of threads) {
+      if (thread.turns.length || thread.job || thread.failure) continue;
+      const data = restoreThread(stored.get(key));
+      if (!data) continue;
+      thread.turns = data.turns;
+      thread.dshSession = data.dshSession;
+      thread.wide = data.wide;
+      thread.render();
+    }
+    sync();
+  }
+  function clearConversations() {
+    stored.clear();
+    for (const thread of threads.values()) {
+      if (thread.job) {
+        const job = thread.job;
+        jobs.delete(job.id);
+        thread.job = null;
+        void invoke('cancel_research', { id: job.id }).catch(() => {});
+      }
+      thread.turns = [];
+      thread.failure = null;
+      thread.dshSession = null;
+      thread.wide = false;
+      thread.render();
+    }
+    taskCenter.changed();
+    sync();
+  }
+  void loadStoredThreads();
+  return { sync, toggle, open, progress, release, clearButton, refreshSamples, clearConversations };
 }

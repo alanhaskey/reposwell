@@ -81,10 +81,13 @@ fn database_bytes(app: &App) -> u64 {
 
 pub fn overview(app: &App) -> Result<Value, String> {
     let (cache_entries, cache_bytes) = app.db.cache_summary()?;
+    let (thread_entries, thread_bytes) = app.db.research_thread_summary()?;
     Ok(json!({
         "databaseBytes":database_bytes(app),
         "cacheEntries":cache_entries,
         "cacheBytes":cache_bytes,
+        "researchThreads":thread_entries,
+        "researchThreadBytes":thread_bytes,
         "backupKeep":BACKUP_KEEP,
         "backupDir":backup_dir(app).to_string_lossy(),
         "backups":list_backups(app)?,
@@ -93,6 +96,7 @@ pub fn overview(app: &App) -> Result<Value, String> {
 
 pub fn clear_cache_impl(app: &App) -> Result<Value, String> {
     app.db.clear_cache()?;
+    app.db.clear_research_threads()?;
     app.source_index.clear();
     overview(app)
 }
@@ -252,12 +256,19 @@ mod tests {
         app.db.bookmark("demo/cut", true).unwrap();
         app.db.set("endpoint", "https://old.example").unwrap();
         app.db.put("test:cache", &json!({"ok":true})).unwrap();
+        app.db
+            .save_research_thread("demo", &json!({"turns":[{"question":"q"}]}))
+            .unwrap();
         let before = overview(&app).unwrap();
         assert_eq!(before["cacheEntries"], 1);
         assert!(before["cacheBytes"].as_u64().unwrap() > 0);
+        assert_eq!(before["researchThreads"], 1);
+        assert!(before["researchThreadBytes"].as_u64().unwrap() > 0);
         let after = clear_cache_impl(&app).unwrap();
         assert_eq!(after["cacheEntries"], 0);
         assert_eq!(after["cacheBytes"], 0);
+        assert_eq!(after["researchThreads"], 0);
+        assert_eq!(after["researchThreadBytes"], 0);
         assert!(app.db.cache("test:cache", 60).is_none());
         assert_eq!(app.db.settings()["endpoint"], "https://old.example");
         assert_eq!(app.db.library().unwrap()[0]["saved"], true);

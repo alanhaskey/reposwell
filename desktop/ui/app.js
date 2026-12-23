@@ -2166,7 +2166,7 @@ function settings() {
     }
     current = key;
     if (key === 'storage' && !panels.storage)
-      panels.storage = storageSettings({ invoke });
+      panels.storage = storageSettings({ invoke, onCacheCleared: () => research.clearConversations() });
     if (key === 'watch' && !panels.watch)
       panels.watch = notices.settings(cfg.hasToken, (on) => dirty('watch', on));
     for (const b of sections.children) {
