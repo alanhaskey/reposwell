@@ -118,7 +118,8 @@ export function createSearch({ invoke, track, target, openRepo, findTab, go, con
     reveal();
     const name = target(q, scope);
     if (name) {
-      if (current()) input.value = current().q;
+      // A pasted repository URL is still the user's editable draft. Opening
+      // the result must not snap the field back to the previous search.
       openRepo(name);
       return;
     }
