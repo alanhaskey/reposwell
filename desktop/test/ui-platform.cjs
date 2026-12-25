@@ -93,6 +93,7 @@ async function runMac(browser) {
   const calls = (name) => page.evaluate((key) => fixture.calls.filter(([cmd]) => cmd === key).length, name);
 
   assert.equal(await page.evaluate(() => document.documentElement.dataset.os), 'macos');
+  assert.equal(await find('#window-controls').isVisible(), false);
   assert.equal(
     await page.evaluate(() => getComputedStyle(document.querySelector('.brand')).paddingLeft),
     '96px',
@@ -195,6 +196,27 @@ async function runNonMac(browser, os) {
   );
   assert.equal(await find('.key-focus').getAttribute('title'), '聚焦搜索 · Ctrl+K');
   assert.equal(await find('.key-focus').innerText(), 'Ctrl+K');
+  if (os === 'windows') {
+    assert.equal(await find('#window-controls').isVisible(), true);
+    assert.deepEqual(
+      await find('#window-controls button').evaluateAll((nodes) => nodes.map((n) => n.title)),
+      ['最小化', '最大化', '关闭'],
+    );
+    await click('.window-min');
+    await click('.window-max');
+    await page.waitForFunction(() => document.querySelector('.window-max')?.title === '还原');
+    assert.deepEqual(await page.evaluate(() => [...fixture.windowCalls]), [
+      'minimize',
+      'toggle-maximize',
+    ]);
+    await click('.window-max');
+    await page.waitForFunction(() => document.querySelector('.window-max')?.title === '最大化');
+    await click('.window-close');
+    assert.equal((await page.evaluate(() => fixture.windowCalls)).at(-1), 'close');
+  } else {
+    assert.equal(await find('#window-controls').isVisible(), false);
+    assert.equal(await find('.window-control').count(), 0);
+  }
   assert.deepEqual(await find('#results .hint').allInnerTexts(), [
     'Ctrl+K\n聚焦搜索',
     'Ctrl+Enter\n后台打开所选项目',
@@ -454,7 +476,7 @@ async function runNonMac(browser, os) {
     await runMac(browser);
     for (const os of ['windows', 'linux']) await runNonMac(browser, os);
     console.log(
-      'PASS: platform UI (macOS default regression; Windows/Linux Control shortcuts, no macOS copy, traffic-light insets, media Ctrl+W, notifications/credentials/download copy, safe print view + afterprint cleanup, 880x580 fit)',
+      'PASS: platform UI (macOS default regression; Windows/Linux Control shortcuts, no macOS copy, traffic-light insets, media Ctrl+W, notifications/credentials/download copy, Windows custom window controls, safe print view + afterprint cleanup, 880x580 fit)',
     );
   } finally {
     await browser.close();

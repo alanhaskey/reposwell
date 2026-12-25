@@ -329,7 +329,7 @@ async function scenarioDownload(browser) {
   assert.equal(await find('.update-job').count(), 0);
 
   const guide = await find('.update-guidance').innerText();
-  assert.match(guide, /打开安装包后请先退出 RepoSwell 完成更新/);
+  assert.match(guide, /先退出 RepoSwell，再打开 DMG 完成更新/);
   assert.match(guide, /DMG/);
   assert.doesNotMatch(guide, /自动安装|静默安装|自动退出|已签名/);
   await find('.update-open').click();
@@ -494,8 +494,7 @@ async function scenarioWindowsTaskCenter(browser) {
   await find('.update-download').click();
   await find('.update-downloaded').waitFor();
   const guide = await find('.update-guidance').innerText();
-  assert.match(guide, /Windows：运行安装程序并按向导操作/);
-  assert.match(guide, /打开安装包后请先退出 RepoSwell 完成更新/);
+  assert.match(guide, /先退出 RepoSwell，再运行安装程序完成更新/);
   assert.doesNotMatch(guide, /DMG|AppImage|deb/);
   assert.doesNotMatch(await find('.update-panel').innerText(), /macOS|钥匙串/);
   await assertNoGlyphs(page);
@@ -516,9 +515,8 @@ async function scenarioLinux(browser) {
   await find('.update-download').click();
   await find('.update-downloaded').waitFor();
   const guide = await find('.update-guidance').innerText();
-  assert.match(guide, /Linux：AppImage 或 deb 请按发行方式完成更新/);
-  assert.match(guide, /打开安装包后请先退出 RepoSwell 完成更新/);
-  assert.doesNotMatch(guide, /DMG|Windows：/);
+  assert.match(guide, /先退出 RepoSwell，再按发行方式完成更新/);
+  assert.doesNotMatch(guide, /DMG|Windows/);
   assert.doesNotMatch(await find('.update-panel').innerText(), /macOS|钥匙串/);
   await assertNoGlyphs(page);
   await page.setViewportSize({ width: 880, height: 580 });
@@ -566,7 +564,7 @@ async function scenarioUsageLabels(browser) {
     await scenarioLinux(browser);
     await scenarioUsageLabels(browser);
     console.log(
-      'PASS: update UI (auto force:false check, force re-check, safe notes, check failure, phase-ordered progress, page cancel, retry, opened handout, open-failure cleanup, downloaded persistence, no-asset release link, task center cancel, Windows/Linux copy + 880 fit, usage labels)',
+      'PASS: update UI (auto force:false check, force re-check, safe notes, check failure, phase-ordered progress, page cancel, retry, opened handout, open-failure cleanup, downloaded persistence, no-asset release link, task center cancel, concise guidance, Windows/Linux copy + 880 fit, usage labels)',
     );
   } finally {
     await browser.close();

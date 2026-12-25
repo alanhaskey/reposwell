@@ -1123,6 +1123,17 @@
   };
   window.__TAURI__ = {
     core: { invoke },
+    window: {
+      getCurrentWindow: () => ({
+        minimize: async () => (state.windowCalls ||= []).push('minimize'),
+        toggleMaximize: async () => {
+          state.maximized = !state.maximized;
+          (state.windowCalls ||= []).push('toggle-maximize');
+        },
+        isMaximized: async () => !!state.maximized,
+        close: async () => (state.windowCalls ||= []).push('close'),
+      }),
+    },
     event: {
       listen: async (event, handler) => {
         if (event === 'repo-profile') profile = handler;

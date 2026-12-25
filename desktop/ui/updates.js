@@ -35,15 +35,11 @@ function taskText(job) {
   return job.total > 0 ? `${size(job.received)} / ${size(job.total)}` : `已接收 ${size(job.received)}`;
 }
 function guidanceText() {
-  return [
-    '打开安装包后请先退出 RepoSwell 完成更新。',
-    byOS({
-      macos: 'macOS：按系统提示打开 DMG 安装包。',
-      windows: 'Windows：运行安装程序并按向导操作。',
-      linux: 'Linux：AppImage 或 deb 请按发行方式完成更新。',
-    }),
-    '更新需要你在系统安装界面手动完成。',
-  ].join(' ');
+  return byOS({
+    macos: '先退出 RepoSwell，再打开 DMG 完成更新。',
+    windows: '先退出 RepoSwell，再运行安装程序完成更新。',
+    linux: '先退出 RepoSwell，再按发行方式完成更新。',
+  });
 }
 
 export function createUpdates({ nextId, invoke, listen, taskCenter, external, date, version }) {
@@ -355,7 +351,6 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
             'update-latest',
             icon('CircleCheck', 19),
             el('strong', '', '已是最新版本'),
-            muted(`当前版本 ${info.current || version?.() || ''} 已是最新`),
           ),
         ];
       }
@@ -393,7 +388,7 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
           div(
             'update-no-asset',
             icon('CircleAlert', 16),
-            el('span', '', '当前平台没有匹配的更新包，请前往 Release 页面选择适合的安装包。'),
+            el('span', '', '当前平台没有匹配的更新包。'),
             release.url &&
               btn(
                 'link update-release-link',
@@ -436,7 +431,7 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
           'update-current',
           muted('当前版本'),
           el('strong', 'update-current-version', version?.() || state.info?.current || '—'),
-          el('span', 'update-source', `更新来源：${SOURCE} · GitHub Releases`),
+          el('span', 'update-source', `GitHub Releases · ${SOURCE}`),
         ),
         div('update-checkline', status, checkButton),
       );
@@ -462,7 +457,7 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
         el(
           'p',
           '',
-          '更新信息来自 alanhaskey/reposwell 的 GitHub Releases；仅在你打开本页或点击「检查更新」时请求，不会在后台定时请求。下载完成后需要你手动打开安装包并先退出 RepoSwell 完成更新。',
+          '只在你打开本页或点击「检查更新」时访问 GitHub Releases；不会自动下载、安装或退出应用。',
         ),
       );
       note.append(noteBody);

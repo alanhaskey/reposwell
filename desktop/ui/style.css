@@ -1182,10 +1182,6 @@ summary {
 .file-breadcrumbs .link:hover {
   color: var(--accent);
 }
-.file-breadcrumbs .file-up {
-  color: var(--accent);
-  margin-right: 5px;
-}
 .file-crumb.current {
   display: inline-flex;
   align-items: center;
@@ -2364,11 +2360,37 @@ th button {
 .inbox-page .list-more {
   margin-top: 2px;
 }
-/* Windows and Linux use native window decorations, so the macOS traffic-light
-   inset on the left of the sidebar/header is not reserved there. */
+/* Windows uses the app header as its custom title bar; Linux keeps native
+   decorations. Neither reserves the macOS traffic-light inset. */
 :root[data-os='windows'] .brand,
 :root[data-os='linux'] .brand {
   padding-left: 16px;
+}
+#window-controls {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: none;
+  gap: 2px;
+  margin: 0 -11px 0 2px;
+}
+.window-control {
+  width: 38px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--soft);
+}
+.window-control:hover {
+  color: var(--ink);
+}
+.window-control svg {
+  width: 15px;
+  height: 15px;
+}
+.window-control.window-close:hover {
+  background: #d83b32;
+  color: #fff;
 }
 :root[data-os='windows'] .folded header,
 :root[data-os='linux'] .folded header,
@@ -2382,5 +2404,11 @@ th button {
   :root[data-os='windows'] .inquiring header,
   :root[data-os='linux'] .inquiring header {
     padding-left: 10px;
+  }
+  #window-controls {
+    margin-right: -8px;
+  }
+  .window-control {
+    width: 33px;
   }
 }

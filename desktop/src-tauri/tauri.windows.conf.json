@@ -2,7 +2,22 @@
   "app": {
     "appDirectoriesOverride": {
       "data": "$LOCALDATA/local.ga.github-assistant"
-    }
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "RepoSwell · 仓潮",
+        "width": 1250,
+        "height": 840,
+        "minWidth": 880,
+        "minHeight": 580,
+        "center": true,
+        "decorations": false,
+        "shadow": true,
+        "dragDropEnabled": false,
+        "browserAcceleratorKeys": false
+      }
+    ]
   },
   "bundle": {
     "targets": [

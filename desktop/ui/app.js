@@ -356,6 +356,44 @@ function setupChrome() {
     notices.bell,
     clones.toggle,
   );
+  setupWindowControls();
+}
+function setupWindowControls() {
+  const host = $('#window-controls');
+  if (!host || cfg.os !== 'windows') return;
+  const win = window.__TAURI__.window?.getCurrentWindow?.();
+  if (!win) return;
+  let sequence = 0;
+  const sync = async () => {
+    const id = ++sequence;
+    let maximized = false;
+    try {
+      maximized = await win.isMaximized();
+    } catch {
+      return;
+    }
+    if (id !== sequence) return;
+    maximize.replaceChildren(icon(maximized ? 'Copy' : 'Square', 14));
+    maximize.title = maximized ? '还原' : '最大化';
+    maximize.setAttribute('aria-label', maximize.title);
+    maximize.setAttribute('aria-pressed', String(maximized));
+    host.dataset.maximized = String(maximized);
+  };
+  const minimize = small('Minus', '最小化', () => win.minimize(), 'window-control window-min');
+  const maximize = small(
+    'Square',
+    '最大化',
+    async () => {
+      await win.toggleMaximize();
+      await sync();
+    },
+    'window-control window-max',
+  );
+  const close = small('X', '关闭', () => win.close(), 'window-control window-close');
+  host.replaceChildren(minimize, maximize, close);
+  host.hidden = false;
+  window.addEventListener('resize', () => void sync());
+  void sync();
 }
 function chrome() {
   for (const item of document.querySelectorAll('#nav [data-page]')) {
@@ -1968,16 +2006,6 @@ function fileBreadcrumbs(t) {
   const parts = (t.files?.path || '').split('/').filter(Boolean);
   const nav = el('nav', 'file-breadcrumbs');
   nav.setAttribute('aria-label', '目录路径');
-  if (parts.length)
-    nav.append(
-      btn(
-        'link file-up',
-        '返回上级',
-        () => goDirectory(t, parts.slice(0, -1).join('/')),
-        icon('ArrowUp', 14),
-        '返回上级',
-      ),
-    );
   const root = el('span', '', icon('FolderGit2', 14), '仓库根目录');
   if (!parts.length) {
     const current = el('span', 'file-crumb current', root);
