@@ -1,6 +1,7 @@
 import { btn, div, icon, muted, space } from './elements.js';
 import { target } from './platform.js';
 import { isReadme } from './resources.js';
+import { chord } from './os.js';
 
 const key=(t)=>t.kind==='repo'?t.name:t.kind==='file'?'#'+t.identity:
   t.kind==='author'?`@author:${t.source}:${encodeURIComponent(t.owner.toLowerCase())}`:'@'+t.kind;
@@ -185,7 +186,7 @@ export function sessionManager({
         hint && muted(hint),
       );
     }
-    const undo = item('History', '恢复关闭的页签', reopen, '⌘⇧T');
+    const undo = item('History', '恢复关闭的页签', reopen, chord('Mod', 'Shift', 'T'));
     undo.disabled = !closed.length;
     menu.replaceChildren(
       item('Pin', t.pinned ? '取消固定' : '固定页签', () => {
@@ -197,7 +198,7 @@ export function sessionManager({
         save();
         active()?.tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }),
-      item('X', '关闭页签', () => close(t), '⌘W'),
+      item('X', '关闭页签', () => close(t), chord('Mod', 'W')),
       undo,
     );
     menu.hidden = false;

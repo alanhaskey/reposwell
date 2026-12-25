@@ -30,9 +30,11 @@ import {
   avatar,
   info,
   toast,
+  copyText,
   verdicts,
 } from './elements.js';
 import { renderMarkdown, revealBlock } from './markdown.js';
+import { byOS, chord, isMac, setOS } from './os.js';
 
 import { branchPicker } from './branches.js';
 import { exportPdf } from './report.js';
@@ -265,7 +267,7 @@ function fold(hidden) {
   document.body.classList.toggle('folded', hidden);
   if (active) session.later();
   const toggle = $('#toggle button');
-  toggle.title = hidden ? '展开搜索栏 · ⌘B' : '收起搜索栏 · ⌘B';
+  toggle.title = (hidden ? '展开搜索栏 · ' : '收起搜索栏 · ') + chord('Mod', 'B');
   toggle.setAttribute('aria-label', toggle.title);
   toggle.setAttribute('aria-expanded', String(!hidden));
 }
@@ -345,7 +347,7 @@ function setupChrome() {
   const taskToggle = small('Activity', '任务中心', () => go('tasks'), 'icon task-toggle');
   taskToggle.setAttribute('aria-pressed', 'false');
   $('#toolbar').append(
-    small('Search', '搜索 · ⌘K', () => finder.focus(), 'icon quick'),
+    small('Search', `搜索 · ${chord('Mod', 'K')}`, () => finder.focus(), 'icon quick'),
     tabMenu,
     research.toggle,
     taskToggle,
@@ -416,7 +418,7 @@ function drawTabs() {
     const caption =
       full +
       (t.pinned ? ' · 已固定' : '') +
-      (i < 9 ? ` · ⌘${i + 1}` : '') +
+      (i < 9 ? ` · ${chord('Mod', String(i + 1))}` : '') +
       (dirty ? ' · 未保存' : t.busy ? ' · 解析中' : error ? ' · 解析失败' : t.bg && !t.seen ? ' · 未读' : '');
     if (!t.tab) {
       const b = btn('switch', full, () => selectTab(t));
@@ -474,7 +476,7 @@ function drawTabs() {
         el('span', '', full),
         space(),
         dirty && el('i', 'draft-dot'),
-        i < 9 ? muted('⌘' + (i + 1)) : null,
+        i < 9 ? muted(chord('Mod', String(i + 1))) : null,
       ),
     );
   });
@@ -1703,12 +1705,8 @@ function renderRepo(t) {
         'Copy',
         '复制项目链接',
         async () => {
-          try {
-            await navigator.clipboard.writeText(treeUrl(r));
-            toast('已复制项目链接');
-          } catch {
-            toast('无法复制项目链接');
-          }
+          if (await copyText(treeUrl(r))) toast('已复制项目链接');
+          else toast('无法复制项目链接');
         },
         'icon share-repo',
       ),
@@ -2417,7 +2415,14 @@ function settings() {
           div('', token.node, github.node, cfg.hasToken && resetToken.node),
           div('', giteeToken.node, check.node, cfg.hasGiteeToken && resetGitee.node),
         ),
-        settingNote('凭据说明', '密钥保存在 macOS 钥匙串。Star 会同步到 GitHub。'),
+        settingNote(
+          '凭据说明',
+          byOS({
+            macos: '密钥保存在 macOS 钥匙串。Star 会同步到 GitHub。',
+            windows: '密钥保存在 Windows 凭据管理器。Star 会同步到 GitHub。',
+            linux: '密钥保存在系统凭据存储。Star 会同步到 GitHub。',
+          }),
+        ),
       ),
       div(
         'pref-section',
@@ -2532,6 +2537,21 @@ document.addEventListener('keydown', (e) => {
     selectTab(tabs[(tabs.indexOf(active) + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length]);
     return;
   }
+  // Windows/Linux have no native menu, so the menu accelerators that only exist
+  // on macOS are handled here. Bracket keys arrive as { } under Shift, so use
+  // the physical code instead of e.key.
+  if (!isMac() && e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey) {
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      workspaceAction('export');
+      return;
+    }
+    if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      e.preventDefault();
+      workspaceAction(e.code === 'BracketLeft' ? 'previous-tab' : 'next-tab');
+      return;
+    }
+  }
   if (e.key === 'Escape' && page === 'file' && !$('.menu[open]') && !e.target.closest('aside')) {
     e.preventDefault();
     closeTab(active);
@@ -2602,6 +2622,7 @@ async function boot() {
   await listen('repo-preview', ({ payload }) => receive(payload));
   await listen('repo-profile', ({ payload }) => receive({ ...payload, stage: 'profile' }));
   [cfg, library] = await Promise.all([invoke('settings'), invoke('library')]);
+  setOS(cfg.os);
   finder = createSearch({
     invoke,
     track,

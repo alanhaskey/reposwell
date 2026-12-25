@@ -1,10 +1,8 @@
 :root {
-  font:
-    15px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    'PingFang SC',
-    system-ui,
-    sans-serif;
+  --sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI',
+    'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', system-ui, sans-serif;
+  font: 15px/1.5 var(--sans);
   color-scheme: light;
   --ink: #182030;
   --dim: #394354;
@@ -19,7 +17,7 @@
   --warn: #a34b14;
   --border: #23365124;
   --shade: #1a31581a;
-  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
   --side:
     radial-gradient(ellipse 112% 58% at 0 13%, #dce9ff, transparent),
     radial-gradient(ellipse 120% 48% at 85% 95%, #e4e8fa, transparent), #f1f5fa;
@@ -597,10 +595,7 @@ aside {
   margin: 12px 0;
 }
 kbd {
-  font:
-    13px -apple-system,
-    system-ui,
-    sans-serif;
+  font: 13px var(--sans);
   min-width: 60px;
   text-align: center;
   border: 1px solid var(--line);
@@ -1285,10 +1280,7 @@ th button {
 .path span {
   white-space: normal;
   text-align: right;
-  font:
-    13px/1.6 -apple-system,
-    system-ui,
-    sans-serif;
+  font: 13px/1.6 var(--sans);
 }
 .form .actions {
   justify-content: flex-end;
@@ -2319,4 +2311,24 @@ th button {
   margin: 8px 0 13px;
   padding-left: 14px;
   border-left: 2px solid var(--line);
+}
+/* Windows and Linux use native window decorations, so the macOS traffic-light
+   inset on the left of the sidebar/header is not reserved there. */
+:root[data-os='windows'] .brand,
+:root[data-os='linux'] .brand {
+  padding-left: 16px;
+}
+:root[data-os='windows'] .folded header,
+:root[data-os='linux'] .folded header,
+:root[data-os='windows'] .inquiring header,
+:root[data-os='linux'] .inquiring header {
+  padding-left: 15px;
+}
+@media (max-width: 1080px) {
+  :root[data-os='windows'] .folded header,
+  :root[data-os='linux'] .folded header,
+  :root[data-os='windows'] .inquiring header,
+  :root[data-os='linux'] .inquiring header {
+    padding-left: 10px;
+  }
 }

@@ -2,7 +2,8 @@ import { isGitee, blobBase, refPath, repoUrl } from './platform.js';
 import { mediaPreview } from './media.js';
 import { mediaPath } from './resources.js';
 import MarkdownIt from './markdownit.js';
-import { div, el, icon, btn, toast } from './elements.js';
+import { div, el, icon, btn, toast, copyText } from './elements.js';
+import { chord } from './os.js';
 
 // Markdown and embedded HTML are both untrusted. Parse in a disconnected, inert
 // template. Only copy text and explicitly supported structures to the live DOM.
@@ -207,13 +208,10 @@ function copy(src, parent, ctx) {
       'link',
       '复制代码',
       async () => {
-        try {
-          await navigator.clipboard.writeText(n.textContent);
-        } catch {
+        if (!(await copyText(n.textContent))) {
           const selection = window.getSelection();
           selection.selectAllChildren(n);
-          if (!document.execCommand('copy')) return toast('代码已选中，请按 ⌘C 复制');
-          selection.removeAllRanges();
+          return toast(`代码已选中，请按 ${chord('Mod', 'C')} 复制`);
         }
         button.replaceChildren(icon('Check', 14), '已复制');
         setTimeout(() => button.replaceChildren(icon('Copy', 14), '复制'), 1500);

@@ -63,4 +63,6 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/desktop/.ci/node_modules
           PLAYWRIGHT_CHANNEL: chromium
-        run: node test/ui.cjs
+        run: |
+          node test/ui.cjs
+          node test/ui-platform.cjs

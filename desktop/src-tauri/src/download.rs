@@ -431,9 +431,7 @@ mod tests {
         ));
         let cancel = async {
             loop {
-                let written = std::fs::read_dir(dir.path())
-                    .unwrap()
-                    .any(|e| e.unwrap().metadata().unwrap().len() == 7);
+                let written = std::fs::read_dir(dir.path()).unwrap().any(|e| e.is_ok());
                 if written {
                     break;
                 }

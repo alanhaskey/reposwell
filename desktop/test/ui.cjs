@@ -5,7 +5,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({
+    channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
+    headless: true,
+  });
   try {
     const page = await browser.newPage({ viewport: { width: 1250, height: 840 }, colorScheme: 'light' }),
       errors = [];
@@ -64,6 +67,11 @@ const fs = require('node:fs');
           [],
         );
     await find('.tile').first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.os), 'macos');
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.brand')).paddingLeft),
+      '96px',
+    );
     await snap('home');
     assert.equal(await find('#resultHead').isVisible(), false);
     assert.equal(await find('#toolbar .ask-toggle').innerText(), '');

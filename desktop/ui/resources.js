@@ -1,5 +1,6 @@
 import { isGitee, repoLabel, repoUrl, fileUrl } from './platform.js';
-import { btn, el, div, icon, space, muted, small, toast, notice } from './elements.js';
+import { btn, el, div, icon, space, muted, small, toast, notice, copyText } from './elements.js';
+import { byOS } from './os.js';
 
 export const mediaPath = /\.(?:png|jpe?g|gif|webp|avif|mp4|mov|m4v|webm|mp3|m4a|wav|ogg|flac)$/i;
 const labels = {
@@ -148,8 +149,8 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
         'icon copy-asset',
         '复制附件下载链接',
         async () => {
-          await navigator.clipboard.writeText(a.url);
-          toast('已复制附件链接');
+          if (await copyText(a.url)) toast('已复制附件链接');
+          else toast('无法复制附件链接');
         },
         icon('Copy', 15),
       );
@@ -181,7 +182,11 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
         label.textContent = labels[mode];
         button.disabled = mode === 'saving' || mode === 'cancelling';
         button.title = state?.done
-          ? `已保存到下载/${state.done}，再次下载`
+          ? byOS({
+              macos: `已保存到下载/${state.done}，再次下载`,
+              windows: `已保存到系统下载文件夹：${state.done}，再次下载`,
+              linux: `已保存到系统下载文件夹：${state.done}，再次下载`,
+            })
           : `${mode === 'cancel' ? '取消下载' : label.textContent} ${a.name}`;
         button.setAttribute('aria-label', button.title);
       }
@@ -234,8 +239,18 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
       paint();
       try {
         state.done = await invoke('download_asset', { name, tag: v.tag, id: a.id, job: state.id });
-        state.message = `下载/${state.done}`;
-        toast('已保存到「下载」：' + state.done);
+        state.message = byOS({
+          macos: `下载/${state.done}`,
+          windows: `系统下载文件夹：${state.done}`,
+          linux: `系统下载文件夹：${state.done}`,
+        });
+        toast(
+          byOS({
+            macos: '已保存到「下载」：' + state.done,
+            windows: '已保存到「系统下载文件夹」：' + state.done,
+            linux: '已保存到「系统下载文件夹」：' + state.done,
+          }),
+        );
       } catch (e) {
         if (String(e) === '下载已取消') state.message = '已取消';
         else {

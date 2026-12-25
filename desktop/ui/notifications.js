@@ -1,12 +1,22 @@
 import { badge as platformBadge, slug, repoLabel } from './platform.js';
 import { el, div, muted, icon, space, btn, act, small, head, empty, toast } from './elements.js';
+import { byOS } from './os.js';
 
-const permissions = {
-  allowed: 'macOS 已授权',
-  undecided: '保存或测试时请求授权',
-  denied: '请在「系统设置 → 通知 → RepoSwell」中允许通知。',
-  unavailable: '无法读取系统权限，请使用已打包的 App。',
-};
+function permissionText(value) {
+  if (value === 'allowed') return byOS({ macos: 'macOS 已授权', windows: '已授权', linux: '已授权' });
+  if (value === 'undecided') return '保存或测试时请求授权';
+  if (value === 'denied')
+    return byOS({
+      macos: '请在「系统设置 → 通知 → RepoSwell」中允许通知。',
+      windows: '请在「设置 → 系统 → 通知」中允许 RepoSwell 通知。',
+      linux: '请在桌面环境的通知设置中允许 RepoSwell 通知。',
+    });
+  return byOS({
+    macos: '无法读取系统权限，请使用已打包的 App。',
+    windows: '无法读取系统通知权限，请检查系统通知设置。',
+    linux: '无法读取系统通知权限，请检查系统通知设置。',
+  });
+}
 const kinds = {
   release: ['Rocket', '新版本'],
   push: ['GitBranch', '代码推送'],
@@ -142,7 +152,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         const id = ++authSeq;
         const value = await invoke('notification_permission', { ask });
         if (id === authSeq) {
-          permission.textContent = permissions[value] || permissions.unavailable;
+          permission.textContent = permissionText(value);
           permission.dataset.state = value;
         }
         return value === 'allowed';
@@ -152,7 +162,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         try {
           if (!(await request(true)) || closed) return;
           await invoke('test_notification', { sound: inputs.sound.checked });
-          toast('测试通知已提交给 macOS');
+          toast(byOS({ macos: '测试通知已提交给 macOS', windows: '测试通知已提交', linux: '测试通知已提交' }));
         } finally {
           update();
         }
@@ -211,7 +221,13 @@ export function createNotifications({ invoke, go, open, track, listen }) {
             'watch-line master',
             toggle('background', '关闭窗口后继续检查', true),
             space(),
-            muted('⌘Q 完全退出'),
+            muted(
+              byOS({
+                macos: '⌘Q 完全退出',
+                windows: '退出请在托盘菜单选择「退出」',
+                linux: '退出请在托盘菜单选择「退出」',
+              }),
+            ),
           ),
         ),
         group(
@@ -235,7 +251,12 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         ),
         group(
           '通知方式',
-          div('watch-line master', toggle('system', 'macOS 系统通知', true), space(), permission),
+          div(
+            'watch-line master',
+            toggle('system', byOS({ macos: 'macOS 系统通知', windows: '系统通知', linux: '系统通知' }), true),
+            space(),
+            permission,
+          ),
           div('watch-line master', toggle('sound', '提示音'), space(), test),
         ),
         div('actions', muted('系统通知可能在锁屏上显示仓库名与版本号。'), space(), save),
@@ -261,7 +282,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         closed = true;
         dispose();
       };
-      request(false).catch(() => (permission.textContent = permissions.unavailable));
+      request(false).catch(() => (permission.textContent = permissionText('unavailable')));
     }
     render().catch((e) => wrapper.replaceChildren(muted(String(e)), btn('link', '重试', render)));
     return wrapper;

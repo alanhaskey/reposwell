@@ -1,0 +1,99 @@
+/* Print-only report view for Windows/Linux PDF export via the system print dialog. */
+#print-report {
+  display: none;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm 14mm;
+  }
+  html[data-print-report] body {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #182030 !important;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  html[data-print-report] body > :not(#print-report) {
+    display: none !important;
+  }
+  html[data-print-report] #print-report {
+    display: block;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    color: #182030;
+    background: #fff;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei',
+      'Noto Sans CJK SC', 'Noto Sans SC', system-ui, sans-serif;
+    font-size: 11pt;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  #print-report .print-title {
+    margin: 0 0 10pt;
+    font-size: 22pt;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.2pt;
+    color: #13203a;
+  }
+  #print-report .print-heading {
+    margin: 16pt 0 6pt;
+    font-size: 14pt;
+    font-weight: 600;
+    color: #1951a0;
+    break-after: avoid;
+  }
+  #print-report .print-lead {
+    margin: 0 0 8pt;
+    font-size: 13pt;
+    font-weight: 600;
+    color: #16233d;
+  }
+  #print-report .print-label {
+    margin: 10pt 0 4pt;
+    font-size: 11pt;
+    font-weight: 600;
+    break-after: avoid;
+  }
+  #print-report .print-meta {
+    margin: 0 0 8pt;
+    font-size: 9pt;
+    color: #52637c;
+  }
+  #print-report .print-body {
+    margin: 0 0 7pt;
+  }
+  #print-report .print-quote {
+    margin: 0 0 8pt;
+    padding-left: 10pt;
+    border-left: 1.5pt solid #a9b8cc;
+    color: #455a74;
+    font-size: 10pt;
+    break-inside: avoid;
+  }
+  #print-report .print-code {
+    margin: 0 0 6pt;
+    padding: 6pt 8pt;
+    border-radius: 3pt;
+    background: #f4f6f9;
+    font-family: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
+    font-size: 9pt;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    break-inside: avoid;
+  }
+  #print-report .print-code code {
+    font: inherit;
+  }
+  #print-report p,
+  #print-report blockquote,
+  #print-report pre {
+    orphans: 2;
+    widows: 2;
+  }
+}

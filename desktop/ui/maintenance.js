@@ -1,4 +1,5 @@
 import { btn, div, el, head, icon, muted, small, space, toast } from './elements.js';
+import { byOS } from './os.js';
 
 const taskOrder = { clone: 0, download: 1, translate: 2, research: 3 };
 const taskState = {
@@ -233,7 +234,18 @@ export function storageSettings({ invoke, onConversationsCleared }) {
         div(
           'pref-note-body',
           el('p', '', '问项目对话会保留在本机，直到手动清空或在这里清空问项目对话。历史缓存可以重新获取。'),
-          el('p', '', '最多保留 7 份备份；恢复前会自动备份当前数据。备份含已保存的问项目对话，但不含钥匙串凭据与窗口布局，也不影响收藏、解析历史、设置和统计。'),
+          el(
+            'p',
+            '',
+            byOS({
+              macos:
+                '最多保留 7 份备份；恢复前会自动备份当前数据。备份含已保存的问项目对话，但不含钥匙串凭据与窗口布局，也不影响收藏、解析历史、设置和统计。',
+              windows:
+                '最多保留 7 份备份；恢复前会自动备份当前数据。备份含已保存的问项目对话，但不含系统凭据与窗口布局，也不影响收藏、解析历史、设置和统计。',
+              linux:
+                '最多保留 7 份备份；恢复前会自动备份当前数据。备份含已保存的问项目对话，但不含系统凭据与窗口布局，也不影响收藏、解析历史、设置和统计。',
+            }),
+          ),
         ),
       ),
       space(),

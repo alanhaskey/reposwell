@@ -20,7 +20,7 @@ fi
 name=$(plutil -extract productName raw -o - src-tauri/tauri.conf.json)
 version=$(cargo metadata --manifest-path src-tauri/Cargo.toml --locked --no-deps --format-version 1 | plutil -extract packages.0.version raw -o - -)
 dest="dist/$name.app"
-archive="dist/$name-macOS-arm64.zip"
+archive="dist/$name-macOS-universal.zip"
 if [[ "$name" != RepoSwell || -L dist || -L "$dest" || -L "$archive" || -d "$archive" ]]; then
   echo '构建输出路径异常，未覆盖现有文件。' >&2
   exit 1
@@ -32,11 +32,22 @@ cli=.tools/node_modules/.bin/tauri
 if [[ ! -x "$cli" ]]; then
   npm install --prefix .tools --no-audit --no-fund @tauri-apps/cli@2.13.1
 fi
-APPLE_SIGNING_IDENTITY="$identity" "$cli" build --bundles app -- --locked
-app="src-tauri/target/release/bundle/macos/$name.app"
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+  if ! rustup target list --installed | grep -qx "$target"; then
+    echo "缺少 macOS $target Rust 目标；请先运行 rustup target add $target。" >&2
+    exit 1
+  fi
+done
+APPLE_SIGNING_IDENTITY="$identity" "$cli" build --target universal-apple-darwin --bundles app -- --locked
+app="src-tauri/target/universal-apple-darwin/release/bundle/macos/$name.app"
 # Verify the actual bundle, not just the signing tool's exit status.
 requirement="anchor apple generic and identifier \"local.ga.github-assistant.preview\" and certificate leaf = H\"$identity\""
 codesign --verify --deep --strict -R="$requirement" "$app"
+if ! lipo -archs "$app/Contents/MacOS/reposwell" | grep -qw arm64 ||
+   ! lipo -archs "$app/Contents/MacOS/reposwell" | grep -qw x86_64; then
+  echo '构建产物不是 Apple Silicon + Intel 通用二进制。' >&2
+  exit 1
+fi
 if [[ ! -f "$pin" ]]; then
   printf '%s\n' "$identity" > "$pin"
 fi

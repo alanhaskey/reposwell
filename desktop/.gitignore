@@ -1,4 +1,7 @@
 /.tools/
+/.ci/
+/node_modules/
+/release-assets/
 /src-tauri/target/
 /src-tauri/gen/
 /dist/

@@ -1,6 +1,7 @@
 import { platform, slug, repoUrl } from './platform.js';
 import { renderMarkdown } from './markdown.js';
 import { toast, verdicts } from './elements.js';
+import { isMac } from './os.js';
 
 // Export an immutable snapshot of this tab, never the window, sidebar or controls.
 // Use the reader's sanitized text, including off-screen content, not innerText
@@ -119,12 +120,73 @@ function report(t, date) {
   add('meta', repoUrl(r.name));
   return { name: r.name, pane, blocks };
 }
+const printTags = {
+  title: 'h1',
+  heading: 'h2',
+  lead: 'p',
+  label: 'h3',
+  meta: 'p',
+  quote: 'blockquote',
+  code: 'pre',
+  body: 'p',
+};
+// Build the print-only DOM from the same typed text blocks as the macOS PDF.
+// Only textContent is used: repository content never reaches innerHTML.
+function printView(data) {
+  const root = document.createElement('article');
+  root.id = 'print-report';
+  for (const [style, text] of data.blocks) {
+    const node = document.createElement(printTags[style] || 'p');
+    node.className = `print-${printTags[style] ? style : 'body'}`;
+    if (style === 'code') {
+      const code = document.createElement('code');
+      code.textContent = text;
+      node.append(code);
+    } else node.textContent = text;
+    root.append(node);
+  }
+  return root;
+}
+let printing = false;
+function printReport(data) {
+  if (printing) return;
+  printing = true;
+  document.querySelector('#print-report')?.remove();
+  const view = printView(data);
+  document.documentElement.dataset.printReport = 'true';
+  document.body.append(view);
+  let timer;
+  const cleanup = () => {
+    if (!printing) return;
+    printing = false;
+    clearTimeout(timer);
+    window.removeEventListener('afterprint', cleanup);
+    delete document.documentElement.dataset.printReport;
+    view.remove();
+  };
+  window.addEventListener('afterprint', cleanup);
+  // Fallback for engines that never deliver afterprint after dismissing the dialog.
+  // Timers do not run while a blocking print dialog is open, so they cannot race it.
+  timer = setTimeout(cleanup, 60000);
+  toast('请在打印对话框选择「另存为 PDF」或「打印为 PDF」');
+  try {
+    window.print();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
 let saving = false;
 export async function exportPdf(t, invoke, date) {
   if (saving) return;
   saving = true;
   try {
-    const saved = await invoke('export_pdf', { report: report(t, date) });
+    const data = report(t, date);
+    if (!isMac()) {
+      printReport(data);
+      return;
+    }
+    const saved = await invoke('export_pdf', { report: data });
     if (saved) toast('PDF 已导出');
   } finally {
     saving = false;

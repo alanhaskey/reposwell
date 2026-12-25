@@ -22,6 +22,7 @@
     waiting = new Map();
   let profile;
   const deferred = (key) => new Promise((resolve) => waiting.set(key, resolve));
+  const testOS = () => (['macos', 'windows', 'linux'].includes(window.__TEST_OS) ? window.__TEST_OS : 'macos');
   const quote =
     'Text recognition runs entirely on your Mac. No images or recognized text are sent to a server.';
   const copy = 'Press ⌥ Space, drag to select a region and the text is copied to your clipboard.';
@@ -415,6 +416,7 @@
       case 'settings':
         return {
           version: '91.82.73-test',
+          os: testOS(),
           autoRelease: state.autoRelease ?? true,
           hasKey: state.hasKey,
           hasToken: state.hasToken ?? true,

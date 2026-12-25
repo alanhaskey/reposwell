@@ -154,7 +154,7 @@ function inspect(node, host, label) {
   }
   dialog.onkeydown = (e) => {
     e.stopPropagation();
-    if (e.metaKey && e.key.toLowerCase() === 'w') {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'w') {
       e.preventDefault();
       dialog.close();
     }

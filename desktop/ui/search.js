@@ -1,5 +1,6 @@
 import { candidateReview } from './verification.js';
 import { badge, slug, repoLabel } from './platform.js';
+import { chord, isMac, keycap } from './os.js';
 import {
   icon,
   div,
@@ -61,8 +62,8 @@ export function createSearch({ invoke, track, target, openRepo, findTab, go, con
     'search',
     modeBox,
     input,
-    btn('key-focus', '聚焦搜索 · ⌘K', () => focus(), el('kbd', '', '⌘ K')),
-    small('ArrowRight', '搜索 · ↵', () => submit(input.value)),
+    btn('key-focus', `聚焦搜索 · ${chord('Mod', 'K')}`, () => focus(), el('kbd', '', keycap('Mod', 'K'))),
+    small('ArrowRight', `搜索 · ${chord('Enter')}`, () => submit(input.value)),
   );
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -244,7 +245,9 @@ export function createSearch({ invoke, track, target, openRepo, findTab, go, con
       card.classList.toggle('selected', !!selected);
       body.setAttribute('aria-current', selected ? 'page' : 'false');
       action.className = `result-action ${t ? 'opened' : ''}`;
-      action.title = t ? `${label} · 切换到 ${repoLabel(t.name)}` : '后台打开 · ⌘点击项目';
+      action.title = t
+        ? `${label} · 切换到 ${repoLabel(t.name)}`
+        : `后台打开 · ${isMac() ? '⌘点击项目' : 'Ctrl+点击项目'}`;
       action.setAttribute('aria-label', label + ' ' + repoLabel(card.dataset.name));
       action.replaceChildren(ico ? icon(ico, 15) : el('i', 'unread'));
     }
@@ -333,9 +336,9 @@ export function createSearch({ invoke, track, target, openRepo, findTab, go, con
                 'start',
                 el('b', '', '从一次搜索开始'),
                 el('p', '', '输入关键词、仓库链接或 owner/repo。'),
-                div('hint', el('kbd', '', '⌘ K'), '聚焦搜索'),
-                div('hint', el('kbd', '', '⌘ ↵'), '后台打开所选项目'),
-                div('hint', el('kbd', '', '⌘ 1–9'), '切换页签'),
+                div('hint', el('kbd', '', keycap('Mod', 'K')), '聚焦搜索'),
+                div('hint', el('kbd', '', keycap('Mod', 'Enter')), '后台打开所选项目'),
+                div('hint', el('kbd', '', keycap('Mod', '1–9')), '切换页签'),
               ),
         );
     }

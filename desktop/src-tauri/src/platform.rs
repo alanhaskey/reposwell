@@ -149,8 +149,8 @@ pub fn command_parts(program: PathBuf) -> (PathBuf, Vec<std::ffi::OsString>) {
                 shell,
                 vec![
                     std::ffi::OsString::from("/D"),
-                    std::ffi::OsString::from("/S"),
                     std::ffi::OsString::from("/C"),
+                    std::ffi::OsString::from("call"),
                     program.into_os_string(),
                 ],
             );

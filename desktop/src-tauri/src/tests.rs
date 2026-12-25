@@ -72,10 +72,12 @@ fn version_matches_package_and_cannot_be_overridden_by_settings() {
     );
     let db = Store::open(std::path::Path::new(":memory:")).unwrap();
     assert_eq!(db.settings()["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(db.settings()["os"], platform::name());
     let saved = db
         .save(json!({"model":"test", "version":"9.9.9-fake"}))
         .unwrap();
     assert_eq!(saved["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(saved["os"], platform::name());
 }
 #[test]
 fn settings_hide_secrets() {

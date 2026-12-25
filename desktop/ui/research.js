@@ -1,6 +1,7 @@
 import { act, btn, div, el, icon, muted, small, space, toast } from './elements.js';
 import { fileUrl, platform, repoLabel, slug } from './platform.js';
 import { renderMarkdown } from './markdown.js';
+import { chord, isMac } from './os.js';
 
 // A file preview and the matching repository share a conversation, never a
 // selection from a different document. Only Rust can save an explicitly selected turn.
@@ -327,7 +328,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const progress = div('ask-progress');
     progress.setAttribute('role', 'status');
     const send = small('ArrowUp', '发送问题', () => submit(), 'icon primary');
-    send.title = '发送问题 · ↵　换行 · ⇧↵';
+    send.title = isMac() ? '发送问题 · ↵　换行 · ⇧↵' : '发送问题 · Enter 发送 · Shift+Enter 换行';
     const stop = btn('action', '停止研究', () => cancel(thread), '停止');
     const clear = small('Trash2', '清空对话', () => {
       thread.turns = [];
@@ -681,7 +682,7 @@ export function createResearch({ invoke, nextId, active, settings, configure, ex
     const b = document.querySelector('#toggle button');
     if (!b) return;
     const shown = !document.body.classList.contains('folded') && !(current && innerWidth <= 1280);
-    b.title = shown ? '收起搜索栏 · ⌘B' : '展开搜索栏 · ⌘B';
+    b.title = (shown ? '收起搜索栏 · ' : '展开搜索栏 · ') + chord('Mod', 'B');
     b.setAttribute('aria-label', b.title);
     b.setAttribute('aria-expanded', String(shown));
   }
