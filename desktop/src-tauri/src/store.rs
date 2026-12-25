@@ -3,6 +3,7 @@ mod notices;
 mod samples;
 mod threads;
 use rusqlite::{params, Connection, OptionalExtension};
+#[cfg(target_os = "macos")]
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
@@ -17,6 +18,7 @@ const ENDPOINT: &str = "https://api.deepseek.com";
 fn sql(_: rusqlite::Error) -> String {
     "本机数据库读写失败".into()
 }
+#[cfg(target_os = "macos")]
 fn secret(key: &str) -> Result<String, String> {
     match get_generic_password(SERVICE, key) {
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| "钥匙串内容无效".to_string()),
@@ -24,6 +26,17 @@ fn secret(key: &str) -> Result<String, String> {
         Err(_) => Err("无法读取登录钥匙串，请允许访问后重试".into()),
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn secret(key: &str) -> Result<String, String> {
+    let entry = keyring::Entry::new(SERVICE, key)
+        .map_err(|_| "系统凭据存储不可用，无法读取凭据".to_string())?;
+    match entry.get_password() {
+        Ok(value) => Ok(value),
+        Err(keyring::Error::NoEntry) => Ok(String::new()),
+        Err(_) => Err("无法读取系统凭据，请允许访问后重试".into()),
+    }
+}
+#[cfg(target_os = "macos")]
 fn put_secret(key: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         match delete_generic_password(SERVICE, key) {
@@ -34,6 +47,22 @@ fn put_secret(key: &str, value: &str) -> Result<(), String> {
         set_generic_password(SERVICE, key, value.as_bytes()).map_err(|_| "无法保存到系统钥匙串")?;
     }
     Ok(())
+}
+#[cfg(not(target_os = "macos"))]
+fn put_secret(key: &str, value: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(SERVICE, key)
+        .map_err(|_| "系统凭据存储不可用，无法保存凭据".to_string())?;
+    if value.is_empty() {
+        match entry.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("清除系统凭据失败".into()),
+            Ok(()) => Ok(()),
+        }
+    } else {
+        entry
+            .set_password(value)
+            .map_err(|_| "无法保存到系统凭据存储".into())
+    }
 }
 #[derive(Clone, Default)]
 pub struct Config {
@@ -212,6 +241,7 @@ impl Store {
         let base = self.pref("endpoint", ENDPOINT);
         json!({
             "version":env!("CARGO_PKG_VERSION"),
+            "os": platform::name(),
             "autoMedia":self.pref("auto_media","1")=="1", "autoIntro":self.auto_intro(),
             "autoRelease":self.pref("auto_release","1")=="1", "canQueryBalance":balance::supported(&base),
             "hasKey":self.pref("key_host","")==base, "endpoint":base,"model":self.pref("model","deepseek-flash"),

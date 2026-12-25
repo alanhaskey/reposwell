@@ -14,36 +14,67 @@ const MAX_EVENTS: usize = 12_000;
 
 struct Runner {
     program: PathBuf,
+    prefix: Vec<OsString>,
     label: &'static str,
+}
+
+fn runner_from_program(program: PathBuf, label: &'static str) -> Runner {
+    let (program, prefix) = platform::command_parts(program);
+    Runner {
+        program,
+        prefix,
+        label,
+    }
 }
 
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        dirs.extend(
-            [
-                ".local/bin",
-                ".npm-global/bin",
-                ".bun/bin",
-                "Library/pnpm",
-                ".volta/bin",
-            ]
-            .iter()
-            .map(|part| home.join(part)),
-        );
-        let nvm = home.join(".nvm/versions/node");
-        if let Ok(entries) = std::fs::read_dir(nvm) {
-            let mut versions = entries
-                .flatten()
-                .map(|entry| entry.path().join("bin"))
-                .collect::<Vec<_>>();
-            versions.sort();
-            dirs.extend(versions);
+    if let Some(home) = platform::home_dir() {
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".bun/bin"));
+        dirs.push(home.join(".volta/bin"));
+        dirs.push(home.join(".cargo/bin"));
+        #[cfg(target_os = "macos")]
+        {
+            dirs.push(home.join(".npm-global/bin"));
+            dirs.push(home.join("Library/pnpm"));
+            let nvm = home.join(".nvm/versions/node");
+            if let Ok(entries) = std::fs::read_dir(nvm) {
+                let mut versions = entries
+                    .flatten()
+                    .map(|entry| entry.path().join("bin"))
+                    .collect::<Vec<_>>();
+                versions.sort();
+                dirs.extend(versions);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        dirs.push(home.join(".npm-global/bin"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            let appdata = PathBuf::from(appdata);
+            dirs.push(appdata.join("npm"));
+            dirs.push(appdata.join("nvm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            let local = PathBuf::from(local);
+            dirs.push(local.join("Programs"));
+            dirs.push(local.join("pnpm"));
         }
     }
-    dirs.push(PathBuf::from("/opt/homebrew/bin"));
-    dirs.push(PathBuf::from("/usr/local/bin"));
+    #[cfg(target_os = "macos")]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/usr/bin"));
+        dirs.push(PathBuf::from("/snap/bin"));
+    }
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
@@ -51,10 +82,7 @@ fn candidate_dirs() -> Vec<PathBuf> {
 }
 
 fn find_codex() -> Option<PathBuf> {
-    candidate_dirs()
-        .into_iter()
-        .map(|dir| dir.join("codex"))
-        .find(|path| path.is_file())
+    platform::find_in_dirs("codex", candidate_dirs())
 }
 
 fn runner_from_command(value: &str) -> Result<Runner, String> {
@@ -62,28 +90,22 @@ fn runner_from_command(value: &str) -> Result<Runner, String> {
     if value.contains(['\n', '\r', '\0']) {
         return Err("Codex 可执行文件路径无效".into());
     }
-    if value.contains('/') || value.starts_with('~') {
-        let path = dsh::expand_path(value);
-        return path
-            .is_file()
-            .then_some(Runner {
-                program: path,
-                label: "已配置的 Codex",
-            })
-            .ok_or_else(|| format!("无法找到 Codex 可执行文件：{value}"));
-    }
-    dsh::find_in_path(value)
-        .or_else(|| {
-            candidate_dirs()
-                .into_iter()
-                .map(|dir| dir.join(value))
-                .find(|path| path.is_file())
+    platform::resolve_program(value)
+        .or_else(|_| {
+            if platform::path_like(value) {
+                Err(String::new())
+            } else {
+                platform::find_in_dirs(value, candidate_dirs()).ok_or_else(String::new)
+            }
         })
-        .map(|program| Runner {
-            program,
-            label: "已配置的 Codex",
+        .map_err(|_| {
+            if platform::path_like(value) {
+                format!("无法找到 Codex 可执行文件：{value}")
+            } else {
+                format!("无法在 PATH 中找到 Codex 命令：{value}")
+            }
         })
-        .ok_or_else(|| format!("无法在 PATH 中找到 Codex 命令：{value}"))
+        .map(|program| runner_from_program(program, "已配置的 Codex"))
 }
 
 fn find_runner(app: &App) -> Result<Runner, String> {
@@ -97,10 +119,7 @@ fn find_runner(app: &App) -> Result<Runner, String> {
         }
     }
     if let Some(program) = find_codex() {
-        return Ok(Runner {
-            program,
-            label: "Codex CLI",
-        });
+        return Ok(runner_from_program(program, "Codex CLI"));
     }
     Err("未找到 Codex CLI。请安装 codex，或在设置中填写 Codex 可执行文件路径".into())
 }
@@ -221,6 +240,7 @@ async fn run_codex(
     let last_message = output_dir.path().join("last.txt");
     let prompt = build_prompt(context, session.is_some(), progressive.is_some());
     let mut command = Command::new(&runner.program);
+    command.args(&runner.prefix);
     if let Some(path) = path_with_node(&runner.program) {
         command.env("PATH", path);
     }
@@ -241,6 +261,7 @@ async fn run_codex(
         .arg("--skip-git-repo-check")
         .arg("-c")
         .arg("project_doc_max_bytes=0");
+    platform::hide_console_tokio(&mut command);
     if let Some(source) = progressive {
         let command_path = std::env::current_exe().map_err(|_| "无法确定 RepoSwell 可执行文件")?;
         let command_text = command_path

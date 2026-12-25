@@ -31,6 +31,10 @@ pub fn install(handle: &tauri::AppHandle) {
     let _ = HANDLE.set(handle.clone());
     unsafe { rs_install(open_inbox) }
 }
+/// macOS keeps the app in the Dock, so hiding the only window is recoverable.
+pub fn background_window_available() -> bool {
+    true
+}
 pub fn reveal(handle: &tauri::AppHandle) {
     if let Some(w) = handle.get_webview_window("main") {
         let _ = w.show();

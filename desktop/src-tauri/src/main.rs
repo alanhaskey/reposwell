@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod account;
 mod balance;
 mod clone_repo;
@@ -8,10 +10,16 @@ mod github;
 mod intros;
 mod jobs;
 mod media;
+#[cfg(target_os = "macos")]
 mod menu;
 mod model;
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(not(target_os = "macos"))]
+#[path = "native_portable.rs"]
 mod native;
 mod opening;
+mod platform;
 mod provider;
 mod report;
 mod research;
@@ -238,44 +246,45 @@ fn external_link(url: &str) -> Result<reqwest::Url, String> {
 #[tauri::command]
 fn external(url: String) -> Result<(), String> {
     let link = external_link(&url)?;
-    std::process::Command::new("/usr/bin/open")
-        .arg(link.as_str())
-        .spawn()
-        .map_err(|_| "无法打开链接")?;
-    Ok(())
+    platform::open_url(link.as_str())
 }
 fn main() {
     if research::repo_tool::serve_if_requested() {
         return;
     }
-    tauri::Builder::default()
-        .menu(menu::build)
-        .on_menu_event(|app, event| {
-            let action = event.id().as_ref();
-            if action == "about" {
-                native::show_about();
-                return;
-            }
-            if matches!(
-                action,
-                "search"
-                    | "new"
-                    | "reopen-tab"
-                    | "sidebar"
-                    | "close"
-                    | "export"
-                    | "settings"
-                    | "previous-tab"
-                    | "next-tab"
-            ) {
-                let _ = app.emit("workspace-action", action);
-            }
-        })
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build);
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(|app, event| {
+        let action = event.id().as_ref();
+        if action == "about" {
+            native::show_about();
+            return;
+        }
+        if matches!(
+            action,
+            "search"
+                | "new"
+                | "reopen-tab"
+                | "sidebar"
+                | "close"
+                | "export"
+                | "settings"
+                | "previous-tab"
+                | "next-tab"
+        ) {
+            let _ = app.emit("workspace-action", action);
+        }
+    });
+    builder
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(app) = window.try_state::<App>() {
                     let o = app.db.options();
-                    if o.enabled && o.background {
+                    if o.enabled && o.background && native::background_window_available() {
                         api.prevent_close();
                         let _ = window.hide();
                     }
@@ -367,6 +376,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("无法启动 RepoSwell")
         .run(|handle, event| {
+            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
                 has_visible_windows: false,
                 ..
@@ -374,6 +384,8 @@ fn main() {
             {
                 native::reveal(handle);
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (handle, event);
         });
 }
 #[cfg(test)]

@@ -1,10 +1,14 @@
 //! A typed text snapshot is the only input. AppKit selects the destination;
 //! neither the IPC caller nor repository content can supply a filesystem path.
 use super::*;
+#[cfg(target_os = "macos")]
 use std::ffi::c_void;
+#[cfg(target_os = "macos")]
 use tokio::sync::oneshot;
 
+#[cfg(target_os = "macos")]
 type Reply = oneshot::Sender<i32>;
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn ga_export(
         window: *mut c_void,
@@ -14,6 +18,7 @@ unsafe extern "C" {
         done: extern "C" fn(*mut c_void, i32),
     );
 }
+#[cfg(target_os = "macos")]
 extern "C" fn complete(context: *mut c_void, status: i32) {
     // ga_export completes exactly once, including cancellation and setup errors.
     let reply = unsafe { Box::from_raw(context.cast::<Reply>()) };
@@ -43,6 +48,7 @@ fn encode(report: &Value) -> Result<Vec<u8>, String> {
     }
     Ok(data)
 }
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn export_pdf(window: tauri::WebviewWindow, report: Value) -> Result<bool, String> {
     let bytes = encode(&report)?;
@@ -68,6 +74,14 @@ pub async fn export_pdf(window: tauri::WebviewWindow, report: Value) -> Result<b
         Ok(-2) => Err("请先关闭当前窗口的对话框".into()),
         _ => Err("无法导出 PDF，请检查保存位置与可用空间".into()),
     }
+}
+
+/// Windows/Linux export through the system print dialog from the WebView. The
+/// macOS build keeps the native CoreText + NSSavePanel path above.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn export_pdf(_window: tauri::WebviewWindow, _report: Value) -> Result<bool, String> {
+    Err("当前平台通过系统打印对话框导出 PDF".into())
 }
 #[cfg(test)]
 mod tests {

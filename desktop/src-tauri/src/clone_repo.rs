@@ -1,8 +1,11 @@
 //! Local, cancellable clone jobs. Repository URLs are derived from validated IDs.
 use super::*;
+#[cfg(unix)]
 use std::{
     ffi::CString,
     os::unix::{ffi::OsStrExt, process::CommandExt},
+};
+use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -10,6 +13,10 @@ use std::{
         Arc,
     },
 };
+#[cfg(target_os = "macos")]
+pub mod picker;
+#[cfg(not(target_os = "macos"))]
+#[path = "clone_repo/picker_portable.rs"]
 pub mod picker;
 mod progress;
 
@@ -114,17 +121,22 @@ fn run_clone(
         .tempdir_in(target.parent().ok_or("保存目录无效")?)
         .map_err(|_| "无法创建临时目录，请检查文件夹权限")?;
     let temp = staging.path().join("checkout");
-    let mut child = Command::new("/usr/bin/git")
+    let empty_config = staging.path().join("empty.gitconfig");
+    std::fs::write(&empty_config, b"").map_err(|_| "无法创建临时 Git 配置")?;
+    let no_hooks = staging.path().join("no-hooks");
+    std::fs::create_dir(&no_hooks).map_err(|_| "无法创建临时 Git 配置")?;
+    let mut command = Command::new(platform::git_program());
+    command
         .current_dir(staging.path())
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", &empty_config)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg("-c")
+        .arg("credential.helper=")
+        .arg("-c")
+        .arg(format!("core.hooksPath={}", no_hooks.display()))
         .args([
-            "-c",
-            "credential.helper=",
-            "-c",
-            "core.hooksPath=/dev/null",
             "clone",
             "--progress",
             "--single-branch",
@@ -134,10 +146,14 @@ fn run_clone(
             remote,
         ])
         .arg(&temp)
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(target_os = "windows")]
+    platform::hide_console_std(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|_| "无法启动 Git，请确认系统已安装 Git")?;
     let stderr = child.stderr.take().expect("piped stderr");
@@ -176,8 +192,20 @@ fn wait_git(child: &mut Child, cancel: &AtomicU8) -> Result<bool, String> {
         }
         // process_group(0) starts a new group for Git and its transport/pack
         // helpers. Stop them together before waiting for the stderr reader.
+        #[cfg(unix)]
         unsafe {
             libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut killer = Command::new("taskkill");
+            killer.args(["/PID", &child.id().to_string(), "/T", "/F"]);
+            platform::hide_console_std(&mut killer);
+            let _ = killer
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -190,6 +218,7 @@ fn wait_git(child: &mut Child, cancel: &AtomicU8) -> Result<bool, String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn publish(temp: &Path, target: &Path) -> Result<(), String> {
     let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| "保存目录无效");
     let (from, to) = (path(temp)?, path(target)?);
@@ -202,6 +231,57 @@ fn publish(temp: &Path, target: &Path) -> Result<(), String> {
     }
     Err("无法保存克隆结果，请检查文件夹权限".into())
 }
+#[cfg(target_os = "linux")]
+fn publish(temp: &Path, target: &Path) -> Result<(), String> {
+    let path = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| "保存目录无效");
+    let (from, to) = (path(temp)?, path(target)?);
+    // Linux has no renamex_np; renameat2 with RENAME_NOREPLACE gives the same
+    // atomic, never-overwrite guarantee and fails instead of falling back.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    if std::io::Error::last_os_error().kind() == std::io::ErrorKind::AlreadyExists {
+        return Err(EXISTS.into());
+    }
+    Err("无法保存克隆结果，请检查文件夹权限".into())
+}
+#[cfg(target_os = "windows")]
+fn publish(temp: &Path, target: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    let wide = |p: &Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let (from, to) = (wide(temp), wide(target));
+    // Without MOVEFILE_REPLACE_EXISTING this is the Windows equivalent of an
+    // exclusive directory rename: an existing target is never replaced.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        return Ok(());
+    }
+    if target.symlink_metadata().is_ok() {
+        return Err(EXISTS.into());
+    }
+    Err("无法保存克隆结果，请检查文件夹权限".into())
+}
 
 #[cfg(test)]
 mod tests {
@@ -209,9 +289,9 @@ mod tests {
     use std::{fs, sync::Mutex};
 
     fn git(path: &Path, args: &[&str]) -> String {
-        let r = Command::new("/usr/bin/git")
+        let r = Command::new(platform::git_program())
             .current_dir(path)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", platform::null_device())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .args([
                 "-c",

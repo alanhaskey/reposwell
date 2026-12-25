@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-tests:
+    name: Rust tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+          - name: linux-x64
+            os: ubuntu-22.04
+          - name: macos-arm64
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf xdg-utils libxdo-dev libssl-dev build-essential \
+            curl wget file pkg-config libdbus-1-dev
+      - name: Run backend tests
+        working-directory: desktop
+        run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+
+  ui-tests:
+    name: UI regression
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        working-directory: desktop
+        run: |
+          npm install --no-save --prefix .ci playwright@1.66.1
+          NODE_PATH="$PWD/.ci/node_modules" npx --yes playwright@1.66.1 install --with-deps chromium
+      - name: Run UI regression
+        working-directory: desktop
+        env:
+          NODE_PATH: ${{ github.workspace }}/desktop/.ci/node_modules
+          PLAYWRIGHT_CHANNEL: chromium
+        run: node test/ui.cjs

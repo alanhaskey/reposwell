@@ -21,23 +21,7 @@ struct Runner {
 }
 
 pub(super) fn find_in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let dirs = std::env::split_paths(&path);
-    dirs.map(|dir| dir.join(name)).find(|path| path.is_file())
-}
-
-pub(super) fn expand_path(value: &str) -> PathBuf {
-    if value == "~" {
-        return std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(value));
-    }
-    if let Some(rest) = value.strip_prefix("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
-    }
-    PathBuf::from(value)
+    platform::find_in_path(name)
 }
 
 fn runner_from_command(value: &str) -> Result<Runner, String> {
@@ -45,26 +29,23 @@ fn runner_from_command(value: &str) -> Result<Runner, String> {
     if value.contains('\n') || value.contains('\r') || value.contains('\0') {
         return Err("DSH 可执行文件路径无效".into());
     }
-    if value.contains('/') || value.starts_with('~') {
-        let path = expand_path(value);
-        return path
-            .is_file()
-            .then_some(Runner {
-                program: path,
-                prefix: Vec::new(),
+    platform::resolve_program(value)
+        .map_err(|_| {
+            if platform::path_like(value) {
+                format!("无法找到 DSH 可执行文件：{value}")
+            } else {
+                format!("无法在 PATH 中找到 DSH 命令：{value}")
+            }
+        })
+        .map(|program| {
+            let (program, prefix) = platform::command_parts(program);
+            Runner {
+                program,
+                prefix,
                 label: "已配置的 DSH",
                 electron: false,
-            })
-            .ok_or_else(|| format!("无法找到 DSH 可执行文件：{value}"));
-    }
-    find_in_path(value)
-        .map(|program| Runner {
-            program,
-            prefix: Vec::new(),
-            label: "已配置的 DSH",
-            electron: false,
+            }
         })
-        .ok_or_else(|| format!("无法在 PATH 中找到 DSH 命令：{value}"))
 }
 
 fn find_runner(app: &App) -> Result<Runner, String> {
@@ -94,13 +75,15 @@ fn find_runner(app: &App) -> Result<Runner, String> {
         }
     }
     if let Some(program) = find_in_path("dsh") {
+        let (program, prefix) = platform::command_parts(program);
         return Ok(Runner {
             program,
-            prefix: Vec::new(),
+            prefix,
             label: "PATH 中的 dsh",
             electron: false,
         });
     }
+    #[cfg(target_os = "macos")]
     for root in [
         "/Applications",
         &format!("{}/Applications", std::env::var("HOME").unwrap_or_default()),
@@ -165,7 +148,7 @@ pub(super) fn ensure_workspace(
         .join("v1")
         .join(&reader.sha);
     if target.is_dir() {
-        return std::fs::canonicalize(&target).map_err(|_| "无法读取 DSH 源码快照".to_string());
+        return platform::canonicalize(&target).map_err(|_| "无法读取 DSH 源码快照".to_string());
     }
     std::fs::create_dir_all(target.parent().unwrap_or(&root))
         .map_err(|_| "无法创建 DSH 源码快照目录".to_string())?;
@@ -182,7 +165,7 @@ pub(super) fn ensure_workspace(
             return Err(format!("无法保存 DSH 源码快照：{error}"));
         }
     }
-    std::fs::canonicalize(&target).map_err(|_| "无法读取 DSH 源码快照".to_string())
+    platform::canonicalize(&target).map_err(|_| "无法读取 DSH 源码快照".to_string())
 }
 
 const DSH_SNAPSHOT_META_LIMIT_KB: u64 = 64 * 1024;
@@ -227,7 +210,7 @@ pub(super) fn prepare_progressive(
     let workspace = progressive_workspace(reader);
     std::fs::create_dir_all(&workspace).map_err(|_| "无法创建 DSH 按需工作区".to_string())?;
     let workspace =
-        std::fs::canonicalize(&workspace).map_err(|_| "无法读取 DSH 按需工作区".to_string())?;
+        platform::canonicalize(&workspace).map_err(|_| "无法读取 DSH 按需工作区".to_string())?;
     let config_dir = data_base(reader.app).join("dsh-config");
     std::fs::create_dir_all(&config_dir).map_err(|_| "无法创建 DSH 配置目录".to_string())?;
     let digest = &hash(&format!("repo-tool-v1\0{}\0{}", reader.repo.id, reader.sha))[..20];
@@ -576,6 +559,14 @@ async fn run_dsh(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    {
+        command
+            .env("USERPROFILE", &dsh_home)
+            .env("APPDATA", &dsh_home)
+            .env("LOCALAPPDATA", &dsh_home);
+    }
+    platform::hide_console_tokio(&mut command);
     progress("启动本机 DSH…");
     let mut child = command
         .spawn()
@@ -834,7 +825,7 @@ mod tests {
         let prepared = prepare_progressive(&reader, &paths, false, &|_| {}).unwrap();
         assert_eq!(
             prepared.workspace,
-            std::fs::canonicalize(workspace).unwrap()
+            platform::canonicalize(&workspace).unwrap()
         );
         let patch = std::fs::read_to_string(&prepared.patch).unwrap();
         assert!(patch.contains("tool-fs\n  disabled: true"));

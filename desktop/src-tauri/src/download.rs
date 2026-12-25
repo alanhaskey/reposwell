@@ -2,7 +2,7 @@
 use crate::{
     array, github,
     jobs::{Job, Kind},
-    text, App,
+    platform, text, App,
 };
 use reqwest::{Response, Url};
 use serde_json::{json, Value};
@@ -149,6 +149,32 @@ fn save_unique(
     }
     Err("下载目录中同名文件过多".into())
 }
+#[cfg(target_os = "windows")]
+fn windows_download_name_ok(name: &str) -> bool {
+    if name.contains(['<', '>', '"', '|', '?', '*']) || name.ends_with(' ') || name.ends_with('.') {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(|c| c == ' ' || c == '.');
+    let upper = stem.to_ascii_uppercase();
+    !matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !(upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit())
+}
+#[cfg(target_os = "windows")]
+fn mark_windows_download(path: &Path) -> Result<(), String> {
+    let mut stream = path.as_os_str().to_os_string();
+    stream.push(":Zone.Identifier");
+    std::fs::write(
+        PathBuf::from(stream),
+        "[ZoneTransfer]\r\nZoneId=3\r\n[RepoSwell]\r\nDownloadedBy=RepoSwell\r\n",
+    )
+    .map_err(|_| "无法写入下载来源标记，未保存".to_string())
+}
 const CANCELLED: &str = "下载已取消";
 #[tauri::command]
 pub fn cancel_download(app: tauri::State<'_, App>, job: u64) -> bool {
@@ -169,7 +195,17 @@ pub async fn download_asset(
     let work = async {
         let releases = github::release_list(&app, &name, false).await?;
         let (url, file, expected, digest) = asset(&name, array(&releases), &tag, id)?;
-        let dir = window.path().download_dir().map_err(|_| "未找到下载目录")?;
+        #[cfg(target_os = "windows")]
+        if !windows_download_name_ok(&file) {
+            return Err("不支持此文件名".into());
+        }
+        let dir = match window.path().download_dir() {
+            Ok(dir) => dir,
+            Err(_) => platform::home_dir()
+                .map(|home| home.join("Downloads"))
+                .ok_or("未找到下载目录")?,
+        };
+        std::fs::create_dir_all(&dir).map_err(|_| "未找到下载目录")?;
         let response = public_get(&app, url, Duration::from_secs(3600)).await?;
         transfer(
             response,
@@ -246,17 +282,25 @@ async fn transfer(
         }
     }
     tmp.as_file().sync_all().map_err(|_| "写入下载文件失败")?;
-    let stamp = format!("0083;{:x};RepoSwell;", chrono::Utc::now().timestamp());
-    let marked = std::process::Command::new("/usr/bin/xattr")
-        .args(["-w", "com.apple.quarantine", &stamp])
-        .arg(tmp.path())
-        .status();
-    if !marked.is_ok_and(|s| s.success()) {
-        return Err("无法设置 macOS 下载安全标记，未保存".into());
+    #[cfg(target_os = "macos")]
+    {
+        let stamp = format!("0083;{:x};RepoSwell;", chrono::Utc::now().timestamp());
+        let marked = std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", &stamp])
+            .arg(tmp.path())
+            .status();
+        if !marked.is_ok_and(|s| s.success()) {
+            return Err("无法设置 macOS 下载安全标记，未保存".into());
+        }
     }
     task.begin_save()?;
     notify(received, total, "saving");
     let path = save_unique(tmp, dir, file)?;
+    #[cfg(target_os = "windows")]
+    if mark_windows_download(&path).is_err() {
+        let _ = std::fs::remove_file(&path);
+        return Err("无法写入下载来源标记，未保存".into());
+    }
     Ok(path.file_name().unwrap().to_string_lossy().into_owned())
 }
 #[cfg(test)]
@@ -327,6 +371,7 @@ mod tests {
                 name
             );
             assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), b"sample");
+            #[cfg(target_os = "macos")]
             assert!(std::process::Command::new("/usr/bin/xattr")
                 .args(["-p", "com.apple.quarantine"])
                 .arg(dir.path().join(name))
@@ -334,6 +379,13 @@ mod tests {
                 .unwrap()
                 .status
                 .success());
+            #[cfg(target_os = "windows")]
+            {
+                let mut stream = dir.path().join(name).as_os_str().to_os_string();
+                stream.push(":Zone.Identifier");
+                let marker = std::fs::read_to_string(PathBuf::from(stream)).unwrap();
+                assert!(marker.contains("ZoneId=3"));
+            }
         }
     }
     #[tokio::test]

@@ -1,6 +1,6 @@
 [package]
 name = "reposwell"
-version = "0.14.1"
+version = "1.0.0"
 edition = "2021"
 
 [build-dependencies]
@@ -8,14 +8,13 @@ cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-block2 = "0.6"
 libc = "0.2"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 tempfile = "3"
 flate2 = "1"
 tar = { version = "0.4.46", default-features = false }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-notification = "2.8.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["json", "gzip"] }
@@ -25,7 +24,16 @@ chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 base64 = "0.22"
 sha2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 security-framework = "3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native", "sync-secret-service", "crypto-rust"] }
+open = "5.4.5"
 
 [profile.dev]
 debug = 0
