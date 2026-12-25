@@ -27,6 +27,7 @@ mod storage;
 mod store;
 mod taste;
 mod translate;
+mod update;
 mod watch;
 use provider::{Platform, Repo, Source};
 use serde_json::{json, Value};
@@ -334,6 +335,9 @@ fn main() {
             research::samples::save_research_sample,
             research::samples::remove_research_sample,
             research::samples::clear_research_samples,
+            update::update_check,
+            update::update_download,
+            update::update_open,
             translate::translation_control,
             translate::translate_selection,
             translate::translate,

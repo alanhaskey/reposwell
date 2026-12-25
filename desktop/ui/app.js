@@ -41,6 +41,7 @@ import { exportPdf } from './report.js';
 import { usagePage } from './usage.js';
 import { createSearch } from './search.js';
 import { createNotifications } from './notifications.js';
+import { createUpdates } from './updates.js';
 const $ = (s) => document.querySelector(s);
 const { invoke } = window.__TAURI__.core;
 const track = (key) => invoke('track', { key }).catch(() => {});
@@ -1204,6 +1205,15 @@ const releases = createReleases({
       openDocument: (...args) => openDocument(t, ...args),
     }),
 });
+const updates = createUpdates({
+  nextId,
+  invoke,
+  listen: window.__TAURI__.event.listen,
+  taskCenter,
+  external,
+  date,
+  version: () => cfg.version,
+});
 const defaultPath = (t) => t.data.readmePath || 'README.md';
 function loadMedia(t, url) {
   return cachedMedia(t.name, url, async () =>
@@ -2139,8 +2149,8 @@ function settings() {
       }),
     ),
   );
-  const keys = { general: '模型与平台', storage: '存储与备份', watch: '动态提醒' };
-  const panels = { general: general(), storage: null, watch: null };
+  const keys = { general: '模型与平台', storage: '存储与备份', watch: '动态提醒', updates: '软件更新' };
+  const panels = { general: general(), storage: null, watch: null, updates: null };
   const sections = div('seg pref-tabs');
   const y = {};
   let current;
@@ -2178,12 +2188,14 @@ function settings() {
       });
     if (key === 'watch' && !panels.watch)
       panels.watch = notices.settings(cfg.hasToken, (on) => dirty('watch', on));
+    if (key === 'updates' && !panels.updates) panels.updates = updates.settings();
     for (const b of sections.children) {
       b.classList.toggle('on', b.dataset.section === key);
       b.setAttribute('aria-pressed', String(b.dataset.section === key));
     }
     p.append(panels[key]);
     if (p.isConnected) scroll.scrollTop = y[key] || 0;
+    if (key === 'updates') panels.updates.open?.();
   };
   p.section('general');
   p.suspend = () => panels.general.suspend();
@@ -2613,6 +2625,7 @@ function workspaceAction(action) {
 }
 async function boot() {
   await clones.attach();
+  await updates.attach();
   await window.__TAURI__.event.listen('download-progress', ({ payload }) => releases.progress(payload));
   await window.__TAURI__.event.listen('workspace-action', ({ payload }) => workspaceAction(payload));
   const { listen } = window.__TAURI__.event;

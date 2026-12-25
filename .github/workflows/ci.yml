@@ -66,3 +66,4 @@ jobs:
         run: |
           node test/ui.cjs
           node test/ui-platform.cjs
+          node test/ui-update.cjs

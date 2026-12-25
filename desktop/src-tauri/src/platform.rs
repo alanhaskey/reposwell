@@ -175,6 +175,23 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Open a local update package only after the updater has verified its path and
+/// checksum. The frontend never supplies a filesystem path to this helper.
+pub fn open_path(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("/usr/bin/open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "无法打开更新包".into());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        open::that_detached(path).map_err(|_| "无法打开更新包".to_string())
+    }
+}
+
 pub fn git_program() -> PathBuf {
     #[cfg(target_os = "macos")]
     {

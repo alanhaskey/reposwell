@@ -16,11 +16,19 @@
 
 ### 平台差异与发布
 
-- 1.0.0 以 Windows 首发：Windows 只提供 NSIS 安装包（不提供 MSI）；Linux 提供 deb 与 AppImage；macOS 提供 Apple Silicon + Intel 通用 DMG 与 ZIP。发布流程、分支/tag 触发与资产命名见 [构建与测试](../desktop/BUILD.md)；当前版本说明见 [1.0.0 发布说明](releases/v1.0.0.md)。
-- 1.0.0 的发布采用 `release/v1.0.0-windows`、`-linux`、`-macos` 分支依次向同一 draft Release 追加资产，验收后人工 `gh release edit v1.0.0 --draft=false` 发布；不依赖 push tag 自动发布（draft 创建后同一 tag 再 push 不能可靠触发 `on: push tags`）。`release.yml` 的 tag 触发三平台构建并在三平台全部成功后自动发布，仅作为未来三平台同时构建的路径。
+- 当前版本 1.1.0（Windows 首发、三平台资产）：Windows 只提供 NSIS 安装包（不提供 MSI）；Linux 提供 deb 与 AppImage；macOS 提供 Apple Silicon + Intel 通用 DMG 与 ZIP。1.0.0 是首个多平台版本；1.1.0 沿用资产结构并新增页签内软件更新。发布流程、分支/tag 触发与资产命名见 [构建与测试](../desktop/BUILD.md)；当前版本说明见 [1.1.0 发布说明](releases/v1.1.0.md)。
+- 1.1.0 的发布采用 `release/v1.1.0-windows`、`-linux`、`-macos` 分支依次向同一 draft Release 追加资产，验收后人工 `gh release edit v1.1.0 --draft=false` 发布；不依赖 push tag 自动发布（draft 创建后同一 tag 再 push 不能可靠触发 `on: push tags`）。当 tag 触发 `prepare` 时，若该 Release 已公开发布且 6 个预期资产（Windows exe、Linux deb/AppImage、macOS DMG/ZIP、`SHA256SUMS.txt`）齐全，`skip=true` 并跳过全部重建，避免 staged 发布完成后 tag 事件重复覆盖；tag 直接触发三平台构建并在三平台全部成功后自动发布，仅作为未来三平台同时构建的路径。
 - macOS 保留原生菜单栏、AppKit 通知/关于/目录选择/钥匙串与 Core Text + Quartz 直接导出 PDF；Windows/Linux 没有原生菜单栏（快捷键用 Ctrl），通知经 tauri-plugin-notification，目录选择经 tauri-plugin-dialog，凭据分别存 Windows 凭据管理器与 Linux Secret Service，PDF 通过只读打印视图与系统打印对话框“另存为 PDF”。Windows/Linux 的关闭窗口隐藏到托盘需要自动检查已开启、勾选“关闭窗口后继续检查”且托盘可用；Linux 无托盘时关闭窗口直接退出。macOS 勾选后关闭窗口只隐藏到 Dock。
-- 应用数据目录：macOS 为 `~/Library/Application Support/local.ga.github-assistant`；Windows 为 `%LOCALAPPDATA%\local.ga.github-assistant`（由 `tauri.windows.conf.json` 的 `$LOCALDATA` 决定）；Linux 为 `$XDG_DATA_HOME/local.ga.github-assistant`（默认 `~/.local/share`）。`insights.sh` 只读取 macOS 数据目录。macOS 沿用原 Preview 的应用标识、数据库与 `local.ga.github-assistant` 钥匙串服务名；Windows/Linux 1.0.0 使用相同标识与服务名约定但没有旧数据。
-- 1.0.0 的 Windows 安装包未进行代码签名，macOS Release 构建采用 ad-hoc 签名且未公证；当前没有应用内自动更新。签名、公证和下载校验的限制见 [构建与测试](../desktop/BUILD.md) 与 [1.0.0 发布说明](releases/v1.0.0.md)。
+- 应用数据目录：macOS 为 `~/Library/Application Support/local.ga.github-assistant`；Windows 为 `%LOCALAPPDATA%\local.ga.github-assistant`（由 `tauri.windows.conf.json` 的 `$LOCALDATA` 决定）；Linux 为 `$XDG_DATA_HOME/local.ga.github-assistant`（默认 `~/.local/share`）。`insights.sh` 只读取 macOS 数据目录。macOS 沿用原 Preview 的应用标识、数据库与 `local.ga.github-assistant` 钥匙串服务名；Windows/Linux 自 1.0.0 起使用相同标识与服务名约定但没有更早的旧数据。
+- 1.1.0 的 Windows 安装包与更新包未进行代码签名，macOS Release 构建采用 ad-hoc 签名且未公证。软件更新见下节；签名、公证和下载校验的限制见 [构建与测试](../desktop/BUILD.md) 与 [1.1.0 发布说明](releases/v1.1.0.md)。
+
+### 软件更新（1.1.0 起）
+
+- 设置页新增「软件更新」页签；[updates.js](../desktop/ui/updates.js) 打开页签时调用 `update_check(force:false)`，首次需要联网，结果在本机 `app-update:latest` 缓存 6 小时；点「检查更新」传 `force:true` 强制复查。启动时和后台定时不会检查。只请求 `https://api.github.com/repos/alanhaskey/reposwell/releases/latest` 的正式 Release，`draft`/`prerelease` 不参与。匿名检查被 GitHub 限流（403/429）且已保存 GitHub Token 时才重试一次，Token 只发给 GitHub API；检查不上传用户数据，更新说明正文不写入统计。
+- [update.rs](../desktop/src-tauri/src/update.rs) 按 semver 比较当前版本与最新正式版，只有 latest > current 才显示更新。按平台从 Release 资产中选择：Windows x64 为 `RepoSwell-<v>-windows-x64-setup.exe`，Linux 在 `APPIMAGE` 环境变量存在时选 `...-linux-x64.AppImage`、否则 `...-linux-x64.deb`，macOS 选 `...-macOS-universal.dmg`；资产名与下载地址必须与 `https://github.com/alanhaskey/reposwell/releases/download/<tag>/<name>` 完全匹配。当前平台无匹配资产时返回 `asset:null`，界面提供 Release 页面链接。
+- 下载前必须读取同一 Release 的 `SHA256SUMS.txt`，要求其中当前平台资产的 SHA-256 唯一且格式正确（缺失、冲突、格式异常均拒绝）；GitHub 资产 `digest` 有值时也须一致。下载复用 [download.rs](../desktop/src-tauri/src/download.rs) 的安全传输、大小限制、临时文件、原子保存和平台来源标记；取消复用 `cancel_download(job)`，任务中心显示进度；`update-progress` 的 phase 为 `downloading`/`verifying`/`saving`。更新包存到应用数据目录 `updates/<version>/<asset>`（与 `backups/` 同级），并写入 `updates/downloaded.json`；成功下载清理旧版本目录，当前版本已校验的包可复用而无需重下。
+- `update_open` 读取本地记录：要求版本比当前新、文件位于 `updates/` 内、大小和重新计算的 SHA-256 匹配；不一致会删除文件与记录并要求重新下载。通过后由系统打开：Windows NSIS 安装程序；Linux AppImage 设置可执行并启动，deb 交给系统；macOS 打开 DMG。不会静默安装，也不会自动退出 RepoSwell；界面提示用户先退出再完成安装。1.0.0 没有此入口，需手动下载 1.1.0 一次。
+- 更新相关统计只记录聚合事件：`update_check`、`update_download`、`update_download_cancel`、`update_download_error`、`update_open`（次数/耗时），不保存更新说明正文、仓库内容或用户数据。更新说明正文在页签内按纯文本显示（不解析 HTML）。当前仍无 `tauri-plugin-updater`、无自动安装、无后台自动检查；更新包未使用发行证书签名，macOS 为 ad-hoc 且未公证。
 
 ### 核验与凭据状态
 
@@ -87,10 +95,10 @@
 
 ## 任务中心与存储
 
-- [maintenance.js](../desktop/ui/maintenance.js) 只聚合各模块当前进行中的任务快照：克隆、附件下载、README 翻译和「问项目」。入口位于窗口右上角、消息中心铃铛左侧，不占用侧栏导航。任务状态、进度和取消逻辑仍由各模块持有；任务中心不复制任务，也不把任务写入重启会话。各模块通过 `taskCenter.changed()` 通知列表刷新。翻译仍可暂停和继续，其余任务可取消。
+- [maintenance.js](../desktop/ui/maintenance.js) 只聚合各模块当前进行中的任务快照：克隆、附件下载、软件更新下载、README 翻译和「问项目」。入口位于窗口右上角、消息中心铃铛左侧，不占用侧栏导航。任务状态、进度和取消逻辑仍由各模块持有；任务中心不复制任务，也不把任务写入重启会话。各模块通过 `taskCenter.changed()` 通知列表刷新。翻译仍可暂停和继续，其余任务可取消。
 - 存储与备份面板由设置页的「存储与备份」页签按需创建（`storageSettings({ invoke, onConversationsCleared })`），任务中心不再承载存储操作。面板读取 SQLite `cache` 和 `research_threads` 的条目数与字节数；缓存卡的垃圾桶图标只清 `cache` + 内存源码索引，问项目对话卡只清 `research_threads` 并通知内存 `clearConversations`，二者互不影响。`storageIconButton` 的首次点击切换标题、`aria-label` 与 `.confirming` 状态，5 秒后自动撤销，第二次点击才调用 `clear_cache` / `clear_research_threads` / `restore_backup` / `delete_backup`。`delete_backup_impl` 先用 `valid_backup_name` / `backup_path` 限定在备份目录内，再删单个文件并返回新概览；`clear_cache_impl` 不再清对话。列表每行有恢复、删除两个图标按钮；「本地备份」标题旁是备份图标按钮。冗长的范围、保留和恢复说明在 `details.pref-note.storage-note` 中；设置页接口、凭据和 DSH 帮助也改为同类可展开说明，默认收起。问项目设置里的「清空问答样本」与 Token 统计页的「清空统计」也改为垃圾桶图标按钮；前者沿用已有确认对话框，后者第一次点击进入 5 秒 `.confirming` 状态。
 - [storage.rs](../desktop/src-tauri/src/storage.rs) 使用 SQLite online backup API 在应用数据目录的 `backups/` 创建一致性快照，文件名由本地时间、毫秒和序号组成，只保留最近 7 份。恢复前校验 `PRAGMA quick_check` 和核心表，且要求没有进行中的任务；随后先自动备份当前数据，再恢复所选快照并清理内存索引。备份文件名只接受 `RepoSwell-*.sqlite3`，拒绝路径分隔符和符号链接。备份不包含系统凭据存储中的凭据或前端窗口布局。
 
 ## 验证
 
-桌面端按[构建与测试](../desktop/BUILD.md)运行 Rust、界面回归和签名检查。DSH 子进程回归使用本机假 CLI 与模拟事件，不调用模型；真实 DSH、GitHub、模型、浏览器导出另行验收。历史测试数量与时延不是当前保证。
+桌面端按[构建与测试](../desktop/BUILD.md)运行 Rust、界面回归和签名检查。DSH 子进程回归使用本机假 CLI 与模拟事件，不调用模型；软件更新的版本/资产选择、`SHA256SUMS.txt` 校验、下载复用与篡改清理由 `update.rs` 单测和 UI 回归覆盖，真实 GitHub Release 的检查/下载/打开与系统安装另行验收。历史测试数量与时延不是当前保证。

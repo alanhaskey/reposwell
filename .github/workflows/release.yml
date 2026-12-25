@@ -20,11 +20,14 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       platforms: ${{ steps.meta.outputs.platforms }}
+      skip: ${{ steps.meta.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
       - name: Resolve tag, version and target platforms
         id: meta
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -53,10 +56,37 @@ jobs:
             exit 1
           fi
           grep -qE "^## ${VERSION//./\\.}([[:space:]]|$)" desktop/CHANGELOG.md
+          # Publishing a staged draft creates its tag, which can emit a tag push
+          # for this workflow. If that release is already public with every
+          # expected asset, it is complete: do not rebuild or overwrite it.
+          SKIP=false
+          if [ "$GITHUB_REF_TYPE" = "tag" ] &&
+             [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || true)" = "false" ] &&
+             [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq '.isPrerelease' 2>/dev/null || true)" = "false" ]; then
+            ASSETS=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            COMPLETE=true
+            for expected in \
+              "RepoSwell-${VERSION}-windows-x64-setup.exe" \
+              "RepoSwell-${VERSION}-linux-x64.deb" \
+              "RepoSwell-${VERSION}-linux-x64.AppImage" \
+              "RepoSwell-${VERSION}-macOS-universal.dmg" \
+              "RepoSwell-${VERSION}-macOS-universal.zip" \
+              "SHA256SUMS.txt"; do
+              if ! grep -qxF "$expected" <<<"$ASSETS"; then
+                COMPLETE=false
+                break
+              fi
+            done
+            if [ "$COMPLETE" = "true" ]; then
+              SKIP=true
+              PLATFORMS="none"
+            fi
+          fi
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
             echo "platforms=$PLATFORMS"
+            echo "skip=$SKIP"
           } >> "$GITHUB_OUTPUT"
 
   build-windows:
@@ -234,6 +264,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       needs.prepare.result == 'success' &&
+      needs.prepare.outputs.skip != 'true' &&
       (needs.build-windows.result == 'success' ||
        needs.build-linux.result == 'success' ||
        needs.build-macos.result == 'success')

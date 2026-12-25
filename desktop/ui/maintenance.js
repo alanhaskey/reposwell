@@ -1,7 +1,7 @@
 import { btn, div, el, head, icon, muted, small, space, toast } from './elements.js';
 import { byOS } from './os.js';
 
-const taskOrder = { clone: 0, download: 1, translate: 2, research: 3 };
+const taskOrder = { clone: 0, download: 1, update: 2, translate: 3, research: 4 };
 const taskState = {
   running: '进行中',
   paused: '已暂停',

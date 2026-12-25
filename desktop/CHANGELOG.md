@@ -1,6 +1,16 @@
 # RepoSwell · 仓潮桌面版更新记录
 
-[安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md) · [1.0.0 发布说明](../docs/releases/v1.0.0.md)
+[安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md) · [1.1.0 发布说明](../docs/releases/v1.1.0.md) · [1.0.0 发布说明（历史）](../docs/releases/v1.0.0.md)
+
+## 1.1.0 · 2026-12-25
+
+- 设置新增「软件更新」页签：打开页签时检查 GitHub 官方仓库 `alanhaskey/reposwell` 的最新正式 Release（结果缓存 6 小时），也可点「检查更新」立即复查；启动和应用后台不会自动检查。只比较正式版本号，草稿与 prerelease 不参与。
+- 按平台选择更新包：Windows x64 使用 NSIS `...windows-x64-setup.exe`，Linux 根据 `APPIMAGE` 环境选择 `...linux-x64.AppImage` 或 `...linux-x64.deb`，macOS 使用通用 `...macOS-universal.dmg`；当前平台无匹配资产时提供 Release 页面链接。
+- 下载更新前读取同一 Release 的 `SHA256SUMS.txt`，要求当前资产有唯一匹配的 SHA-256（缺失、冲突或格式异常均拒绝；GitHub 资产 `digest` 有值时必须一致）。下载显示进度、可取消，并复用任务中心与安全传输；更新包保存到应用数据目录 `updates/<版本>/` 并写入 `downloaded.json`，成功下载清理旧版本目录，已校验的当前版本包可复用。
+- 下载完成后可在页签内「打开安装包」：打开前重新校验版本、路径、大小与 SHA-256，不一致会移除文件与记录并要求重新下载；通过后由系统打开安装包（Windows NSIS、Linux AppImage/deb、macOS DMG），不会静默安装，也不会自动退出 RepoSwell；界面提示先退出应用再在系统安装界面完成升级。
+- 更新只使用官方 GitHub Releases；检查匿名请求，仅在匿名被限流（403/429）且已保存 GitHub Token 时重试一次，Token 只发往 GitHub API；更新检查不保存说明正文到统计，仅记录 `update_check`、`update_download`、`update_download_cancel`、`update_download_error`、`update_open` 聚合事件。
+- 1.0.0 用户需手动下载 1.1.0 安装包一次；1.1.0 起可使用页签内更新。当前仍没有 Tauri updater、自动安装或后台自动检查，更新包同样未使用发行证书签名、macOS 未公证（Windows SmartScreen、macOS Gatekeeper 仍可能提示）。
+- 发布流程：当 tag 触发 `prepare` 且该 Release 已公开发布、6 个预期资产（Windows exe、Linux deb/AppImage、macOS DMG/ZIP、`SHA256SUMS.txt`）齐全时，输出 `skip=true` 跳过全部重建，避免 staged 分支发布完成后 tag 事件重复覆盖；补充 1.1.0 发布说明与跨平台更新文档。
 
 ## 1.0.0 · 2026-12-25
 

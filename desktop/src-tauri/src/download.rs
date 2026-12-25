@@ -175,7 +175,7 @@ fn mark_windows_download(path: &Path) -> Result<(), String> {
     )
     .map_err(|_| "无法写入下载来源标记，未保存".to_string())
 }
-const CANCELLED: &str = "下载已取消";
+pub(crate) const CANCELLED: &str = "下载已取消";
 #[tauri::command]
 pub fn cancel_download(app: tauri::State<'_, App>, job: u64) -> bool {
     app.jobs.cancel_download(job)
@@ -233,7 +233,7 @@ pub async fn download_asset(
     app.db.stat(event, started.elapsed().as_millis() as u64);
     result
 }
-async fn transfer(
+pub(crate) async fn transfer(
     mut response: Response,
     dir: &Path,
     file: &str,

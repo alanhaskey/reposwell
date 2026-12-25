@@ -81,6 +81,10 @@ impl Job<'_> {
     }
     // Once the command resolves, late cancellation cannot override the outcome.
     pub fn finish_download(&self, result: Result<String, String>) -> Result<String, String> {
+        self.finish(result)
+    }
+    // Same publication boundary for commands whose success value is not a file name.
+    pub fn finish<T>(&self, result: Result<T, String>) -> Result<T, String> {
         let map = self.jobs.0.lock().unwrap();
         let tx = map.get(&self.key).ok_or("任务已结束")?;
         if tx.send_replace(Status::Finished) == Status::Cancelled {

@@ -23,6 +23,7 @@
   let profile;
   const deferred = (key) => new Promise((resolve) => waiting.set(key, resolve));
   const testOS = () => (['macos', 'windows', 'linux'].includes(window.__TEST_OS) ? window.__TEST_OS : 'macos');
+  const fixtureVersion = '91.82.73-test';
   const quote =
     'Text recognition runs entirely on your Mac. No images or recognized text are sent to a server.';
   const copy = 'Press ⌥ Space, drag to select a region and the text is copied to your clipboard.';
@@ -317,6 +318,38 @@
     backupDir: '/Users/fixture/Library/Application Support/local.ga.github-assistant/backups',
     backups: [],
   };
+  state.update = {
+    current: fixtureVersion,
+    latest: fixtureVersion,
+    available: false,
+    checkedAt: 1798170000,
+    cached: false,
+    release: {
+      version: fixtureVersion,
+      tag: 'v' + fixtureVersion,
+      title: `RepoSwell ${fixtureVersion} · 仓潮`,
+      body: '## 更新说明\n- 当前版本已是最新。',
+      url: `https://github.com/alanhaskey/reposwell/releases/tag/v${fixtureVersion}`,
+      publishedAt: '2026-12-20T08:00:00Z',
+      asset: { name: `RepoSwell-${fixtureVersion}-windows-x64-setup.exe`, size: 98000000 },
+    },
+    downloaded: null,
+  };
+  if (window.__TEST_UPDATE && typeof window.__TEST_UPDATE === 'object')
+    state.update = { ...state.update, ...structuredClone(window.__TEST_UPDATE) };
+  state.updateCheckError = null;
+  state.updateOpenError = null;
+  state.updateDownloadError = null;
+  state.holdUpdateDownload = false;
+  state.waitUpdateCheck = false;
+  const currentUpdate = () => ({
+    ...state.update,
+    ...(window.__TEST_UPDATE && typeof window.__TEST_UPDATE === 'object' ? window.__TEST_UPDATE : {}),
+  });
+  const rememberDownloaded = (value) => {
+    state.update = { ...state.update, downloaded: value };
+    if (window.__TEST_UPDATE && typeof window.__TEST_UPDATE === 'object') window.__TEST_UPDATE.downloaded = value;
+  };
   let researchThreads = {};
   try {
     researchThreads = JSON.parse(sessionStorage.getItem('fixture-research-threads') || '{}');
@@ -415,7 +448,7 @@
         return;
       case 'settings':
         return {
-          version: '91.82.73-test',
+          version: fixtureVersion,
           os: testOS(),
           autoRelease: state.autoRelease ?? true,
           hasKey: state.hasKey,
@@ -538,6 +571,7 @@
             clone: [1, 0],
             clone_cancel: [1, 0],
             clone_error: [1, 0],
+            ...(state.usageExtra || {}),
           },
           rows: params.days === 1 ? rows.slice(0, 2) : rows,
         };
@@ -757,6 +791,43 @@
       }
       case 'export_pdf':
         return !state.cancelExport;
+      case 'update_check': {
+        if (state.updateCheckError) throw state.updateCheckError;
+        if (state.waitUpdateCheck) await deferred('update-check');
+        return structuredClone(currentUpdate());
+      }
+      case 'update_download': {
+        if (state.updateDownloadError) throw state.updateDownloadError;
+        const info = currentUpdate();
+        const release = info.release || {};
+        const asset = release.asset || null;
+        const defaultResult = {
+          version: release.version || info.latest,
+          asset: asset?.name || '',
+          file: asset?.name || `RepoSwell-${release.version || info.latest}-update`,
+          size: asset?.size || 0,
+          sha256: 'a'.repeat(64),
+        };
+        const settle = (override) => {
+          const result = structuredClone(override || state.updateDownloadResult || defaultResult);
+          rememberDownloaded(structuredClone(result));
+          return result;
+        };
+        if (!state.holdUpdateDownload) return settle();
+        return new Promise((resolve, reject) => {
+          waiting.set('update-download-' + params.job, ({ error, result } = {}) => {
+            waiting.delete('update-download-' + params.job);
+            if (error) reject(error);
+            else resolve(settle(result));
+          });
+        });
+      }
+      case 'update_open':
+        if (state.updateOpenError) {
+          rememberDownloaded(null);
+          throw state.updateOpenError;
+        }
+        return true;
       case 'release_summary':
         if (state.waitSummary) await deferred('summary');
         if (state.summaryError) throw Error('模拟摘要失败');
@@ -1045,6 +1116,7 @@
       listen: async (event, handler) => {
         if (event === 'repo-profile') profile = handler;
         else if (event === 'download-progress') state.progress = handler;
+        else if (event === 'update-progress') state.updateProgress = state['update-progress'] = handler;
         else if (event === 'clone-progress') state['clone-progress'] = handler;
         else if (event === 'workspace-action') state.menu = handler;
         else state[event] = handler;
