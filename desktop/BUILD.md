@@ -41,7 +41,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 npm install --global @tauri-apps/cli@2.13.1
-tauri build --bundles nsis -- --locked
+# PowerShell 7 会把单独的 -- 吞掉；用 cmd 包一层保留 `-- --locked`
+cmd /c "tauri build --bundles nsis -- --locked"
 # 产物：src-tauri/target/release/bundle/nsis/RepoSwell_1.0.0_x64-setup.exe
 ```
 

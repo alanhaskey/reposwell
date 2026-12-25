@@ -80,6 +80,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked
       - name: Build NSIS installer
         working-directory: desktop
+        shell: bash
         run: tauri build --bundles nsis -- --locked
       - name: Smoke test installer and app (non-blocking)
         continue-on-error: true
