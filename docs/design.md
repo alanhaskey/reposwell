@@ -4,21 +4,29 @@
 
 ## 产品边界
 
-[macOS 桌面端](../desktop/README.md) 是仓库唯一维护的产品：Tauri + Rust 应用，页面通过内置 WebView 经 IPC 调用 Rust，不依赖本地服务或 Node 运行时。桌面巡检由 Rust 定时执行；首次观察只记录状态，后续变化与站内消息在同一事务落库，再由 macOS 合并提醒。权限由用户主动申请，系统拒绝时不影响站内消息。巡检不使用模型，统计只新增进入消息中心和打开动态的聚合计数。
+[Windows、Linux 与 macOS 桌面端](../desktop/README.md) 是仓库唯一维护的产品：Tauri + Rust 应用，页面通过内置 WebView 经 IPC 调用 Rust，不依赖本地服务或 Node 运行时。桌面巡检由 Rust 定时执行；首次观察只记录状态，后续变化与站内消息在同一事务落库，再由系统通知提醒（macOS 原生通知；Windows/Linux 经 tauri-plugin-notification）。权限由用户主动申请，系统拒绝时不影响站内消息。巡检不使用模型，统计只新增进入消息中心和打开动态的聚合计数。可选的 DSH/Codex 引擎只在用户显式开启时由 Rust 调起本地只读子进程，不随安装包分发。
 
-桌面从 0.5.0 起通过 [provider.rs](../desktop/src-tauri/src/provider.rs) 统一公开项目资料、分支、检索与巡检。GitHub 保留原 `owner/repo` 标识；Gitee 使用 `gitee:owner/repo`，只在构造 API 路径和展示时去除前缀。页签、资料库、分支快照、版本摘要、模型解读和巡检都用完整标识，避免旧数据迁移及同名冲突。消息和巡检额外校验平台。平台 Token 分别存放在钥匙串，模型调用不读取平台凭据。
+桌面从 0.5.0 起通过 [provider.rs](../desktop/src-tauri/src/provider.rs) 统一公开项目资料、分支、检索与巡检。GitHub 保留原 `owner/repo` 标识；Gitee 使用 `gitee:owner/repo`，只在构造 API 路径和展示时去除前缀。页签、资料库、分支快照、版本摘要、模型解读和巡检都用完整标识，避免旧数据迁移及同名冲突。消息和巡检额外校验平台。平台 Token 分别存放在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service；Linux 没有可用 Secret Service 时不能保存密钥），模型调用不读取平台凭据。
 
 默认只搜索 GitHub。选择「全部平台」才并行提交检索词；两边按原排名交错，单侧失败保留另一侧并提示。语义模式共用一次改写和一次重排，简介引用必须可核对。Gitee 通过匿名公开搜索索引取候选，索引异常时尝试 V5；项目以 V5 的公开状态为准。GitHub 标星、趋势、热门和「懂我」仍限 GitHub。桌面统计按原语义/关键词口径计次，`search_all`、`search_gitee` 是子集，不重复相加。
 
 ### 版本与更新
 
-应用名固定为 `RepoSwell`，版本只在 `desktop/src-tauri/Cargo.toml` 声明。Tauri 将其写入应用包，macOS 关于面板读取 `CFBundleShortVersionString`，设置接口返回编译时版本号，不接受用户配置覆盖。菜单和设置按钮汇合到同一原生面板。构建脚本验证版本和签名后将整包移入固定的 `desktop/dist/RepoSwell.app`，不在编译目录重复保留一份 App。详见[构建与测试](../desktop/BUILD.md)和[更新记录](../desktop/CHANGELOG.md)。
+应用名固定为 `RepoSwell`，版本只在 `desktop/src-tauri/Cargo.toml` 声明。Tauri 将其写入应用包；macOS 关于面板读取 `CFBundleShortVersionString`，Windows/Linux 关于对话框显示包版本；设置接口返回编译时版本号，不接受用户配置覆盖。macOS 的菜单和设置按钮汇合到同一原生关于面板；Windows/Linux 没有原生菜单栏，由设置页的「关于 RepoSwell」按钮打开对话框。macOS 本机预览构建（`build.sh`）验证版本、签名与 arm64+x86_64 通用二进制后，将整包移入固定的 `desktop/dist/RepoSwell.app` 并生成 `dist/RepoSwell-macOS-universal.zip`；正式发布资产由 GitHub Actions 构建。详见[构建与测试](../desktop/BUILD.md)和[更新记录](../desktop/CHANGELOG.md)。
+
+### 平台差异与发布
+
+- 1.0.0 以 Windows 首发：Windows 只提供 NSIS 安装包（不提供 MSI）；Linux 提供 deb 与 AppImage；macOS 提供 Apple Silicon + Intel 通用 DMG 与 ZIP。发布流程、分支/tag 触发与资产命名见 [构建与测试](../desktop/BUILD.md)；当前版本说明见 [1.0.0 发布说明](releases/v1.0.0.md)。
+- 1.0.0 的发布采用 `release/v1.0.0-windows`、`-linux`、`-macos` 分支依次向同一 draft Release 追加资产，验收后人工 `gh release edit v1.0.0 --draft=false` 发布；不依赖 push tag 自动发布（draft 创建后同一 tag 再 push 不能可靠触发 `on: push tags`）。`release.yml` 的 tag 触发三平台构建并在三平台全部成功后自动发布，仅作为未来三平台同时构建的路径。
+- macOS 保留原生菜单栏、AppKit 通知/关于/目录选择/钥匙串与 Core Text + Quartz 直接导出 PDF；Windows/Linux 没有原生菜单栏（快捷键用 Ctrl），通知经 tauri-plugin-notification，目录选择经 tauri-plugin-dialog，凭据分别存 Windows 凭据管理器与 Linux Secret Service，PDF 通过只读打印视图与系统打印对话框“另存为 PDF”。Windows/Linux 的关闭窗口隐藏到托盘需要自动检查已开启、勾选“关闭窗口后继续检查”且托盘可用；Linux 无托盘时关闭窗口直接退出。macOS 勾选后关闭窗口只隐藏到 Dock。
+- 应用数据目录：macOS 为 `~/Library/Application Support/local.ga.github-assistant`；Windows 为 `%LOCALAPPDATA%\local.ga.github-assistant`（由 `tauri.windows.conf.json` 的 `$LOCALDATA` 决定）；Linux 为 `$XDG_DATA_HOME/local.ga.github-assistant`（默认 `~/.local/share`）。`insights.sh` 只读取 macOS 数据目录。macOS 沿用原 Preview 的应用标识、数据库与 `local.ga.github-assistant` 钥匙串服务名；Windows/Linux 1.0.0 使用相同标识与服务名约定但没有旧数据。
+- 1.0.0 的 Windows 安装包未进行代码签名，macOS Release 构建采用 ad-hoc 签名且未公证；当前没有应用内自动更新。签名、公证和下载校验的限制见 [构建与测试](../desktop/BUILD.md) 与 [1.0.0 发布说明](releases/v1.0.0.md)。
 
 ### 核验与凭据状态
 
-从 0.7.2 起，[本机构建](../desktop/build.sh)固定 Apple Development 证书，并校验应用标识 `local.ga.github-assistant.preview`、证书指纹及签名完整性。旧临时签名依赖单次构建的代码哈希；新旧签名切换时可能需要重新授权。后续版本使用[跨构建签名测试](../desktop/test/signing.sh)核对双方的指定要求。登录钥匙串服务仍为 `local.ga.github-assistant`，三项凭据分别按需读取，不合并、不修改系统访问控制。
+从 0.7.2 起，macOS [本机构建](../desktop/build.sh)固定 Apple Development 证书，并校验应用标识 `local.ga.github-assistant.preview`、证书指纹、签名完整性及 arm64+x86_64 通用二进制。旧临时签名依赖单次构建的代码哈希；新旧签名切换时可能需要重新授权。后续版本使用[跨构建签名测试](../desktop/test/signing.sh)核对双方的指定要求（仅 macOS）。登录钥匙串服务仍为 `local.ga.github-assistant`，三项凭据分别按需读取，不合并、不修改系统访问控制；Windows/Linux 使用相同服务名存入系统凭据存储。CI 的 macOS Release 构建用 ad-hoc 签名且未公证，Windows 未做代码签名；正式签名/公证需要外部证书或凭据。
 
-- 公开搜索、钥匙串配置标志和账号认证是三个不同的状态。`verify_github`、`verify_gitee` 无入参，仅由显式操作触发，分别读取对应平台已保存的 Token，仅通过 Bearer 请求该平台固定的当前用户接口，禁止跟随重定向。成功只给界面返回登录名；不保存账号、结果和服务端错误正文。编辑或切换时丢弃旧响应。
+- 公开搜索、系统凭据配置标志和账号认证是三个不同的状态。`verify_github`、`verify_gitee` 无入参，仅由显式操作触发，分别读取对应平台已保存的 Token，仅通过 Bearer 请求该平台固定的当前用户接口，禁止跟随重定向。成功只给界面返回登录名；不保存账号、结果和服务端错误正文。编辑或切换时丢弃旧响应。
 - 语义改写同时提取最多 6 个必要条件和偏好，每项最多 3 个同义词，复用到重排和手动核验。`verify_candidates` 使用 [evidence.rs](../desktop/src-tauri/src/evidence.rs) 在本机查找原文片段；不向模型发送 README，也不自动执行分析。单批 1–8 个有效、不重复的仓库 ID；30 分钟内的公开档案可复用，其他项目先读元数据确定公开再读 README。部分失败保留可用字段，受限平台暂停本批后续请求。
 - 逐行按字面匹配，在前 2 万行中跳过围栏代码、注释、图片和超长行，识别常见否定或计划中表述，不能替代语义证明。可能镜像按明确来源或同项目名且去首尾空白后相同的长 README（至少 1024 字节）提示。核验只计批次数与耗时（`verify_candidates`）、数据不完整批数（`verify_partial`），不记录查询、账号、仓库或引文，遵守统计开关。
 
@@ -34,7 +42,7 @@
 
 ### DSH 本机研究引擎
 
-- 设置项 `researchEngine` 默认 `builtin`；显式选择 `dsh` 运行本地 DSH（下面几项），选择 `codex` 运行 Codex（下一节）。`dshCommand` 可指定可执行文件，留空时依次检查环境、PATH 和 `/Applications` 中的 DSH Desktop。未找到或运行失败时不会回退并重复调用，避免双份计费；用户可切回内建引擎。
+- 设置项 `researchEngine` 默认 `builtin`；显式选择 `dsh` 运行本地 DSH（下面几项），选择 `codex` 运行 Codex（下一节）。`dshCommand` 可指定可执行文件，留空时依次检查环境、PATH；macOS 还会检查 `/Applications` 与 `~/Applications` 中的 DSH Desktop。Windows/Linux 需确保 `dsh` 在 PATH 中或显式配置可执行文件路径（也支持 `DSH_BIN` 以及 `DSH_NODE_EXECUTABLE` + `DSH_INSTALL_DIR`）。未找到或运行失败时不会回退并重复调用，避免双份计费；用户可切回内建引擎。
 - [research/dsh.rs](../desktop/src-tauri/src/research/dsh.rs) 对小型仓库使用 GitHub 文本快照。它以比内建研究更宽的下载预算建立独立的源码索引缓存，再把已过滤并遮盖的语料以提交为边界写入应用数据目录的 `dsh-workspaces/<repo-hash>/v1/<sha>/`；使用独立的 `dsh-home`，以 headless、`--json`、`--permission-mode read-only`、`--approval-policy never` 运行 DSH，并用临时 profile 覆盖禁用 shell、网页工具和设置当前模型。模型接口和密钥只通过子进程环境传入；DSH 使用 Messages API，因此官方 Chat Completions 地址 `https://api.deepseek.com`（或 `/v1`）映射为 `https://api.deepseek.com/anthropic`，其他接口地址原样传入。
 - 大仓库走 [research/repo_tool.rs](../desktop/src-tauri/src/research/repo_tool.rs) 的渐进模式：元数据超过约 64 MiB、已有渐进工作区，或完整快照尝试返回空时使用。它不下载源码归档，而是以固定提交的 GitHub tree 路径清单建立 `RepoAccess` 状态和 `dsh-workspaces/<repo-hash>/progressive-v1/<sha>/` 工作区，在同一次 `--patch` 追加 `insert` 的 `@deepseek-ai/dsh-mcp-client` 行（同可执行文件的隐藏 `--reposwell-repo-tool` stdio 模式），并禁用 `tool-fs`、`tool-fs-search`。工具 `list_directory` / `search_paths` / `search_code` / `read_file` / `read_files` 只接受这个提交里已确认可读的路径（初始清单、Contents API 懒加载到的条目，或 `search_code` 后用 raw HEAD 确认的路径）；`read_file` 从固定 SHA 的 raw.githubusercontent.com 取单个文件、应用同一 `clean_code`，每次最多 400 行或 96 KiB，单文件上限 1 MB，并缓存到渐进工作区。`read_files` 可一次批量读取 1–6 项（逐项沿用 `read_file` 的限制），先通过 `JoinSet` 并发抓取缺失文件（本地缓存与已落盘文件跳过），总返回预算 64 KiB，放不下的项列出路径并提示单独读取。命令配置只在 `dsh-config/` 写公开的仓库路径状态，不写模型或平台密钥。
 - 若 `Reader::paths_info` 的递归 tree 返回 `truncated:true` 或失败回退，缓存的 `research-tree:2` 记录 `lazy:true`，并把该标记放入 `RepoAccess`。懒加载模式的 `list_directory` 对尚未列出的目录请求带 `ref=<sha>` 的 GitHub Contents API，把可读文件和目录加入 `allowed` / `dirs`，随后写回 `dsh-config/repo-access-*.json`；`prepare_progressive` 在下次提问前合并这些发现，避免被初始清单覆盖。设置里有 GitHub Token 时，它只经子进程环境 `REPOSWELL_GITHUB_AUTH` 传给 DSH（再传给 MCP 子进程），不写 state 或 patch；无 Token 时仍可匿名请求 Contents API，但受 GitHub 限流。`search_code` 走 GitHub `/search/code`，用 `repo:` 限定仓库；因为该接口只看默认分支，结果只作为候选，lazy 模式用 raw HEAD 确认当前提交路径后加入允许集合，最终仍必须 `read_file` 在固定提交中读原文。
@@ -45,14 +53,14 @@
 
 ### Codex 本机研究引擎
 
-- 设置项 `researchEngine` 增加 `codex`；`codexCommand` 可指定可执行文件，留空时依次检查 `CODEX_BIN`、PATH、常见用户目录（`.local/bin`、`.npm-global/bin`、`.bun/bin`、`Library/pnpm`、`.volta/bin`、nvm 各版本 bin）以及 `/opt/homebrew/bin`、`/usr/local/bin`。`codex_status` 返回 `available` / `label` / `message`。未找到或运行失败时不回退、不重复调用。Codex 使用本机 Codex CLI 自己的登录、配置与默认模型/额度；RepoSwell 不读取或保存其凭据，不把它计入本应用的 Token 统计，只记录 `research_codex` 次数和耗时。即使应用没有 DeepSeek 模型密钥也可以选 Codex。
-- [research/codex.rs](../desktop/src-tauri/src/research/codex.rs) 复用 DSH 的 `ensure_workspace`、`prepare_progressive`、`prefer_progressive`、`finish_response(_from_workspace)` 和渐进状态文件。先以 `codex --ask-for-approval never exec --json --sandbox read-only --color never --skip-git-repo-check -c project_doc_max_bytes=0 ... -` 运行；大仓库时追加 `-c mcp_servers.reposwell.command=...` / `args=...`，挂载同可执行文件的 repo MCP server，并像 DSH 一样只在渐进模式把 GitHub Token 通过子进程环境传递。给 Codex 的 PATH 会补上命令所在目录和常见 Node 目录，避免 Finder 启动时 npm 的 `#!/usr/bin/env node` 包装找不到 node。
+- 设置项 `researchEngine` 增加 `codex`；`codexCommand` 可指定可执行文件，留空时依次检查 `CODEX_BIN`、PATH 和按平台列出的常见用户目录（`.local/bin`、`.bun/bin`、`.volta/bin`、`.cargo/bin`；Windows 的 `%APPDATA%\npm`、`%LOCALAPPDATA%\Programs`、`%LOCALAPPDATA%\pnpm`；Linux 的 `~/.npm-global/bin`、`/usr/local/bin`、`/usr/bin`、`/snap/bin`；macOS 的 `.npm-global/bin`、`Library/pnpm`、nvm 各版本 bin、`/opt/homebrew/bin`、`/usr/local/bin`）。`codex_status` 返回 `available` / `label` / `message`。未找到或运行失败时不回退、不重复调用。Codex 使用本机 Codex CLI 自己的登录、配置与默认模型/额度；RepoSwell 不读取或保存其凭据，不把它计入本应用的 Token 统计，只记录 `research_codex` 次数和耗时。即使应用没有 DeepSeek 模型密钥也可以选 Codex。
+- [research/codex.rs](../desktop/src-tauri/src/research/codex.rs) 复用 DSH 的 `ensure_workspace`、`prepare_progressive`、`prefer_progressive`、`finish_response(_from_workspace)` 和渐进状态文件。先以 `codex --ask-for-approval never exec --json --sandbox read-only --color never --skip-git-repo-check -c project_doc_max_bytes=0 ... -` 运行；大仓库时追加 `-c mcp_servers.reposwell.command=...` / `args=...`，挂载同可执行文件的 repo MCP server，并像 DSH 一样只在渐进模式把 GitHub Token 通过子进程环境传递。给 Codex 的 PATH 会补上命令所在目录和常见 Node 目录，避免从 GUI（Finder、资源管理器或桌面快捷方式）启动时 npm 的 `#!/usr/bin/env node` 包装找不到 node。Windows 的 `.cmd`/`.bat` 包装经 `cmd.exe /D /C call` 启动，优先使用 `.exe`。
 - Codex 的 JSONL 解析与 DSH 分开：读取开头的 `thread.started.thread_id`、`turn.started`、`item.completed` 的 `agent_message`（同时把文本交给 `research-stream` 做本地未核验预览）和其他工具类型的中文进度、`turn.completed`、`turn.failed` / `error`。只有进程退出成功且有 `turn.completed`、没有 `turn.failed` 才继续；重试期间的 `error` 只留作失败诊断，不单独判死。最终回答优先取 `--output-last-message` 文件，否则取最后一个 `agent_message`；通过与 DSH 相同的 `finish_response` 核验并把 `engine` 改为 `codex`。`research-dsh` 的 `stream` 与引用核验结果形状不变。
 - Codex thread 标识作为 `codexSession` 单独保存进 `research_threads` 的对话 JSON（不触碰 `dshSession`）；追问走 `codex exec ... resume <id> -`，继续使用同一快照/渐进 cwd。切换引擎后得到的新结果会清掉另一个引擎的 session，清空对话/问项目对话同样清空 `codexSession`。`research.js` 在 `researchEngine === 'codex'` 时不再要求应用有模型 key，设置页新增 Codex 可执行文件和状态；`DSH 可执行文件` / `Codex 可执行文件` 只在选中对应引擎时显示。实时预览与 Codex 的已提交 assistant 文本对应，不是逐 token 流；内建引擎仍是整轮 JSON。
 
 ### 克隆与作者页
 
-- `clone_repo/picker.rs` 在主线程用 AppKit 异步选择目录。回调块只发送一次 `Result<Option<String>, String>`，不跨语言强转通道指针或手动释放字符串。仅确认后更新 `prefs` 的父目录；路径不写入前端存储、统计和模型输入。
+- macOS 的 `clone_repo/picker.rs` 在主线程用 AppKit 异步选择目录；Windows/Linux 的 `clone_repo/picker_portable.rs` 经 tauri-plugin-dialog 选择目录。回调只发送一次 `Result<Option<String>, String>`，不跨语言强转通道指针或手动释放字符串。仅确认后更新 `prefs` 的父目录；路径不写入前端存储、统计和模型输入。
 - `clone_repo.rs` 校验仓库、分支和已选父目录，使用平台固定 HTTPS 地址、系统 Git 和独立进程组。`clone_repo/progress.rs` 并行读取 Git 标准错误流，按回车和换行分隔，只发送白名单阶段、中文短消息和可选阶段百分比；不转发原始输出。`ui/cloning.js` 按任务 ID 接收事件，最终以克隆命令返回值为准。
 - Git 只写入父目录内独立的临时目录。取消与保存互斥；取消时终止进程组并回收子进程。最终以 `RENAME_EXCL` 发布，不替换中途出现的目标。失败、取消后回收临时目录。
 - `provider::author_repositories` 按平台分别调用 GitHub 用户仓库 API 或 Gitee V5 用户仓库 API，最多 30 条一页并限制页数；GitHub 私有、非法标识及 Gitee 非明确公开的仓库不返回。平台凭据只交给对应 API origin，不与 clone URL 混用。作者卡片不写个人仓库清单到本机统计。克隆只计 `clone_start`、成功 `clone`、`clone_cancel` 与 `clone_error` 的汇总及耗时，不记仓库、分支或目录路径。
@@ -81,7 +89,7 @@
 
 - [maintenance.js](../desktop/ui/maintenance.js) 只聚合各模块当前进行中的任务快照：克隆、附件下载、README 翻译和「问项目」。入口位于窗口右上角、消息中心铃铛左侧，不占用侧栏导航。任务状态、进度和取消逻辑仍由各模块持有；任务中心不复制任务，也不把任务写入重启会话。各模块通过 `taskCenter.changed()` 通知列表刷新。翻译仍可暂停和继续，其余任务可取消。
 - 存储与备份面板由设置页的「存储与备份」页签按需创建（`storageSettings({ invoke, onConversationsCleared })`），任务中心不再承载存储操作。面板读取 SQLite `cache` 和 `research_threads` 的条目数与字节数；缓存卡的垃圾桶图标只清 `cache` + 内存源码索引，问项目对话卡只清 `research_threads` 并通知内存 `clearConversations`，二者互不影响。`storageIconButton` 的首次点击切换标题、`aria-label` 与 `.confirming` 状态，5 秒后自动撤销，第二次点击才调用 `clear_cache` / `clear_research_threads` / `restore_backup` / `delete_backup`。`delete_backup_impl` 先用 `valid_backup_name` / `backup_path` 限定在备份目录内，再删单个文件并返回新概览；`clear_cache_impl` 不再清对话。列表每行有恢复、删除两个图标按钮；「本地备份」标题旁是备份图标按钮。冗长的范围、保留和恢复说明在 `details.pref-note.storage-note` 中；设置页接口、凭据和 DSH 帮助也改为同类可展开说明，默认收起。问项目设置里的「清空问答样本」与 Token 统计页的「清空统计」也改为垃圾桶图标按钮；前者沿用已有确认对话框，后者第一次点击进入 5 秒 `.confirming` 状态。
-- [storage.rs](../desktop/src-tauri/src/storage.rs) 使用 SQLite online backup API 在 `backups/` 创建一致性快照，文件名由本地时间、毫秒和序号组成，只保留最近 7 份。恢复前校验 `PRAGMA quick_check` 和核心表，且要求没有进行中的任务；随后先自动备份当前数据，再恢复所选快照并清理内存索引。备份文件名只接受 `RepoSwell-*.sqlite3`，拒绝路径分隔符和符号链接。备份不包含钥匙串凭据或前端窗口布局。
+- [storage.rs](../desktop/src-tauri/src/storage.rs) 使用 SQLite online backup API 在应用数据目录的 `backups/` 创建一致性快照，文件名由本地时间、毫秒和序号组成，只保留最近 7 份。恢复前校验 `PRAGMA quick_check` 和核心表，且要求没有进行中的任务；随后先自动备份当前数据，再恢复所选快照并清理内存索引。备份文件名只接受 `RepoSwell-*.sqlite3`，拒绝路径分隔符和符号链接。备份不包含系统凭据存储中的凭据或前端窗口布局。
 
 ## 验证
 

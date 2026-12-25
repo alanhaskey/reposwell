@@ -1,6 +1,7 @@
 ## 桌面端迭代
 
-- 桌面端是唯一产品，不恢复旧的 Web 版、CLI、MCP 或 Node 后端。桌面端数据独立保存在自己的 SQLite，不读取旧 Web 数据；针对桌面体验的分析，只查看桌面库的聚合。运行 `./insights.sh`，不读取业务表、搜索内容、标星、仓库名或密钥；尊重暂停。没有足够样本时不推断真实收益。
-- 不在应用内引入 Node 服务、Web 服务端或开发机路径。内建的 GitHub 和模型请求、校验与存储放在 Rust，页面只通过 IPC 调用。可选 DSH 引擎只能以用户显式开启、由 Rust 调起的本地子进程接入，不打包 DSH 或其 Node 运行时，不修改用户的 DSH profile，并继续保留只读约束、引用复核与内建回退。用临时库、假 CLI 及模拟模型测试，不使用用户密钥。
-- 提交可运行版本前执行 `source ./env.sh`、`cargo test --manifest-path src-tauri/Cargo.toml --release --locked` 和 `./build.sh`，检查本机签名。不要覆盖用户已安装的版本，除非用户要求更新。
-- 发版按 `BUILD.md` 操作。版本只在 `src-tauri/Cargo.toml` 声明，同步锁文件和 `CHANGELOG.md`；不要改动固定的应用名、包标识或为每版另拷一份 App。
+- 桌面端是唯一产品，目标平台为 Windows、Linux 与 macOS（Apple Silicon + Intel / Universal）；不恢复旧的 Web 版、Web 服务、CLI、MCP 或 Node 后端。桌面端数据独立保存在自己的 SQLite，不读取旧 Web 数据；针对桌面体验的分析，只查看桌面库的聚合。运行 `./insights.sh`，不读取业务表、搜索内容、标星、仓库名或密钥；尊重暂停。没有足够样本时不推断真实收益。`./insights.sh` 目前只读取 macOS 数据目录。
+- 不在应用内引入 Node 服务、Web 服务端或开发机路径。内建的 GitHub 和模型请求、校验与存储放在 Rust，页面只通过 IPC 调用。可选 DSH/Codex 引擎只能以用户显式开启、由 Rust 调起的本地只读子进程接入，不打包 DSH/Codex 或其 Node 运行时，不修改用户 profile，并继续保留只读约束、引用复核与内建回退。用临时库、假 CLI 及模拟模型测试，不使用用户密钥。
+- 跨平台改动需分别检查 macOS 原生路径（AppKit/钥匙串/PDF 等）与 Windows/Linux 可移植路径（`platform.rs`、`native_portable.rs`、`picker_portable.rs`、tauri-plugin-dialog/notification、keyring、WebView 打印视图）。不要把 macOS 专用 API 带进非 macOS 构建，也不要删除 macOS 既有的原生行为。未在目标平台实机验证的改动，不要写成已验证。
+- 提交可运行版本前：macOS 本机先 `source ./env.sh`；三平台至少运行 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked`；UI 回归运行 `node test/ui.cjs` 与 `node test/ui-platform.cjs`（Playwright/Chromium，可用 `NODE_PATH` 与 `PLAYWRIGHT_CHANNEL`；CI 在 Ubuntu 跑界面回归）。macOS 本机预览构建 `./build.sh` 需要固定 Apple Development 证书和 `aarch64-apple-darwin`、`x86_64-apple-darwin` 两个 Rust target，输出 `dist/RepoSwell.app` 与 `dist/RepoSwell-macOS-universal.zip`；它不用于 GitHub Release。不要覆盖用户已安装的版本，除非用户要求更新。
+- 发版按 `BUILD.md` 操作：版本只在 `src-tauri/Cargo.toml` 声明，同步锁文件和 `CHANGELOG.md`；不要改动固定的应用名、包标识或为每版另拷一份 App。1.0.0 首发 Windows：`release/v1.0.0-windows`、`-linux`、`-macos` 分支依次建/追加同一 draft，验收后人工 `gh release edit v1.0.0 --draft=false` 正式发布（不依赖 tag push 触发）；`release.yml` 的 tag 触发全平台构建并在三平台成功后自动发布只作为未来三平台同时构建的通用路径；不要移动已发布 tag。Windows 未代码签名、macOS Release 为 ad-hoc 未公证、当前无自动更新；不要在文档或发布说明中夸大签名、公证或验证状态。

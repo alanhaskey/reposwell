@@ -1,6 +1,15 @@
 # RepoSwell · 仓潮桌面版更新记录
 
-[安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md)
+[安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md) · [1.0.0 发布说明](../docs/releases/v1.0.0.md)
+
+## 1.0.0 · 2026-12-25
+
+- 首个正式多平台版本，**Windows 首发**：Windows x64 提供 NSIS 安装包（本版本不提供 MSI）；Linux x64 提供 deb 与 AppImage；macOS 提供 Apple Silicon + Intel 通用 DMG 与 ZIP。安装包由 GitHub Actions 构建并通过 GitHub Releases 发布，附 `SHA256SUMS.txt`。
+- 新增 Windows/Linux 平台层：原生目录选择、系统通知与通知点击（通知仍在时打开消息中心）、关闭到托盘、系统凭据存储（Windows 凭据管理器、Linux Secret Service）、系统 Git 与 `.cmd`/`.bat` 启动、外部链接、下载来源标记与平台快捷键；Windows/Linux 不显示原生菜单栏，快捷键使用 Ctrl；macOS 保留原生菜单栏与 ⌘ 快捷键。
+- macOS 由 Apple Silicon 单架构扩展为 Apple Silicon + Intel 通用应用（Universal）；保留 AppKit 原生通知、关于面板、PDF 直接导出、目录选择、钥匙串与既有数据目录/服务名。本机 `build.sh` 改为构建 universal（输出 `dist/RepoSwell-macOS-universal.zip`），仍需固定 Apple Development 证书。
+- Windows/Linux 的「导出 PDF」改为只读打印视图 + 系统打印对话框（选择「另存为 PDF」或「打印为 PDF」）；macOS 仍用 Core Text 和 Quartz 直接导出。
+- 1.0.0 的 Windows 安装包未进行代码签名，macOS Release 包为 ad-hoc 签名且未公证，需按系统提示允许；当前没有应用内自动更新。Linux 的托盘/通知与 Secret Service 凭据存储取决于桌面环境，缺失时关闭窗口直接退出或不能保存密钥。
+- 保留 0.14.x 的 GitHub/Gitee 搜索、分支阅读、双语翻译、内建/DSH/Codex 问项目、克隆、收藏标星、动态提醒、存储备份等能力；可选引擎不随安装包分发，Windows/Linux 的 DSH 需 PATH 或手动指定路径。
 
 ## 0.14.1 · 2026-12-24
 

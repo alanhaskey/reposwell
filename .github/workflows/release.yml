@@ -81,6 +81,32 @@ jobs:
       - name: Build NSIS installer
         working-directory: desktop
         run: tauri build --bundles nsis -- --locked
+      - name: Smoke test installer and app (non-blocking)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem "desktop/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found" }
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS installer exit code $($install.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'RepoSwell\RepoSwell.exe'
+          if (-not (Test-Path $exe)) {
+            $exe = Get-ChildItem $env:LOCALAPPDATA -Filter 'RepoSwell.exe' -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $exe) { throw "Installed RepoSwell.exe not found" }
+          $p = Start-Process -FilePath $exe -PassThru
+          try {
+            Start-Sleep -Seconds 15
+            $p.Refresh()
+            if ($p.HasExited) { throw "RepoSwell exited during startup (exit $($p.ExitCode))" }
+            Write-Host "RepoSwell started: PID=$($p.Id) Title=$($p.MainWindowTitle)"
+            Get-Process -Name 'RepoSwell' -ErrorAction SilentlyContinue |
+              Select-Object Id, ProcessName, MainWindowTitle | Format-Table
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          }
       - name: Stage installer
         working-directory: desktop
         shell: pwsh
@@ -131,8 +157,8 @@ jobs:
           set -euo pipefail
           VERSION="${{ needs.prepare.outputs.version }}"
           mkdir -p release-assets
-          DEB=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -1)
-          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)
+          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
+          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' -print -quit)
           test -n "$DEB" && test -n "$APPIMAGE"
           cp "$DEB" "release-assets/RepoSwell-${VERSION}-linux-x64.deb"
           cp "$APPIMAGE" "release-assets/RepoSwell-${VERSION}-linux-x64.AppImage"
@@ -174,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/RepoSwell.app"
-          BIN=$(find "$APP/Contents/MacOS" -maxdepth 1 -type f | head -1)
+          BIN=$(find "$APP/Contents/MacOS" -type f -print -quit)
           ARCHS=$(lipo -archs "$BIN")
           echo "Architectures: $ARCHS"
           grep -q arm64 <<<"$ARCHS"
@@ -187,7 +213,7 @@ jobs:
           VERSION="${{ needs.prepare.outputs.version }}"
           mkdir -p release-assets
           APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/RepoSwell.app"
-          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -1)
+          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name '*.dmg' -print -quit)
           test -n "$DMG"
           cp "$DMG" "release-assets/RepoSwell-${VERSION}-macOS-universal.dmg"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/RepoSwell-${VERSION}-macOS-universal.zip"
