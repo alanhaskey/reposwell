@@ -1,18 +1,18 @@
 # RepoSwell · 仓潮 · 桌面版
 
-用中文描述需求，搜索 GitHub 和 Gitee，打开多个项目核对 README、比较候选并跟踪更新。支持 Windows、Linux 与 macOS（Apple Silicon + Intel / Universal）；当前版本 1.1.0（Windows 首发、三平台资产）。1.0.0 是首个多平台版本；升级与软件更新规则见 [1.1.0 发布说明](../docs/releases/v1.1.0.md)。
+用中文描述需求，搜索 GitHub 和 Gitee，打开多个项目核对 README、核验候选并跟踪更新。支持 Windows、Linux 与 macOS（Apple Silicon + Intel / Universal）。最新正式版与下载见 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases)；当前最新正式版为 1.2.1（[发布说明](../docs/releases/v1.2.1.md)），项目简介与英文说明见[项目首页](../README.md)，当前源码变化见[更新记录](CHANGELOG.md)。1.0.0 是首个多平台版本，1.1.0 起支持应用内软件更新（[1.1.0 发布说明](../docs/releases/v1.1.0.md) 保留历史）。
 
 ## 安装与更新
 
-- **获取方式**：正式安装包从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 下载；1.1.0 的资产名称、安装步骤、软件内更新与校验见 [1.1.0 发布说明](../docs/releases/v1.1.0.md)；[1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留历史。如果只有源码，请先看[构建与测试](BUILD.md)。应用内不需要 Node、Rust 或本地服务器。
+- **获取方式**：正式安装包从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 下载；1.2.1 的资产名称、安装步骤、软件内更新与校验见 [1.2.1 发布说明](../docs/releases/v1.2.1.md)；[1.1.0 发布说明](../docs/releases/v1.1.0.md) 与 [1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留历史。如果只有源码，请先看[构建与测试](BUILD.md)。应用内不需要 Node、Rust 或本地服务器。
 - **Windows 10/11 x64**：运行 `RepoSwell-<版本>-windows-x64-setup.exe`（NSIS；当前不提供 MSI）。安装到当前用户目录，不需要管理员权限；缺少 WebView2 时安装程序会联网安装。
 - **Linux x64**：安装 `.deb` 或运行 `.AppImage`（Ubuntu 22.04 基线构建；AppImage 遇到 FUSE 问题时安装 `libfuse2` 或改用 deb）。
 - **macOS 12+**：打开通用 DMG，将 `RepoSwell.app` 拖入「应用程序」；或解压通用 ZIP 后移动应用。包内同时包含 Apple Silicon 与 Intel 架构。
-- **更新**：1.1.0 起在「设置 → 软件更新」页签检查并下载更新包（见下文「软件更新」）。打开安装包后需先退出 RepoSwell，并由你在系统安装界面手动完成升级；不会自动安装、不会自动退出应用，也不会在启动时或后台定时检查。1.0.0 用户需先手动下载 1.1.0 安装包一次。升级沿用设置、收藏、页签记录和凭据。
-- **未签名提示**：1.1.0 的 Windows 安装包与更新包未进行代码签名，SmartScreen 可能提示“Windows 已保护你的电脑”，Windows 11 智能应用控制可能直接阻止未签名应用；macOS 包与更新包为 ad-hoc 签名且未进行公证，Gatekeeper 可能拦截，需按系统提示到“系统设置 → 隐私与安全性”允许打开（部分系统也可右键选择“打开”）。请先核对 SHA-256 并阅读发布说明。
+- **更新**：1.1.0 起在「设置 → 软件更新」页签检查并下载更新包（见下文「软件更新」）。1.1.0 用户可直接检查并下载 1.2.1；1.0.0 用户需先手动安装 1.1.0 或更新版本一次。打开安装包后需先退出 RepoSwell，并由你在系统安装界面手动完成升级；不会自动安装、不会自动退出应用，也不会在启动时或后台定时检查。升级沿用设置、收藏、页签记录和凭据。
+- **未签名提示**：1.2.1 的 Windows 安装包与更新包未进行代码签名，SmartScreen 可能提示“Windows 已保护你的电脑”，Windows 11 智能应用控制可能直接阻止未签名应用；macOS 包与更新包为 ad-hoc 签名且未进行公证，Gatekeeper 可能拦截，需按系统提示到“系统设置 → 隐私与安全性”允许打开（部分系统也可右键选择“打开”）。请先核对 SHA-256 并阅读发布说明。
 - **确认版本**：设置右上角的「关于 RepoSwell」显示版本号；macOS 也可在菜单栏选择「RepoSwell → 关于 RepoSwell」，或按 ⌘, 打开设置。Windows/Linux 没有原生菜单栏，请使用界面中的关于按钮，设置快捷键为 Ctrl+,。这些入口都会打开当前平台的关于窗口，不影响当前页签或未保存的设置。[查看更新记录](CHANGELOG.md)
 
-**macOS 本机预览**：`./build.sh` 输出 `dist/RepoSwell.app` 与 `dist/RepoSwell-macOS-universal.zip`（旧 `dist/RepoSwell-macOS-arm64.zip` 不再生成）；它是 Apple Development 签名、未公证的本机预览构建，不用于正式发布。GitHub Actions 构建的 macOS Release 包为 ad-hoc 签名，详见发布说明。
+**macOS 本机预览**：`./build.sh` 输出 `dist/RepoSwell.app` 与 `dist/RepoSwell-macOS-universal.zip`（旧 `dist/RepoSwell-macOS-arm64.zip` 不再生成）；它是 Apple Development 签名、未公证的本机预览构建，不用于正式发布。GitHub Actions 构建的 macOS Release 包为 ad-hoc 签名，详见 [1.2.1 发布说明](../docs/releases/v1.2.1.md)。
 
 **从 0.7.1 或更早的 macOS 预览版升级**：退出旧版后打开新版。签名身份首次切换，macOS 可能分别询问 GitHub、Gitee 和模型密钥的访问许可。确认弹窗来自你刚打开的 RepoSwell，且项目为 `local.ga.github-assistant` 后，在系统弹窗内输入登录钥匙串密码，选择「始终允许」。每项凭据单独授权，无需重填 Token。此后使用同一签名身份的版本通常能沿用授权。
 
@@ -42,7 +42,7 @@
 - 发现、趋势、懂我、解析历史、收藏、标星、任务中心、设置、Token 统计和消息中心可以同时打开。重复打开聚焦已有页签，关闭后返回最近使用的页签。按 ⌘⇧[ / ⌘⇧]、Control Tab / Control Shift Tab 切换，⌘, 打开设置。页签较多时可横向滚动或用右上角下拉列表查找。
 - 解析历史、我的收藏/标星、版本发布和消息中心统一每页渲染 15 条：滚动到底部自动加载下一页，也可以点「加载更多 · 已显示 / 总数」。筛选、排序或刷新后回到第一页；页内搜索仍覆盖完整列表。
 - 同一窗口内保留各页签的滚动位置、筛选、已加载内容和在途操作。设置的「模型与平台」和「动态提醒」分别保存，橙点表示未保存，关闭时可继续编辑或放弃更改。未保存的值（含密钥）只留在当前窗口内存，不随重启恢复。
-- Windows 版使用应用内标题栏：系统原生标题栏已关闭，顶部空白区域可拖动窗口、双击可最大化或还原，右上角提供最小化、最大化/还原和关闭按钮。macOS 保留原生红黄绿按钮，Linux 保留系统标题栏。
+- Windows 版使用应用内标题栏：系统原生标题栏已关闭，顶部空白区域可拖动窗口、双击可最大化或还原，右上角提供最小化、最大化/还原和关闭按钮。macOS 保留原生红黄绿按钮，Linux 保留系统标题栏。该外观目前只有模拟 Windows 的 UI 回归覆盖，**尚未在 Windows 实机验证**；建议在 Windows 实机检查拖动、最大化/还原与关闭，发布流程中的 Windows smoke 仅覆盖安装与启动。
 
 - 右键页签可固定或取消固定。⌘⇧T 可按关闭顺序倒序恢复本次会话最近 20 个页签，但不恢复未保存的密钥、问答和输入草稿。未固定、无进行中任务的普通项目页签离开约 15 分钟后可释放文档视图，切回时用内存中的资料重建。
 - 工作区在本机记录项目标识、分栏、分支与文件路径、滚动位置、显示模式、侧栏状态。恢复译文只查缓存，缺失时提示并保留原文；不会自动恢复付费翻译或提问。项目解读和版本摘要仍遵循原有规则。
@@ -177,10 +177,12 @@ DSH 和 Codex 回答中的 `[路径:行]` 标记仍由本机核对行范围和�
 
 ## 存储与兼容性
 
-macOS 版沿用原 Preview 的应用标识 `local.ga.github-assistant.preview` 与页签会话，以及已有桌面数据库、钥匙串和统计偏好；请先退出旧版再启动新版。Windows/Linux 自 1.0.0 起使用相同的应用标识和服务名约定，但没有更早的旧版本数据需要迁移。桌面库与 `backups/` 位于应用数据目录：macOS 为 `~/Library/Application Support/local.ga.github-assistant/`；Windows 为 `%LOCALAPPDATA%\local.ga.github-assistant\`；Linux 为 `$XDG_DATA_HOME/local.ga.github-assistant/`（默认 `~/.local/share/local.ga.github-assistant/`）。1.1.0 的更新包保存在同一数据目录的 `updates/<版本>/<资产名>`，`updates/downloaded.json` 记录当前可复用的更新包。凭据保存在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service）。问项目对话保存在桌面库的 `research_threads` 表；抓取缓存 30 分钟；模型结果键包括模型、接口、版本和 README 内容等，「刷新项目资料」绕过档案缓存，解读仍可复用；「重新生成解读」才强制请求模型。语义检索区分模型精选和其他候选，支持继续翻页。并发上限为 3 个仓库、2 个模型请求。每日统计保留 90 天，启动时清理；「设置 → 存储与备份」可分别清空缓存或问项目对话，也可创建、恢复或删除本地备份。
+macOS 版沿用原 Preview 的应用标识 `local.ga.github-assistant.preview` 与页签会话，以及已有桌面数据库、钥匙串和统计偏好；请先退出旧版再启动新版。Windows/Linux 自 1.0.0 起使用相同的应用标识和服务名约定，但没有更早的旧版本数据需要迁移。桌面库与 `backups/` 位于应用数据目录：macOS 为 `~/Library/Application Support/local.ga.github-assistant/`；Windows 为 `%LOCALAPPDATA%\local.ga.github-assistant\`；Linux 为 `$XDG_DATA_HOME/local.ga.github-assistant/`（默认 `~/.local/share/local.ga.github-assistant/`）。应用内更新下载的更新包保存在同一数据目录的 `updates/<版本>/<资产名>`，`updates/downloaded.json` 记录当前可复用的更新包。凭据保存在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service）。问项目对话保存在桌面库的 `research_threads` 表；抓取缓存 30 分钟；模型结果键包括模型、接口、版本和 README 内容等，「刷新项目资料」绕过档案缓存，解读仍可复用；「重新生成解读」才强制请求模型。语义检索区分模型精选和其他候选，支持继续翻页。并发上限为 3 个仓库、2 个模型请求。每日统计保留 90 天，启动时清理；「设置 → 存储与备份」可分别清空缓存或问项目对话，也可创建、恢复或删除本地备份。
 
 `./insights.sh` 仅读取 macOS 数据目录中的桌面库聚合；Windows/Linux 暂无对应的本机统计脚本。
 
 仓库只维护本桌面端。
 
-[构建与测试](BUILD.md) · [设计说明](../docs/design.md) · [项目首页](../README.md)
+本项目以 [MIT License](../LICENSE) 开源；第三方组件保留各自许可。详见[项目首页的许可证说明](../README.md#许可证)。
+
+[构建与测试](BUILD.md) · [设计说明](../docs/design.md) · [项目首页](../README.md) · [许可证](../LICENSE)

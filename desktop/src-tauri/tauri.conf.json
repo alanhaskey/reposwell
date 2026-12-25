@@ -40,10 +40,11 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "copyright": "Copyright (c) 2026 alanhaskey",
     "publisher": "RepoSwell",
     "homepage": "https://github.com/alanhaskey/reposwell",
-    "shortDescription": "中文优先的 GitHub / Gitee 项目阅读与研究桌面应用",
-    "longDescription": "RepoSwell（仓潮）帮助中文读者搜索 GitHub 与 Gitee 项目、阅读 README 和源码、追问实现、比较候选并追踪更新。数据与密钥保存在本机。",
+    "shortDescription": "本地优先的 GitHub / Gitee 项目阅读、研究与追踪桌面应用",
+    "longDescription": "RepoSwell（仓潮）帮助中文读者搜索 GitHub 与 Gitee 项目、阅读 README 和源码、追问实现并追踪更新。数据与密钥保存在本机；支持 Windows、Linux 与 macOS。",
     "category": "DeveloperTool"
   }
 }

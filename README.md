@@ -1,23 +1,228 @@
+<a id="top"></a>
+
+<div align="center">
+
 # RepoSwell · 仓潮
 
-RepoSwell 是一个本地优先的 Windows / Linux / macOS 桌面应用（macOS 同时支持 Apple Silicon 与 Intel）：用中文描述需求，搜索 GitHub 和 Gitee，打开项目阅读 README、追问源码、比较候选并追踪更新。本仓库只维护桌面端，后续功能、修复与文档都以桌面端为唯一入口。
+**本地优先的 GitHub / Gitee 项目研究桌面应用**<br>
+*A local-first desktop research workspace for GitHub and Gitee projects*
 
-- **当前版本 1.1.0**：Windows 首发、三平台资产；在 1.0.0 多平台版基础上新增「设置 → 软件更新」页签内检查、下载与校验更新包。`release/v1.1.0-windows`、`release/v1.1.0-linux`、`release/v1.1.0-macos` 分支依次构建、验收后追加到同一 draft GitHub Release，最后由维护者人工发布（`gh release edit v1.1.0 --draft=false`）；已公开发布且 6 个预期资产齐全时，tag 触发的 `prepare` 会跳过重复重建。tag 直接触发三平台构建/自动发布仅用于未来三平台同时发布的版本。
-- **GitHub 仓库**：<https://github.com/alanhaskey/reposwell>；发布与下载见 <https://github.com/alanhaskey/reposwell/releases>。1.1.0 的资产、安装、软件内更新与校验说明见 [1.1.0 发布说明](docs/releases/v1.1.0.md)；1.0.0 发布说明保留在 [1.0.0 发布说明](docs/releases/v1.0.0.md)。
-- **软件更新**：1.1.0 起可在「设置 → 软件更新」页签手动检查 GitHub 官方仓库的最新正式版、下载并打开安装包；不会后台自动检查、不会自动安装、不会自动退出 RepoSwell。更新包同样未使用发行证书签名，macOS 未公证；1.0.0 用户需手动下载 1.1.0 安装包一次。
-- **签名提示**：1.1.0 的 Windows 安装包未进行代码签名，macOS 包为 ad-hoc 签名且未公证；安装前请核对 SHA-256 并阅读发布说明。
-- **更新与网络访问**：检查更新匿名请求 GitHub 公开 Releases API，仅访问 `alanhaskey/reposwell`；下载只取同一官方 Release 的资产与 `SHA256SUMS.txt`，不会上传用户数据；匿名检查被限流（403/429）时，只有在已保存 GitHub Token 时才重试一次，且只发往 GitHub API。
-- **许可证**：仓库当前没有 `LICENSE` 文件；在明确授权前，不要假定可以复制、修改或再分发本仓库代码。
+[![Latest release](https://img.shields.io/github/v/release/alanhaskey/reposwell?label=release&style=flat-square)](https://github.com/alanhaskey/reposwell/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+![Platforms: Windows, Linux, macOS](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6f42c1?style=flat-square)
+
+[简体中文](#zh) · [English](#en) · [下载最新版本](https://github.com/alanhaskey/reposwell/releases/latest)
+
+</div>
+
+---
+
+<a id="zh"></a>
+
+## 简体中文
+
+### 项目简介
+
+**RepoSwell（仓潮）** 是一个本地优先、中文优先的跨平台桌面研究工具，帮助你搜索、阅读并判断 GitHub 和 Gitee 上的开源项目。它不只是把 README 翻译成中文：搜索、候选核验、README 与源码阅读、发布记录和带引用的「问项目」都在同一个工作区里，让你更快回答：**这个项目能不能解决我的问题？**
+
+应用使用 Tauri 2 + Rust 构建，界面运行在内嵌 WebView 中，不依赖本地服务或 Node 运行时。项目资料、问项目对话和统计保存在本机 SQLite，Token 与模型密钥保存在系统凭据存储；研究功能可以使用内建模型，也可以显式选择本机只读的 DSH / Codex 引擎。
+
+### 核心能力
+
+- **搜索与发现** — 用中文描述需求，在 GitHub（默认）或 Gitee 中检索；支持语义搜索（需配置模型，未配置时回退关键词）、发现 / 趋势 / 懂我，以及基于 README 原文线索的候选核验、许可证与活跃度筛选。
+- **阅读与理解** — 多页签打开项目，浏览 README 与源码文件、切换任意分支；查看创建时间、最近推送与发布记录；支持模型翻译与双语对照、模型解读、版本摘要和 PDF 导出。
+- **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（需自行安装，不随应用分发）。
+- **克隆、收藏与追踪** — 通过系统 Git 克隆公开仓库；本地收藏、同步 GitHub 标星；关注项目新版本、归档与代码推送，经消息中心和系统通知提醒；作者页可浏览同一作者的其他公开仓库。
+- **本地优先与隐私** — 没有账号系统和遥测服务器。项目资料、对话、收藏、历史与统计都保存在本机；凭据只保存在系统凭据存储中并只发送给对应平台；本机统计可暂停或清空。
+- **可信更新** — 在「设置 → 软件更新」中手动检查最新正式版，下载匹配当前平台的安装包，并按同一 Release 的 `SHA256SUMS.txt` 校验后交给系统安装程序；不会后台自动检查、静默安装或自动退出。
+- **跨平台** — 同一套工作区覆盖 Windows、Linux 与 macOS（Apple Silicon + Intel 通用包）。Gitee 暂不接入账号标星、归档提醒、趋势与个性化推荐，这些能力以 GitHub 为主。
+
+### 平台支持
+
+| 平台 | 安装包 | 说明 |
+| --- | --- | --- |
+| Windows 10/11 x64 | NSIS `.exe`（不提供 MSI） | 需要 WebView2；安装包未做代码签名 |
+| Linux x64 | `.deb` / `.AppImage` | Ubuntu 22.04 基线构建；AppImage 需要 FUSE；托盘、通知与 Secret Service 取决于桌面环境 |
+| macOS 12+ | 通用 `.dmg` / `.zip` | Apple Silicon + Intel；ad-hoc 签名、未公证 |
+
+### 下载与安装
+
+1. 从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 获取最新正式版（当前为 1.2.1，见 [1.2.1 发布说明](docs/releases/v1.2.1.md)）。`main` 分支可能包含尚未发布的改动，安装请以 Releases 中的资产为准。
+2. 使用同一 Release 的 `SHA256SUMS.txt` 核对下载文件的 SHA-256：
+
+   ```sh
+   # macOS
+   shasum -a 256 RepoSwell-<版本>-macOS-universal.dmg
+   # Linux
+   sha256sum RepoSwell-<版本>-linux-x64.deb
+   ```
+
+   ```powershell
+   # Windows PowerShell
+   Get-FileHash .\RepoSwell-<版本>-windows-x64-setup.exe -Algorithm SHA256
+   ```
+
+3. 安装：Windows 运行 NSIS 安装程序；Linux 安装 `.deb` 或直接运行 `.AppImage`；macOS 打开 DMG 并将 `RepoSwell.app` 拖入「应用程序」。
+4. **未签名提示**：Windows 安装包未进行代码签名，SmartScreen 或 Windows 11 智能应用控制可能提示；macOS 包为 ad-hoc 签名且未公证，Gatekeeper 可能要求到「系统设置 → 隐私与安全性」允许打开。请先核对校验和并阅读对应发布说明。
+5. **升级**：如果你仍在使用 1.0.0，需先手动安装 1.1.0 或更新版本一次；此后可在「设置 → 软件更新」中检查并下载更新包。安装前请先退出 RepoSwell，由系统安装界面完成升级。
+
+### 软件更新（1.1.0 起）
+
+- 打开「设置 → 软件更新」页签或点击「检查更新」时，才会请求 GitHub 官方仓库 `alanhaskey/reposwell` 的最新正式 Release；结果缓存 6 小时，启动时和后台不会自动检查。
+- 只比较正式 Release 的语义化版本号（semver）；草稿与 prerelease 不参与。按平台选择匹配的安装包，无匹配资产时引导至 Release 页面。
+- 下载前必须读取同一 Release 的 `SHA256SUMS.txt`，要求当前资产的 SHA-256 唯一且格式正确；GitHub 资产元数据带 `digest` 时也须一致。缺失、冲突或格式异常都会拒绝下载。
+- 下载进度同时显示在更新页签与任务中心，可取消；更新包保存在应用数据目录 `updates/<版本>/`，成功下载后会清理旧版本目录。打开前会再次校验版本、路径、大小与 SHA-256，不一致会删除文件并要求重新下载。
+- 更新包只从官方 GitHub Release 下载。检查默认匿名；仅当匿名被限流（403/429）且已保存 GitHub Token 时重试一次，Token 只发送给 GitHub API。Linux AppImage 更新会直接启动 `updates/<版本>/` 中的新文件，不会替换原有 AppImage；更多平台细节见[使用指南](desktop/README.md)。
+
+### 隐私与安全
+
+- **本机数据**：SQLite 数据与备份、工作区、收藏、问项目对话和本机聚合统计都保存在应用数据目录；不存在 RepoSwell 的账号系统或遥测服务器。
+- **凭据**：GitHub / Gitee Token 与模型 API Key 存在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service），分别只发送给对应服务；界面不会回显完整密钥。
+- **模型调用**：使用内建模型时，问题、最近至多 6 轮对话、选区、候选路径与按需截取的公开源码会发送到你配置的模型接口；请勿输入密钥或私密信息。可选 DSH / Codex 引擎只在你显式启用后运行，不随应用分发。
+- **只读研究**：浏览和「问项目」不会运行仓库代码或修改本地文件；克隆是独立的显式操作，使用系统 Git。引用可以核对原文，但不保证推理正确。
+- **本机统计**：默认只记录本机聚合次数与耗时，可按需暂停或清空，不会上传；问项目对话不会写入使用统计。
+
+### 从源码开始
+
+构建需要 Rust stable、Node.js（仅用于安装 Tauri CLI）与相应平台依赖；应用本身没有前端构建步骤，也不依赖 Node 运行时。
+
+```sh
+cd desktop
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+```
+
+- 三平台构建依赖、UI 回归（Playwright）与发版流程见[构建与测试](desktop/BUILD.md)。
+- 代码结构：
+  - `desktop/src-tauri/` — Rust 后端、SQLite 存储、平台适配、测试与打包配置
+  - `desktop/ui/` — 内嵌 WebView 的静态界面（原生 HTML / CSS / ES Modules）
+  - `desktop/test/` — 模拟 IPC 的 UI 回归与平台测试
+  - `docs/` — [设计说明](docs/design.md)与发布说明
+- 欢迎提交 Issue 或 Pull Request；提交前请按 [BUILD.md](desktop/BUILD.md) 运行相关测试，并说明平台与验证结果。
+
+### 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用指南](desktop/README.md) | 功能、平台差异、数据与隐私边界、安装与更新 |
-| [构建与测试](desktop/BUILD.md) | 三平台本地/CI 构建、回归测试、发布流程、签名限制与校验 |
-| [当前设计](docs/design.md) | 现行产品约束、数据流与降级行为 |
-| [1.1.0 发布说明](docs/releases/v1.1.0.md) | 软件更新、资产、安装、已知限制与 SHA-256 校验 |
-| [1.0.0 发布说明](docs/releases/v1.0.0.md) | 历史版本：首个多平台版（Windows 首发） |
-| [更新记录](desktop/CHANGELOG.md) | 桌面端版本变化 |
+| [使用指南](desktop/README.md)（中文） | 全部功能、平台差异、数据与隐私、安装与更新 |
+| [构建与测试](desktop/BUILD.md)（中文） | 三平台本地/CI 构建、回归测试、签名限制与发布流程 |
+| [设计说明](docs/design.md)（中文） | 当前产品边界、数据流与降级行为 |
+| [更新记录](desktop/CHANGELOG.md) | 版本变化 |
+| [1.2.1 发布说明](docs/releases/v1.2.1.md) | 当前版本：分页、文件与 Windows 标题栏改进，安装与校验说明 |
+| [1.1.0 发布说明](docs/releases/v1.1.0.md) | 软件更新、安装与校验说明（历史） |
+| [1.0.0 发布说明](docs/releases/v1.0.0.md) | 首个多平台版本（历史） |
 
-- 版本只在 [desktop/src-tauri/Cargo.toml](desktop/src-tauri/Cargo.toml) 声明；应用名固定为 `RepoSwell`。
-- 正式安装包由 GitHub Actions 构建并发布到 GitHub Releases；本地 macOS 预览构建位于 `desktop/dist/`，属于忽略的构建产物，不用于正式发布。
-- 应用内不需要 Node、Rust 或本地服务器；所有数据和密钥都留在本机。DSH 与 Codex 仅为可选的本机研究引擎，不随安装包分发。
+> 详细文档目前以中文为主；本 README 的英文部分提供完整概览。
+
+### 许可证
+
+除另有说明外，本仓库源代码采用 [MIT License](LICENSE) 授权，版权归 [alanhaskey](https://github.com/alanhaskey) 所有（Copyright (c) 2026 alanhaskey）。
+
+第三方组件保留各自许可：Lucide 图标（ISC，见 [LUCIDE-LICENSE.txt](desktop/ui/LUCIDE-LICENSE.txt)）、markdown-it（MIT，见 [MARKDOWN-IT-LICENSE.txt](desktop/ui/MARKDOWN-IT-LICENSE.txt)），以及 Rust 依赖（见 `Cargo.lock` 与各 crate）。详见 [LICENSE](LICENSE)。
+
+[回到顶部](#top) · [English](#en)
+
+---
+
+<a id="en"></a>
+
+## English
+
+### About
+
+**RepoSwell (仓潮)** is a local-first desktop research workspace for GitHub and Gitee projects, built for Chinese-speaking readers (the app UI is in Chinese). It goes beyond translating a README: search, verified candidate checks, README and source reading, release notes, and grounded Q&A with citations live in one native workspace, so you can decide faster whether a project actually solves your problem.
+
+The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, with no local server or Node runtime. Project data, conversations, and aggregate usage statistics stay in local SQLite; platform tokens and model API keys live in your operating system's credential store. Research features can use the built-in model provider or an explicitly enabled local DSH / Codex engine.
+
+### Highlights
+
+- **Search & discovery** — Describe what you need in Chinese and search GitHub (default) or Gitee. Semantic search works when a model is configured and falls back to keyword search otherwise; Discovery includes Trending and For You, alongside README-evidence candidate verification and license/activity filters.
+- **Reading & understanding** — Open projects in tabs, read READMEs and source files, and switch branches; inspect creation dates, latest pushes, and releases. Includes optional Chinese translation with a bilingual view, model-generated insights, release summaries, and PDF export.
+- **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled).
+- **Clone, collect & track** — Clone public repositories with system Git; keep local collections and sync GitHub stars; watch releases, archive status, and pushes with an inbox and system notifications; browse an author's other public repositories.
+- **Local-first & private** — No RepoSwell account or telemetry server. Project data, conversations, collections, history, and stats remain on your machine; credentials live in the OS credential store and are sent only to the relevant service; local statistics can be paused or cleared.
+- **Verified updates** — Check for the latest stable release in Settings → Software Updates, download the package that matches your platform, verify it against the release's `SHA256SUMS.txt`, then hand it to the system installer. No background checks, silent installs, or forced exits.
+- **Cross-platform** — One workspace for Windows, Linux, and macOS (universal Apple Silicon + Intel build). Gitee does not currently include account stars, archive alerts, trending, or personalized recommendations; those remain GitHub-focused.
+
+### Platforms
+
+| Platform | Package | Notes |
+| --- | --- | --- |
+| Windows 10/11 x64 | NSIS `.exe` (no MSI) | Requires WebView2; installer is not code-signed |
+| Linux x64 | `.deb` / `.AppImage` | Built on Ubuntu 22.04; AppImage requires FUSE; tray, notifications, and Secret Service depend on the desktop environment |
+| macOS 12+ | Universal `.dmg` / `.zip` | Apple Silicon + Intel; ad-hoc signed, not notarized |
+
+### Download & installation
+
+1. Get the latest stable release from [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) (currently 1.2.1; see the [v1.2.1 release notes](docs/releases/v1.2.1.md)). `main` may contain unreleased changes; install from Releases.
+2. Compare the package's SHA-256 with `SHA256SUMS.txt` from the same release:
+
+   ```sh
+   # macOS
+   shasum -a 256 RepoSwell-<version>-macOS-universal.dmg
+   # Linux
+   sha256sum RepoSwell-<version>-linux-x64.deb
+   ```
+
+   ```powershell
+   # Windows PowerShell
+   Get-FileHash .\RepoSwell-<version>-windows-x64-setup.exe -Algorithm SHA256
+   ```
+
+3. Install: run the NSIS installer on Windows; install the `.deb` or run the `.AppImage` on Linux; open the DMG and drag `RepoSwell.app` into Applications on macOS.
+4. **Unsigned builds:** Windows packages are not code-signed, so SmartScreen or Windows 11 Smart App Control may warn or block them. macOS builds are ad-hoc signed and not notarized, so Gatekeeper may ask you to allow the app in System Settings → Privacy & Security. Check the checksum and read the matching release notes first.
+5. **Upgrading:** If you are on 1.0.0, manually install 1.1.0 or newer once (1.0.0 has no in-app updater). After that, use Settings → Software Updates to check for and download updates. Quit RepoSwell before running the package and finish the upgrade in the system installer.
+
+### Software updates (since 1.1.0)
+
+- The app requests `alanhaskey/reposwell`'s latest stable GitHub Release only when you open Settings → Software Updates or press Check for updates. Results are cached for 6 hours; there are no startup or background checks.
+- Versions are compared using semantic versioning (semver); drafts and prereleases are ignored. The app selects a matching package for your platform and links to the release page when none is available.
+- Before downloading, the app requires `SHA256SUMS.txt` from the same release and a single well-formed SHA-256 for your asset; if GitHub also reports a `digest`, it must match. Missing, conflicting, or malformed entries fail closed.
+- Download progress appears in both the Software Updates tab and Task Center; downloads can be cancelled. Packages are stored under `updates/<version>/` in the app data directory, and older version directories are cleaned up after a successful download. Before opening, version, path, size, and SHA-256 are checked again; mismatches remove the file and ask you to download again.
+- Packages come only from the official GitHub Release. Checks are anonymous; only after an anonymous rate limit (403/429) and if you have a saved GitHub token is the request retried once, and the token goes only to the GitHub API. On Linux, an AppImage update launches the new file directly from `updates/<version>/` and does not replace your existing AppImage; see the [user guide](desktop/README.md) for platform details.
+
+### Privacy & security
+
+- **Local data** — SQLite data and backups, workspace state, collections, conversations, and aggregate statistics live in the app data directory. There is no RepoSwell account or telemetry server.
+- **Credentials** — GitHub / Gitee tokens and model API keys are stored in the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service) and sent only to the corresponding service; full secrets are not echoed back in the UI.
+- **Model calls** — With the built-in model, your question, up to the last 6 conversation turns, selections, candidate paths, and selected public source excerpts are sent to the model endpoint you configured. Do not enter secrets or private information. Optional DSH / Codex engines run only when you explicitly enable them and are not bundled.
+- **Read-only research** — Browsing and Ask the project never execute repository code or modify local files. Cloning is a separate, explicit action performed by system Git. Citations can be checked against the source, but model reasoning is not guaranteed to be correct.
+- **Local statistics** — Aggregate counts and timings stay on your machine, can be paused or cleared, and are never uploaded; Ask the project conversations are not written to usage statistics.
+
+### Development
+
+Building requires Rust stable, Node.js (only to install the Tauri CLI), and platform build dependencies. The app has no frontend build step and does not require a Node runtime.
+
+```sh
+cd desktop
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked
+```
+
+- See [Build & test](desktop/BUILD.md) for platform prerequisites, UI regressions (Playwright), release builds, and publishing.
+- Layout:
+  - `desktop/src-tauri/` — Rust backend, SQLite storage, platform adapters, tests, and bundle config
+  - `desktop/ui/` — static UI embedded in the WebView (HTML / CSS / ES modules)
+  - `desktop/test/` — UI regressions and platform tests with mocked IPC
+  - `docs/` — [design notes](docs/design.md) and release notes
+- Issues and pull requests are welcome; please run the relevant checks in [BUILD.md](desktop/BUILD.md) and mention your platform and test results.
+
+### Documentation
+
+Detailed guides are currently written in Chinese; this README is the English overview.
+
+| Document | Contents |
+| --- | --- |
+| [User guide](desktop/README.md) (Chinese) | Features, platform differences, data & privacy, install & updates |
+| [Build & test](desktop/BUILD.md) (Chinese) | Local/CI builds, tests, signing limits, and release process |
+| [Design notes](docs/design.md) (Chinese) | Product boundaries, data flow, and fallbacks |
+| [Changelog](desktop/CHANGELOG.md) | Version history |
+| [v1.2.1 release notes](docs/releases/v1.2.1.md) | Current release: paging, files, Windows title bar, installation, and verification |
+| [v1.1.0 release notes](docs/releases/v1.1.0.md) | Software updates, installation, and verification (historical) |
+| [v1.0.0 release notes](docs/releases/v1.0.0.md) | First multi-platform release (historical) |
+
+### License
+
+Unless otherwise noted, the source code in this repository is licensed under the [MIT License](LICENSE), Copyright (c) 2026 alanhaskey.
+
+Third-party components keep their own licenses: Lucide icons (ISC; see [LUCIDE-LICENSE.txt](desktop/ui/LUCIDE-LICENSE.txt)), markdown-it (MIT; see [MARKDOWN-IT-LICENSE.txt](desktop/ui/MARKDOWN-IT-LICENSE.txt)), and the Rust dependencies listed in `Cargo.lock` and each crate. See [LICENSE](LICENSE) for the full text.
+
+[Back to top](#top) · [简体中文](#zh)
