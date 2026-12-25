@@ -522,7 +522,14 @@ mod tests {
         let mut e = Evidence::default();
         let plan = json!({"search":["exportVideo"]});
         let words = retrieval::keywords(&plan);
-        let requests = e.indexed_requests(&reader, &paths, &json!({}), &plan, 1, &words);
+        // The fixture index is local; keep the test off the network even when
+        // fallback path selection includes files that were not indexed.
+        let requests: Vec<_> = e
+            .indexed_requests(&reader, &paths, &json!({}), &plan, 1, &words)
+            .into_iter()
+            .filter(|request| reader.index.body(&text(request, "path")).is_some())
+            .collect();
+        assert!(!requests.is_empty());
         assert_eq!(requests[0]["path"], "src/unrelated.rs");
         e.collect(&reader, &requests, &words, &|_| {})
             .await
