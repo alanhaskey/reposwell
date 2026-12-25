@@ -196,28 +196,31 @@ jobs:
       - name: Build universal DMG
         working-directory: desktop
         run: tauri build --target universal-apple-darwin --bundles dmg -- --locked
-      - name: Verify universal binary and signature
+      - name: Verify DMG app and stage DMG + ZIP
         working-directory: desktop
         run: |
           set -euo pipefail
-          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/RepoSwell.app"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name '*.dmg' -print -quit)
+          test -n "$DMG"
+          MNT=$(mktemp -d /tmp/reposwell-dmg.XXXXXX)
+          trap 'hdiutil detach "$MNT" >/dev/null 2>&1 || true; rmdir "$MNT" 2>/dev/null || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
+          APP="$MNT/RepoSwell.app"
+          test -d "$APP"
           BIN=$(find "$APP/Contents/MacOS" -type f -print -quit)
           ARCHS=$(lipo -archs "$BIN")
           echo "Architectures: $ARCHS"
           grep -q arm64 <<<"$ARCHS"
           grep -q x86_64 <<<"$ARCHS"
           codesign --verify --deep --strict "$APP"
-      - name: Stage DMG and ZIP
-        working-directory: desktop
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.prepare.outputs.version }}"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E 'Identifier=|Signature=|TeamIdentifier=' || true
           mkdir -p release-assets
-          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/RepoSwell.app"
-          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name '*.dmg' -print -quit)
-          test -n "$DMG"
           cp "$DMG" "release-assets/RepoSwell-${VERSION}-macOS-universal.dmg"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "release-assets/RepoSwell-${VERSION}-macOS-universal.zip"
+          hdiutil detach "$MNT"
+          trap - EXIT
+          rmdir "$MNT"
           ls -lh release-assets
       - uses: actions/upload-artifact@v7
         with:
