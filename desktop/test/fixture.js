@@ -870,8 +870,19 @@
         };
       case 'branch_brief':
         return { ...data(params.name).brief, reason: '分支专属解读' };
-      case 'releases':
-        return data(params.name).releases;
+      case 'releases': {
+        const base = data(params.name).releases;
+        if (!state.extraReleases) return base;
+        return [
+          ...base,
+          ...Array.from({ length: state.extraReleases }, (_, i) => ({
+            tag: `v0.${i + 10}`,
+            date: '2026-08-01',
+            body: '',
+            assets: [],
+          })),
+        ];
+      }
       case 'cancel_download':
         if (state.waitCancel) await deferred('cancel-' + params.job);
         if (state.cancelError) throw '模拟取消请求未送达';

@@ -108,7 +108,9 @@ export function branchPicker(t, invoke, select) {
     show();
     list.scrollTop = 0;
     const bounds = trigger.getBoundingClientRect();
-    popup.style.left = Math.min(0, window.innerWidth - bounds.left - popup.offsetWidth - 14) + 'px';
+    const host = menu.closest('.metadata')?.getBoundingClientRect();
+    const right = Math.min(window.innerWidth - 14, host?.right ?? window.innerWidth - 14);
+    popup.style.left = Math.min(0, right - bounds.left - popup.offsetWidth - 2) + 'px';
     filter.focus({ preventScroll: true });
     if (!state.page || Date.now() - state.at > 120000) void load(1);
   };

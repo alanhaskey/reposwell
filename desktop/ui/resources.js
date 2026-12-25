@@ -1,6 +1,7 @@
 import { isGitee, repoLabel, repoUrl, fileUrl } from './platform.js';
 import { btn, el, div, icon, space, muted, small, toast, notice, copyText } from './elements.js';
 import { byOS } from './os.js';
+import { createPager, PAGE_SIZE } from './paging.js';
 
 export const mediaPath = /\.(?:png|jpe?g|gif|webp|avif|mp4|mov|m4v|webm|mp3|m4a|wav|ogg|flac)$/i;
 const labels = {
@@ -362,8 +363,24 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
   function render(t) {
     const r = t.data,
       box = div('release-list');
+    t.releasePager?.disconnect();
+    const pager = createPager(() => {
+      const list = t.versions ?? r.releases ?? [];
+      t.releaseLimit = Math.min(list.length, (t.releaseLimit || PAGE_SIZE) + PAGE_SIZE);
+      show();
+    });
+    t.releasePager = pager;
     const show = () => {
       const list = t.versions ?? r.releases ?? [];
+      t.releaseLimit ??= PAGE_SIZE;
+      let limit = Math.min(t.releaseLimit, list.length);
+      if (t.noticeTag) {
+        const at = list.findIndex((v) => v.tag === t.noticeTag);
+        if (at >= limit) {
+          limit = at + 1;
+          t.releaseLimit = limit;
+        }
+      }
       box.replaceChildren(
         div(
           'line',
@@ -384,12 +401,12 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
           ),
         );
       if (!t.releaseError && t.noticeTag && !list.some((v) => v.tag === t.noticeTag))
-        box.append(notice(`提醒中的 ${t.noticeTag} 不在最近 5 个公开版本中。`));
+        box.append(notice(`提醒中的 ${t.noticeTag} 不在最近 30 个公开版本中。`));
       else if (!list.length && !t.releaseError) box.append(muted('还没有公开的发布版本。'));
       for (const tag of t.summaries?.keys() ?? []) {
         if (!list.some((v) => v.tag === tag)) t.summaries.delete(tag);
       }
-      list.forEach((v, i) => {
+      list.slice(0, limit).forEach((v, i) => {
         const assets = v.assets || [];
         const notes = div('release-notes');
         const files = isGitee(r.name)
@@ -464,9 +481,12 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
           });
         }
       });
+      pager.update(Math.min(limit, list.length), list.length);
+      if (limit < list.length) box.append(pager.node);
     };
     async function refresh(force) {
       if (t.releaseBusy) return;
+      if (force) t.releaseLimit = PAGE_SIZE;
       t.releaseBusy = true;
       t.releaseError = null;
       show();

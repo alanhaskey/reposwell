@@ -305,7 +305,7 @@ fn cache_releases(db: &Store, name: &str, rows: &Value) -> Result<Value, String>
             .map(download::release)
             .collect(),
     );
-    db.put(&format!("releases:2:{}", name.to_lowercase()), &releases)?;
+    db.put(&format!("releases:3:{}", name.to_lowercase()), &releases)?;
     Ok(releases)
 }
 pub(super) fn decode(v: &Value) -> Option<String> {
@@ -482,7 +482,7 @@ pub async fn releases(app: State<'_, App>, name: String, force: bool) -> Result<
     if repo.platform == Platform::Github {
         return github::release_list(&app, &name, force).await;
     }
-    let key = format!("releases:2:{}", name.to_lowercase());
+    let key = format!("releases:3:{}", name.to_lowercase());
     if !force {
         if let Some(hit) = app.db.cache(&key, 1800) {
             return Ok(hit);
@@ -490,7 +490,7 @@ pub async fn releases(app: State<'_, App>, name: String, force: bool) -> Result<
     }
     let cfg = app.db.platform_config(repo.platform, false)?;
     repo.ensure_public(&app, &cfg).await?;
-    let rows = repo.release_rows(&app, &cfg, 5).await?;
+    let rows = repo.release_rows(&app, &cfg, 30).await?;
     cache_releases(&app.db, &name, &rows)
 }
 

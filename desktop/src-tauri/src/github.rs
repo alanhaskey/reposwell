@@ -229,7 +229,7 @@ pub async fn release_list(app: &App, name: &str, force: bool) -> Result<Value, S
     if !valid(name) {
         return Err("仓库名无效".into());
     }
-    let key = format!("releases:2:{}", name.to_lowercase());
+    let key = format!("releases:3:{}", name.to_lowercase());
     if !force {
         if let Some(cached) = app.db.cache(&key, 1800) {
             return Ok(cached);
@@ -239,7 +239,7 @@ pub async fn release_list(app: &App, name: &str, force: bool) -> Result<Value, S
     let list = data(auth(
         app,
         &Config::default(),
-        &format!("repos/{name}/releases?per_page=5"),
+        &format!("repos/{name}/releases?per_page=30"),
     ))
     .await?;
     let releases = Value::Array(

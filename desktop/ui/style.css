@@ -1164,6 +1164,44 @@ summary {
   color: var(--soft);
   font-size: 11px;
 }
+.file-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: -3px 0 12px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.file-breadcrumbs .link {
+  padding: 4px 6px;
+  border-radius: 7px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.file-breadcrumbs .link:hover {
+  color: var(--accent);
+}
+.file-breadcrumbs .file-up {
+  color: var(--accent);
+  margin-right: 5px;
+}
+.file-crumb.current {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 6px;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.file-crumb-sep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--soft);
+  opacity: 0.6;
+}
 pre {
   padding: 15px;
   border-radius: 12px;
@@ -2311,6 +2349,20 @@ th button {
   margin: 8px 0 13px;
   padding-left: 14px;
   border-left: 2px solid var(--line);
+}
+.list-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 4px;
+}
+.list-more .action {
+  min-width: 180px;
+  justify-content: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+.inbox-page .list-more {
+  margin-top: 2px;
 }
 /* Windows and Linux use native window decorations, so the macOS traffic-light
    inset on the left of the sidebar/header is not reserved there. */

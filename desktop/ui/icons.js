@@ -1,5 +1,6 @@
 // Lucide — see LUCIDE-LICENSE.txt
 export const paths = {
+ "Columns2": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
  "Flag": '<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>',
  "Pin": '<path d="M8 3h8m-7 0v5l-4 6v1h14v-1l-4-6V3m-3 12v7"/>',
  "Bell": "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>",

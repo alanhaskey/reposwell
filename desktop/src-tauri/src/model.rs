@@ -530,7 +530,7 @@ pub async fn release_summary(
     // Only accept the release fetched from GitHub, never arbitrary prompt text from the UI.
     let list = app
         .db
-        .cache(&format!("releases:2:{}", name.to_lowercase()), 90 * 86400)
+        .cache(&format!("releases:3:{}", name.to_lowercase()), 90 * 86400)
         .ok_or("请刷新版本列表")?;
     let release = array(&list)
         .iter()

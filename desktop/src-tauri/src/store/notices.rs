@@ -228,7 +228,7 @@ impl Store {
             tx.execute(
                 // Expire the 30-minute display cache without breaking pending translations or summaries.
                 "UPDATE cache SET at=min(at,unixepoch()-1801) WHERE k IN (?,?)",
-                params![format!("repo:1:{name}"), format!("releases:2:{name}")],
+                params![format!("repo:1:{name}"), format!("releases:3:{name}")],
             )
             .map_err(sql)?;
         }

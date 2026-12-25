@@ -507,6 +507,9 @@
 }
 .dual-toggle[aria-pressed='true'] {
   background: var(--selected);
+  color: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
 }
 .markdown .parallel-source {
   display: block;

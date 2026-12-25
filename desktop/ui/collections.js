@@ -14,8 +14,8 @@ import {
   small,
 } from './elements.js';
 import { badge, platform, provider, repoLabel, slug } from './platform.js';
+import { createPager, PAGE_SIZE } from './paging.js';
 
-const batch = 40;
 const normalize = (text) => text.normalize('NFKC').toLowerCase().trim();
 const termsFor = (text) => normalize(text).split(/\s+/).filter(Boolean);
 const identity = (name) => name.toLowerCase(); // includes the platform namespace
@@ -100,16 +100,16 @@ export function collectionPage({
   const tools = div('collection-tools', field, saved && source, order);
   const notes = div('collection-note');
   const list = div('collection-list');
-  const more = btn('action', '显示更多', () => {
-    limit += batch;
+  const pager = createPager(() => {
+    limit += PAGE_SIZE;
     append();
   });
   const header = head(title, saved ? muted('本机收藏') : div('collection-sync', status, reload));
   header.firstChild.after(counter);
-  root.append(header, tools, notes, list, div('collection-more', more));
+  root.append(header, tools, notes, list, pager.node);
   let index = [],
     matches = [],
-    limit = batch,
+    limit = PAGE_SIZE,
     shown = 0,
     lastLibrary,
     lastItems,
@@ -212,12 +212,11 @@ export function collectionPage({
     const fragment = document.createDocumentFragment();
     while (shown < Math.min(limit, matches.length)) fragment.append(renderRow(matches[shown++]));
     list.append(fragment);
-    more.hidden = shown >= matches.length;
-    more.textContent = `显示更多 · ${shown} / ${matches.length}`;
+    pager.update(shown, matches.length);
   }
   function filter(resetPosition = true) {
     if (resetPosition) {
-      limit = batch;
+      limit = PAGE_SIZE;
       if (root.isConnected) scroll.scrollTop = 0;
     }
     matches = index.filter(
@@ -237,7 +236,7 @@ export function collectionPage({
     list.replaceChildren();
     shown = 0;
     if (!matches.length) {
-      more.hidden = true;
+      pager.update(0, 0);
       if (!index.length && !narrowed)
         list.append(
           empty(
@@ -296,7 +295,7 @@ export function collectionPage({
               )
             : busy('正在同步 GitHub 标星…'),
       );
-      more.hidden = true;
+      pager.update(0, 0);
       return;
     }
     if (lastLibrary !== library || lastItems !== items) {
@@ -352,7 +351,10 @@ export function collectionPage({
       update();
     } else restore();
   };
-  root.dispose = () => clearTimeout(timer);
+  root.dispose = () => {
+    clearTimeout(timer);
+    pager.disconnect();
+  };
   update();
   return root;
 }

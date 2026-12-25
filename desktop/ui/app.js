@@ -42,6 +42,7 @@ import { usagePage } from './usage.js';
 import { createSearch } from './search.js';
 import { createNotifications } from './notifications.js';
 import { createUpdates } from './updates.js';
+import { createPager, PAGE_SIZE } from './paging.js';
 const $ = (s) => document.querySelector(s);
 const { invoke } = window.__TAURI__.core;
 const track = (key) => invoke('track', { key }).catch(() => {});
@@ -542,6 +543,7 @@ function closeTab(t, discard = false) {
   t.tab?.remove();
   t.view?.querySelectorAll('input[type=password]').forEach((input) => (input.value = ''));
   t.view?.dispose?.();
+  t.releasePager?.disconnect();
   if (active === t) {
     const last = tabs.filter((o) => o.visit).sort((a, b) => b.visit - a.visit)[0];
     const next = last || tabs[i] || tabs[i - 1];
@@ -1141,16 +1143,23 @@ function archive() {
   const tab = active;
   input.value = tab.filter || '';
   const list = div('');
-  const update = () => {
-    const filter = (tab.filter = input.value);
-    const items = library.filter((r) =>
+  let visible = PAGE_SIZE;
+  let lastFilter = null;
+  const pager = createPager(() => {
+    visible += PAGE_SIZE;
+    paint();
+  });
+  const filtered = (filter) =>
+    library.filter((r) =>
       [repoLabel(r.name), r.name, r.description, r.language, r.brief?.summary]
         .join(' ')
         .toLowerCase()
         .includes(filter.trim().toLowerCase()),
     );
+  const paint = () => {
+    const items = filtered(tab.filter || '');
     list.replaceChildren(
-      ...items.map((it, i) => {
+      ...items.slice(0, visible).map((it, i) => {
         const node = row(it, i, 'library');
         node.dataset.repo = it.name;
         return node;
@@ -1164,10 +1173,20 @@ function archive() {
           'History',
         ),
       );
+    pager.update(Math.min(visible, items.length), items.length);
+  };
+  const update = () => {
+    const filter = (tab.filter = input.value);
+    if (filter !== lastFilter) {
+      visible = PAGE_SIZE;
+      lastFilter = filter;
+    }
+    paint();
   };
   input.oninput = update;
   update();
-  const root = div('surface', head('解析历史', input), list);
+  const root = div('surface', head('解析历史', input), list, pager.node);
+  root.dispose = () => pager.disconnect();
   root.refreshList = () => {
     // Preserve the visible item when a background analysis prepends a history row.
     const top = scroll.getBoundingClientRect().top;
@@ -1625,17 +1644,22 @@ function topicBar(t) {
 }
 function repoMetadata(t) {
   const r = t.data;
+  const pushed = el('time', 'muted', r.pushed ? updated(r.pushed) : '—');
+  const created = r.created
+    ? el('time', 'muted', `创建于 ${date(r.created)}`)
+    : el('span', 'muted', '创建时间未知');
   const node = div(
     'metadata',
     info({ language: r.language, license: license(r) }),
     div('separator'),
-    el('time', 'muted', r.pushed ? updated(r.pushed) : '—'),
+    created,
+    pushed,
     r.branch && branchPicker(t, invoke, selectBranch),
     r.archived && el('b', 'caution', '已归档'),
     topicBar(t),
   );
-  node.querySelector('time').title = [
-    `创建 ${date(r.created)}`,
+  created.title = `创建于 ${date(r.created)}`;
+  pushed.title = [
     `最近推送 ${date(r.pushed)}`,
     `获取于 ${date(r.fetched)}`,
   ].join(' · ');
@@ -1928,19 +1952,53 @@ function renderRepo(t) {
   }
   return p;
 }
+function openRoot(t) {
+  t.dirSeq = (t.dirSeq || 0) + 1;
+  t.loadingDir = null;
+  t.files = null;
+  saveSession();
+  invalidate(t);
+  if (active === t && t.pane === 'files') scroll.scrollTop = 0;
+}
+function goDirectory(t, path) {
+  if (!path) return openRoot(t);
+  return loadFile(t, { kind: 'dir', path });
+}
+function fileBreadcrumbs(t) {
+  const parts = (t.files?.path || '').split('/').filter(Boolean);
+  const nav = el('nav', 'file-breadcrumbs');
+  nav.setAttribute('aria-label', '目录路径');
+  if (parts.length)
+    nav.append(
+      btn(
+        'link file-up',
+        '返回上级',
+        () => goDirectory(t, parts.slice(0, -1).join('/')),
+        icon('ArrowUp', 14),
+        '返回上级',
+      ),
+    );
+  const root = el('span', '', icon('FolderGit2', 14), '仓库根目录');
+  if (!parts.length) {
+    const current = el('span', 'file-crumb current', root);
+    current.setAttribute('aria-current', 'page');
+    nav.append(current);
+  } else nav.append(btn('link file-crumb', '仓库根目录', () => openRoot(t), root));
+  parts.forEach((part, i) => {
+    nav.append(el('span', 'file-crumb-sep', icon('ChevronRight', 13)));
+    const path = parts.slice(0, i + 1).join('/');
+    if (i === parts.length - 1) {
+      const current = el('span', 'file-crumb current', part);
+      current.setAttribute('aria-current', 'page');
+      nav.append(current);
+    } else nav.append(btn('link file-crumb', part, () => goDirectory(t, path), part));
+  });
+  return nav;
+}
 function files(t) {
   const list = t.files?.files || t.data.files || [];
-  const p = box('FolderGit2', t.files?.path || '仓库根目录');
-  if (t.files)
-    p.append(
-      btn('action', '返回根目录', () => {
-        t.dirSeq = (t.dirSeq || 0) + 1;
-        t.loadingDir = null;
-        t.files = null;
-        saveSession();
-        draw();
-      }),
-    );
+  const p = box('FolderGit2', '文件');
+  p.append(fileBreadcrumbs(t));
   if (t.loadingDir) p.append(div('notice', icon('LoaderCircle', 14), t.loadingDir));
   if (!list.length) p.append(muted('没有可显示的文件。'));
   for (const f of [...list].sort(

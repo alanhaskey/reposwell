@@ -1,6 +1,7 @@
 import { badge as platformBadge, slug, repoLabel } from './platform.js';
 import { el, div, muted, icon, space, btn, act, small, head, empty, toast } from './elements.js';
 import { byOS } from './os.js';
+import { createPager, PAGE_SIZE } from './paging.js';
 
 function permissionText(value) {
   if (value === 'allowed') return byOS({ macos: 'macOS 已授权', windows: '已授权', linux: '已授权' });
@@ -293,7 +294,8 @@ export function createNotifications({ invoke, go, open, track, listen }) {
     let unread = false,
       kind = 'all',
       lastItems,
-      selected;
+      selected,
+      limit = PAGE_SIZE;
     const settings = () => go('settings').view.section('watch');
     const filters = div('seg');
     const category = el('select', 'notice-kind');
@@ -301,6 +303,10 @@ export function createNotifications({ invoke, go, open, track, listen }) {
     category.append(new Option('全部类型', 'all'));
     for (const [key, [, label]] of Object.entries(kinds)) category.append(new Option(label, key));
     const rows = div('notice-rows');
+    const pager = createPager(() => {
+      limit += PAGE_SIZE;
+      paint(true);
+    });
     let anchor;
     function capture() {
       const scroll = document.querySelector('#scroll');
@@ -340,6 +346,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
       'link mark-all',
     );
     const reset = () => {
+      limit = PAGE_SIZE;
       document.querySelector('#scroll').scrollTop = 0;
       paint(true);
     };
@@ -375,11 +382,13 @@ export function createNotifications({ invoke, go, open, track, listen }) {
       div('inbox-tools', filters, category, space(), all),
       controls.notes,
       rows,
+      pager.node,
       div('inbox-footer', controls.status),
     );
     function paint(force = false) {
       if (!state) {
         rows.replaceChildren(empty('暂时无法读取消息', btn('action', '重试', refresh), 'Bell'));
+        pager.update(0, 0);
         return;
       }
       controls.update();
@@ -408,7 +417,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         );
       }
       let lastDay;
-      for (const item of list) {
+      for (const item of list.slice(0, limit)) {
         const date = day(item.created);
         if (date !== lastDay) {
           nodes.push(el('h3', 'notice-day', date));
@@ -445,10 +454,16 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         nodes.push(row);
       }
       rows.replaceChildren(...nodes);
+      pager.update(Math.min(limit, list.length), list.length);
       if (focused) [...rows.children].find((n) => n.dataset.id === focused)?.focus({ preventScroll: true });
       restore();
     }
     observe(p, paint);
+    const dispose = p.dispose;
+    p.dispose = () => {
+      dispose();
+      pager.disconnect();
+    };
     return p;
   }
   return { start, settings, inbox, bell };

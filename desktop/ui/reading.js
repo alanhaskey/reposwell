@@ -258,7 +258,7 @@ export function createReading({ invoke, nextId, active, settings, configure, ask
     );
     toggle.disabled = !t.data.blob || !!t.translating?.cachedOnly;
     if (!t.translation) return toggle;
-    const dual = btn('link dual-toggle', '双语对照', () => switchMode(true, !t.dual));
+    const dual = act('Columns2', '双语对照', () => switchMode(true, !t.dual), 'action dual-toggle');
     dual.setAttribute('aria-pressed', String(!!(t.showZh && t.dual)));
     return [toggle, dual];
   }
