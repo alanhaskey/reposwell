@@ -349,6 +349,7 @@ fn main() {
             update::update_open,
             translate::translation_control,
             translate::translate_selection,
+            translate::translate_issue,
             translate::translate,
             media::preview_media,
             download::download_asset,

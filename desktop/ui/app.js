@@ -1274,7 +1274,8 @@ const releases = createReleases({
 const issues = createIssues({
   invoke,
   date,
-  external,
+  settings: () => cfg,
+  configure: () => go('settings').view.section('general'),
   renderBody: (t, source) =>
     renderMarkdown(source, {
       repo: t.data,
@@ -1759,7 +1760,7 @@ function renderRepo(t) {
             act('RefreshCw', '重试', () => analyze(t, false)),
             'CircleAlert',
           )
-        : busy(t.restore?.revision ? `正在恢复 ${t.restore.branch}…` : `正在获取 ${platform(t.name)} 档案…`),
+        : busy(t.restore?.revision ? '正在恢复分支…' : '正在获取项目档案…'),
     );
     return p;
   }
@@ -2151,7 +2152,7 @@ function makeFile(repo, path) {
     y: 0,
     started: false,
   };
-  const body = div('document-body', busy('读取文件…'));
+  const body = div('document-body', busy('正在读取文件…'));
   const origin = btn(
     'link',
     `返回 ${repoLabel(name)}`,
@@ -2188,7 +2189,7 @@ function makeFile(repo, path) {
       tab.busy = true;
       tab.error = null;
       drawTabs();
-      body.replaceChildren(busy('读取文件…'));
+      body.replaceChildren(busy('正在读取文件…'));
       try {
         const data = await invoke('file', fileParams(owner, f.path));
         if (!tabs.includes(tab)) return;

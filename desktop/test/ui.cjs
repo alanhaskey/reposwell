@@ -58,7 +58,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.issue-list,.issue,.issue-head,.issue-toolbar,.issue-body,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.issue-list,.issue,.issue-head,.issue-toolbar,.issue-body,.issue-tools,.issue-title,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -2693,9 +2693,9 @@ const fs = require('node:fs');
     assert.match(await find('.guide-page').innerText(), /已配置/);
     await fits();
 
-    // 1.4.0: read-only Issues sits between Files and Releases. Its list is
-    // loaded on demand, supports open/closed filtering, renders issue bodies
-    // through the inert Markdown pipeline, and offers no write controls.
+    // Issues sits between Files and Releases. Its list is loaded on demand,
+    // supports open/closed filtering, renders issue bodies through the inert
+    // Markdown pipeline, and offers translation without write controls.
     await page.evaluate(() => {
       localStorage.clear();
       sessionStorage.clear();
@@ -2717,6 +2717,7 @@ const fs = require('node:fs');
     assert.equal((await calls('issues')).at(-1).force, false);
     assert.equal(await find('.issue-list .loading-animation').count(), 1);
     assert.equal(await find('.issue-list .loading-animation').getAttribute('role'), 'status');
+    assert.match(await find('.issue-list .loading-animation').innerText(), /正在读取问题…/);
     await page.evaluate(() => {
       fixture.holdIssues = false;
       fixture.waiting.get('issues')();
@@ -2727,16 +2728,79 @@ const fs = require('node:fs');
     const issueText = await find('.issue-list').innerText();
     assert.match(issueText, /开放 2 · 已关闭 1/);
     assert.match(issueText, /Windows 下选区复制后剪贴板为空/);
-    assert.match(issueText, /支持竖排日文识别/);
+    assert.match(issueText, /Support vertical Japanese text/);
     assert.match(issueText, /旧版 0\.8 在 macOS 11 崩溃/);
-    assert.match(issueText, /只读/);
+    assert.doesNotMatch(issueText, /只读|在原站查看/);
+    assert.equal(await find('.issue-original').count(), 0);
     assert.equal(await find('.issue textarea, .issue input, .issue form').count(), 0);
     assert.equal(await find('.issue[open]').count(), 0);
     assert.equal(await find('.issue-body .markdown').count(), 0);
+    assert.equal(await find('.issue-translate-all').innerText(), '译成中文');
+    assert.equal(await find('.issue-dual-all').innerText(), '双语对照');
+    assert.equal(await find('.issue-dual-all').getAttribute('aria-pressed'), 'false');
     await find('.issue[data-issue="12"] > summary').click();
     await find('.issue[data-issue="12"] .markdown').waitFor();
     assert.match(await find('.issue[data-issue="12"] .issue-body').innerText(), /复现步骤/);
     assert.equal(await page.evaluate(() => window.unsafeIssue), undefined);
+    assert.match(await find('.issue[data-issue="12"] .issue-tools').innerText(), /译成中文/);
+    assert.match(await find('.issue[data-issue="12"] .issue-tools').innerText(), /双语对照/);
+
+    // Per-issue translation: title and body are translated together; bilingual
+    // mode shows the original alongside the translation, like README reading.
+    await find('.issue[data-issue="9"] > summary').click();
+    await find('.issue[data-issue="9"] .issue-tools').waitFor();
+    await page.evaluate(() => (fixture.waitIssueTranslate = true));
+    await find('.issue[data-issue="9"] .issue-translate').click();
+    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'translate_issue'));
+    assert.deepEqual((await calls('translate_issue')).at(-1), {
+      title: 'Support vertical Japanese text',
+      body: 'Vertical Japanese paragraphs are not recognized.',
+    });
+    assert.match(await find('.issue[data-issue="9"] .issue-body').innerText(), /正在翻译问题…/);
+    assert.equal(await find('.issue[data-issue="9"] .issue-translate').isDisabled(), true);
+    await page.evaluate(() => {
+      fixture.waitIssueTranslate = false;
+      fixture.waiting.get('translate-issue')();
+    });
+    await page.waitForFunction(() =>
+      document.querySelector('.issue[data-issue="9"] .issue-title')?.textContent.includes('支持竖排日文文本'),
+    );
+    assert.match(await find('.issue[data-issue="9"] .issue-body').innerText(), /竖排的日文段落目前无法识别。/);
+    assert.equal(await find('.issue[data-issue="9"] .issue-translate').innerText(), '看原文');
+    await find('.issue[data-issue="9"] .issue-dual').click();
+    await page.waitForFunction(
+      () => document.querySelector('.issue[data-issue="9"] .issue-dual')?.getAttribute('aria-pressed') === 'true',
+    );
+    assert.match(await find('.issue[data-issue="9"] .issue-title').innerText(), /Support vertical Japanese text/);
+    assert.match(await find('.issue[data-issue="9"] .issue-title').innerText(), /支持竖排日文文本/);
+    await find('.issue[data-issue="9"] .parallel-source').first().waitFor();
+    assert.match(await find('.issue[data-issue="9"] .parallel-source').first().innerText(), /Vertical Japanese paragraphs/);
+    await find('.issue[data-issue="9"] .issue-translate').click();
+    await page.waitForFunction(
+      () => document.querySelector('.issue[data-issue="9"] .issue-translate')?.innerText === '看译文',
+    );
+    assert.doesNotMatch(await find('.issue[data-issue="9"] .issue-body').innerText(), /竖排的日文段落目前无法识别/);
+
+    // The Issues toolbar can translate the currently displayed batch and toggle
+    // a bilingual view for all of them as well.
+    const beforeBatch = (await calls('translate_issue')).length;
+    await find('.issue-translate-all').click();
+    await page.waitForFunction(
+      (n) => fixture.calls.filter(([key]) => key === 'translate_issue').length >= n + 2,
+      beforeBatch,
+    );
+    await page.waitForFunction(() =>
+      document.querySelector('.issue[data-issue="12"] .issue-title')?.textContent.includes('Windows 选区复制后剪贴板为空'),
+    );
+    assert.match(await find('.issue[data-issue="12"] .issue-body').innerText(), /译文说明/);
+    assert.match(await find('.issue[data-issue="5"] .issue-title').innerText(), /旧版 0\.8 在 macOS 11 上崩溃/);
+    assert.equal((await calls('translate_issue')).length, beforeBatch + 2);
+    await find('.issue-dual-all').click();
+    await page.waitForFunction(
+      () => document.querySelector('.issue-dual-all')?.getAttribute('aria-pressed') === 'true',
+    );
+    assert.match(await find('.issue[data-issue="12"] .issue-title').innerText(), /Windows 下选区复制后剪贴板为空/);
+    assert.match(await find('.issue[data-issue="12"] .issue-title').innerText(), /Windows 选区复制后剪贴板为空/);
 
     await find('.issue-toolbar .seg button').filter({ hasText: '已关闭' }).click();
     await page.waitForFunction(
@@ -2756,30 +2820,31 @@ const fs = require('node:fs');
       () => !document.querySelector('.issue-list .loading-animation') && document.querySelectorAll('.issue').length === 2,
     );
     assert.equal((await calls('issues')).at(-1).force, true);
-    await find('.issue[data-issue="12"] > summary .issue-original').click();
-    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'external'));
-    assert.deepEqual((await calls('external')).at(-1), {
-      url: 'https://github.com/northlab/Lenskit/issues/12',
-    });
+    assert.equal(await find('.issue-original').count(), 0);
+    assert.equal(await page.getByRole('button', { name: '在原站查看', exact: true }).count(), 0);
     await page.setViewportSize({ width: 880, height: 580 });
     await fits();
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // The long project-loading status copy is replaced by the shared animated
-    // loader (three dots) with an accessible label.
+    // The long project-loading status copy is replaced by a spinning loader
+    // with a concise visible phrase and an accessible label.
     await page.evaluate(() => (fixture.delay = true));
     await submit('foldwork/Papergrid');
     await page.waitForFunction(
       () => document.querySelector('.repo-head h1')?.textContent === 'Papergrid',
     );
     await find('.repository .loading-animation').waitFor();
-    assert.doesNotMatch(await find('.repository').innerText(), /基础档案已就绪|正在生成项目解读/);
+    assert.doesNotMatch(await find('.repository').innerText(), /基础档案已就绪/);
+    assert.match(await find('.repository .loading-animation').innerText(), /正在生成项目解读…/);
     assert.match(
       await find('.repository .loading-animation').getAttribute('aria-label'),
       /正在生成项目解读/,
     );
-    assert.equal(await find('.repository .loading-animation i').count(), 3);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.loading-animation i')).animationName), 'loading-bounce');
+    assert.equal(await find('.repository .loading-animation svg.spin').count(), 1);
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.loading-animation svg')).animationName),
+      'rotate',
+    );
     await page.evaluate(() => fixture.waiting.get('foldwork/Papergrid')());
     await find('.judgment').waitFor();
     await page.evaluate(() => (fixture.delay = false));

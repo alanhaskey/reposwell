@@ -141,14 +141,14 @@
       },
       {
         number: issueNumbers[1],
-        title: '支持竖排日文识别',
+        title: 'Support vertical Japanese text',
         state: 'open',
         author: 'hanako',
         labels: ['enhancement'],
         comments: 0,
         created: '2026-12-18T10:30:00Z',
         updated: '2026-12-19T11:00:00Z',
-        body: '希望可以识别竖排的日文段落。',
+        body: 'Vertical Japanese paragraphs are not recognized.',
         truncated: false,
         url: issueUrl(issueNumbers[1]),
       },
@@ -998,6 +998,26 @@
         if (state.issuesError) throw state.issuesError;
         if (state.holdIssues) await deferred('issues');
         return structuredClone(state.issueList || data(params.name).issueList || []);
+      }
+      case 'translate_issue': {
+        if (state.waitIssueTranslate) await deferred('translate-issue');
+        if (state.issueTranslateError) throw state.issueTranslateError;
+        const titles = {
+          'Windows 下选区复制后剪贴板为空': 'Windows 选区复制后剪贴板为空',
+          'Support vertical Japanese text': '支持竖排日文文本',
+          '旧版 0.8 在 macOS 11 崩溃': '旧版 0.8 在 macOS 11 上崩溃',
+        };
+        const bodies = {
+          '## 复现步骤\n\n1. 框选一段文字\n2. 按 `Ctrl+C`\n\n<script>window.unsafeIssue=1</script>':
+            '## 复现步骤\n\n1. 框选一段文字\n2. 按 `Ctrl+C`\n\n译文说明。',
+          'Vertical Japanese paragraphs are not recognized.': '竖排的日文段落目前无法识别。',
+          '已在 0.9 修复。': '已在 0.9 修复。',
+        };
+        return {
+          title: titles[params.title] || params.title,
+          body: bodies[params.body] || params.body,
+          failed: 0,
+        };
       }
       case 'cancel_download':
         if (state.waitCancel) await deferred('cancel-' + params.job);

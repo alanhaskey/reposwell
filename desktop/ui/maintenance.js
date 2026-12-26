@@ -319,7 +319,7 @@ export function storageSettings({ invoke, onConversationsCleared }) {
   async function loadStorage() {
     const id = ++request;
     if (!storage) {
-      cacheCount.replaceChildren(icon('LoaderCircle', 15));
+      cacheCount.replaceChildren(icon('LoaderCircle', 15), '读取中…');
       cacheCount.title = '正在读取存储信息…';
       cacheBytes.textContent = '';
     }

@@ -239,6 +239,52 @@ pub async fn translate(
     }
     Ok(r)
 }
+async fn issue_translation(
+    app: &App,
+    cfg: &Config,
+    title: &str,
+    body: &str,
+) -> Result<Value, String> {
+    let title = title.trim();
+    let body = body.trim();
+    if title.is_empty() && body.is_empty() {
+        return Err("这个问题没有可翻译的内容".into());
+    }
+    if title.chars().count() > 1000 || body.chars().count() > 24_000 {
+        return Err("问题内容过长，暂不支持翻译".into());
+    }
+    let mut failed = 0u64;
+    let title_text = if title.is_empty() {
+        String::new()
+    } else {
+        let value = run(app, cfg, title, 1, false, None, |_| {})
+            .await
+            .map_err(|error| format!("标题翻译失败：{error}"))?;
+        failed += value["failed"].as_u64().unwrap_or(0);
+        text(&value, "text").trim().to_owned()
+    };
+    let body_text = if body.is_empty() {
+        String::new()
+    } else {
+        let value = run(app, cfg, body, 1, false, None, |_| {})
+            .await
+            .map_err(|error| format!("正文翻译失败：{error}"))?;
+        failed += value["failed"].as_u64().unwrap_or(0);
+        text(&value, "text").trim().to_owned()
+    };
+    Ok(json!({"title": title_text, "body": body_text, "failed": failed}))
+}
+
+#[tauri::command]
+pub async fn translate_issue(
+    app: State<'_, App>,
+    title: String,
+    body: String,
+) -> Result<Value, String> {
+    let cfg = app.db.model_config(true)?;
+    issue_translation(&app, &cfg, &title, &body).await
+}
+
 #[tauri::command]
 pub async fn translate_selection(
     app: State<'_, App>,
@@ -485,5 +531,24 @@ mod tests {
         assert_eq!(complete["text"], expected);
         server.join().unwrap();
         assert_eq!(translate_text(&app, &cfg, &doc).await.unwrap(), complete);
+    }
+    #[tokio::test]
+    async fn issue_translation_reuses_cached_title_and_body_chunks() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        let cfg = Config::default();
+        let title = "Support vertical Japanese text";
+        let body = "Vertical Japanese paragraphs are not recognized.";
+        let key = |s: &str| hash(&format!("translation:1:::{}", s));
+        app.db
+            .put(&key(title), &json!({"text": "支持竖排日文文本"}))
+            .unwrap();
+        app.db
+            .put(&key(body), &json!({"text": "竖排的日文段落目前无法识别。"}))
+            .unwrap();
+        let value = issue_translation(&app, &cfg, title, body).await.unwrap();
+        assert_eq!(value["title"], "支持竖排日文文本");
+        assert_eq!(value["body"], "竖排的日文段落目前无法识别。");
+        assert_eq!(value["failed"], 0);
+        assert!(issue_translation(&app, &cfg, "", "").await.is_err());
     }
 }

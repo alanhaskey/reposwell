@@ -1128,39 +1128,22 @@ summary {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 46px 12px;
+  gap: 8px;
+  padding: 42px 12px;
+  color: var(--dim);
+  font-size: 14px;
+}
+.loading-animation > svg {
+  flex: none;
   color: var(--accent);
 }
-.loading-animation i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: loading-bounce 1.15s ease-in-out infinite both;
-}
-.loading-animation i:nth-child(2) {
-  animation-delay: 0.14s;
-}
-.loading-animation i:nth-child(3) {
-  animation-delay: 0.28s;
+.loading-label {
+  line-height: 1.5;
 }
 .loading-inline {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-@keyframes loading-bounce {
-  0%,
-  80%,
-  100% {
-    opacity: 0.22;
-    transform: scale(0.72);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 .notice {
   background: var(--paper);
@@ -2615,7 +2598,7 @@ th button {
   pointer-events: none;
 }
 
-/* Read-only repository issues */
+/* Repository issues and their translations */
 .issue-list {
   margin-top: 22px;
 }
@@ -2682,6 +2665,16 @@ th button {
   font-weight: 590;
   overflow-wrap: anywhere;
 }
+.issue-title-dual {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.issue-title-zh {
+  color: var(--dim);
+  font-weight: 520;
+  font-size: 0.92em;
+}
 .issue-labels {
   display: flex;
   flex-wrap: wrap;
@@ -2715,12 +2708,6 @@ th button {
   align-items: center;
   gap: 3px;
 }
-.issue-original {
-  flex: none;
-  gap: 3px;
-  font-size: 12.5px;
-  white-space: nowrap;
-}
 .issue-body {
   margin: 2px 4px 12px 26px;
 }
@@ -2731,19 +2718,33 @@ th button {
   display: block;
   font-size: 13px;
 }
-.issue-readonly {
+.issue-body > .loading-animation {
+  justify-content: flex-start;
+  padding: 18px 0;
+}
+.issue-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.issue-tools .link {
   font-size: 12.5px;
 }
-.issue-readonly .link {
+.issue-translate-error {
+  overflow-wrap: anywhere;
   font-size: 12.5px;
 }
 @media (max-width: 1080px) {
   .issue-body {
     margin-left: 4px;
   }
+}
+.issue-batch-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 12.5px;
 }

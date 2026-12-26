@@ -62,7 +62,7 @@ const notice = (message, button) => div('notice', icon('Info', 16), el('span', '
 const empty = (message, action, ico = 'Compass') =>
   div('empty', icon(ico, 30), el('h3', '', message), action);
 function loading(label = '正在加载…') {
-  const n = div('loading-animation', el('i'), el('i'), el('i'));
+  const n = div('loading-animation', icon('LoaderCircle', 18), el('span', 'loading-label', label));
   n.setAttribute('role', 'status');
   n.setAttribute('aria-label', label);
   n.title = label;
