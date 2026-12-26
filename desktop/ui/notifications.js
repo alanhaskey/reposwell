@@ -128,6 +128,7 @@ export function createNotifications({ invoke, go, open, track, listen }) {
       const options = { ...state.options },
         inputs = {};
       const controls = statusControls();
+      const closeToTray = byOS({ macos: false, windows: true, linux: false });
       function toggle(key, label, sw = false) {
         const input = el('input');
         input.type = 'checkbox';
@@ -218,18 +219,25 @@ export function createNotifications({ invoke, go, open, track, listen }) {
         div(
           'pref-group',
           div('watch-line master', toggle('enabled', '自动检查项目动态', true), space(), frequency),
-          div(
-            'watch-line master',
-            toggle('background', '关闭窗口后继续检查', true),
-            space(),
-            muted(
-              byOS({
-                macos: '⌘Q 完全退出',
-                windows: '退出请在托盘菜单选择「退出」',
-                linux: '退出请在托盘菜单选择「退出」',
-              }),
-            ),
-          ),
+          closeToTray
+            ? div(
+                'watch-line master',
+                el('span', 'setting-label', '关闭窗口时最小化到托盘'),
+                space(),
+                muted('托盘菜单「退出 RepoSwell」才真正退出'),
+              )
+            : div(
+                'watch-line master',
+                toggle('background', '关闭窗口后继续检查', true),
+                space(),
+                muted(
+                  byOS({
+                    macos: '⌘Q 完全退出',
+                    windows: '退出请在托盘菜单选择「退出」',
+                    linux: '退出请在托盘菜单选择「退出」',
+                  }),
+                ),
+              ),
         ),
         group(
           '关注项目',

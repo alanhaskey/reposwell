@@ -7,6 +7,79 @@ const INSTRUCTIONS: &str = r#"为中文开发者提供项目选型建议。输�
 {"summary":"中文说明做什么、给谁用、怎么上手、有何门槛，100–260字","verdict":"worth 或 watch 或 skip 或 insufficient","reason":"中文取舍理由","notFor":"不适合什么情况","capabilities":[{"title":"能力","detail":"具体用途","quote":"从原始 README 逐字摘录一小句，不翻译"}],"alternatives":[{"name":"同类名称","when":"什么情况下选它"}],"warnings":["注意事项"],"sections":[{"heading":"原文标题，不要井号","guide":"中文导读"}],"confidence":0.6}
 能力最多6项，只能引用提供的 README 原文，不能仅凭标签推断，引用长度8到120字符。不要编造数字、授权、性能或维护结论。摘要与判断必须中文；值得尝试为 worth，观望为 watch，不建议为 skip。信息不足则 verdict=insufficient，置信度不超过0.4，不补齐无依据的能力。只列有把握的同类，最多3个。章节从真实标题中选，最多10条。"#;
 
+#[tauri::command]
+pub async fn verify_model(
+    app: State<'_, App>,
+    endpoint: String,
+    model: String,
+    key: Option<String>,
+) -> Result<Value, String> {
+    let base = store::normalize_endpoint(&endpoint)?;
+    let model = model.trim();
+    if model.is_empty() || model.len() > 150 {
+        return Err("请检查模型名".into());
+    }
+    let saved = app.db.model_config(true)?;
+    let key = match key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => key.to_owned(),
+        None if saved.key.is_empty() => return Err("请先填写模型 API Key".into()),
+        None if saved.endpoint != base => {
+            return Err("修改模型接口后，请重新填写模型 API Key".into())
+        }
+        None => saved.key,
+    };
+    if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("请只填写模型 API Key，不要包含空格或 Bearer 前缀".into());
+    }
+    verify_model_request(&app, &base, model, &key).await?;
+    Ok(json!({"model":model}))
+}
+
+async fn verify_model_request(app: &App, base: &str, model: &str, key: &str) -> Result<(), String> {
+    let mut payload = json!({
+        "model": model,
+        "max_tokens": 8,
+        "messages": [{"role":"user","content":"ping"}]
+    });
+    if reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .as_deref()
+        == Some("api.deepseek.com")
+    {
+        payload["thinking"] = json!({"type":"disabled"});
+    }
+    let response = app
+        .http
+        .post(format!("{base}/chat/completions"))
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(20))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| "连接模型服务失败，请检查接口地址和网络".to_string())?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(match status {
+            401 => "模型 API Key 无效或已失效（401）".into(),
+            403 => "模型服务拒绝访问（403），请检查 API Key 权限或余额".into(),
+            404 => "接口地址或模型名不存在（404）".into(),
+            429 => "模型服务请求过于频繁（429），请稍后再试".into(),
+            400 | 422 => {
+                format!("模型接口无法处理该请求（{status}），请检查模型名与接口地址")
+            }
+            _ => format!("模型服务返回 {status}，请检查接口地址、API Key 与模型名"),
+        });
+    }
+    let body = limited(response, 256 * 1024).await?;
+    let value: Value =
+        serde_json::from_slice(&body).map_err(|_| "模型接口返回格式异常，请检查接口地址")?;
+    if value["choices"].as_array().is_none_or(Vec::is_empty) {
+        return Err("模型接口未返回有效回答，请检查模型名".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum Task {
     Brief,
@@ -718,5 +791,117 @@ mod tests {
             "insufficient"
         );
         assert_eq!(check(&output, &body, true).unwrap()["verdict"], "watch");
+    }
+}
+
+#[cfg(test)]
+mod verify_model_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    #[tokio::test]
+    async fn verify_model_request_uses_minimal_chat_and_maps_http_errors() {
+        let app = App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        for (status, response, expected) in [
+            (200, r#"{"choices":[{"message":{"content":"pong"}}]}"#, "ok"),
+            (401, r#"{"error":{"message":"bad key"}}"#, "401"),
+            (403, "{}", "403"),
+            (404, "{}", "404"),
+            (429, "{}", "429"),
+            (500, "{}", "500"),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                let mut headers = String::new();
+                let mut length = 0usize;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap();
+                    if request_line.is_empty() {
+                        request_line = line.clone();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':') {
+                        if key.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    headers.push_str(&line.to_ascii_lowercase());
+                    headers.push('\n');
+                }
+                assert_eq!(request_line, "POST /chat/completions HTTP/1.1");
+                assert!(headers.contains("authorization: bearer fixture-key"));
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let value: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(value["model"], "demo-model");
+                assert_eq!(value["max_tokens"], 8);
+                assert_eq!(value["messages"][0]["content"], "ping");
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                )
+                .unwrap();
+            });
+            let result = verify_model_request(&app, &url, "demo-model", "fixture-key").await;
+            server.join().unwrap();
+            if expected == "ok" {
+                assert!(result.is_ok());
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains(expected), "{error}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn verify_model_request_rejects_a_non_chat_response() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0usize;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{{\"ok\":true}} "
+            )
+            .unwrap();
+        });
+        let error = verify_model_request(&app(), &url, "demo-model", "fixture-key")
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("未返回有效回答"), "{error}");
+    }
+
+    fn app() -> App {
+        App::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn endpoint_validation_is_shared_with_settings() {
+        assert!(store::normalize_endpoint("https://api.example.com/v1/").is_ok());
+        assert!(store::normalize_endpoint("http://api.example.com").is_err());
+        assert!(store::normalize_endpoint("https://user:pass@api.example.com").is_err());
     }
 }

@@ -7,6 +7,7 @@ pub enum Kind {
     Research,
     Translation,
     Download,
+    Engine,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Status {
@@ -46,6 +47,17 @@ impl Jobs {
     pub fn cancel_download(&self, id: u64) -> bool {
         let map = self.0.lock().unwrap();
         let Some(tx) = map.get(&(Kind::Download, id)) else {
+            return false;
+        };
+        if *tx.borrow() != Status::Running {
+            return false;
+        }
+        tx.send_replace(Status::Cancelled);
+        true
+    }
+    pub fn cancel(&self, kind: Kind, id: u64) -> bool {
+        let map = self.0.lock().unwrap();
+        let Some(tx) = map.get(&(kind, id)) else {
             return false;
         };
         if *tx.borrow() != Status::Running {

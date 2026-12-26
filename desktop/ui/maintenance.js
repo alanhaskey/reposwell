@@ -1,12 +1,15 @@
 import { btn, div, el, head, icon, muted, small, space, toast } from './elements.js';
 import { byOS } from './os.js';
 
-const taskOrder = { clone: 0, download: 1, update: 2, translate: 3, research: 4 };
+const taskOrder = { clone: 0, engine: 1.5, download: 1, update: 2, translate: 3, research: 4 };
 const taskState = {
   running: '进行中',
   paused: '已暂停',
   saving: '正在保存',
   cancelling: '正在取消',
+  extracting: '正在解压',
+  installing: '正在安装',
+  verifying: '正在校验',
 };
 
 // Modules publish read-only snapshots of their in-flight work. The page itself

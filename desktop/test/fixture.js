@@ -173,6 +173,16 @@
   }
   const state = (window.fixture = { calls, waiting, delay: false, hasKey: true });
   const scenario = location.search;
+  if (scenario === '?guide') {
+    state.hasKey = false;
+    state.hasToken = false;
+    state.hasGiteeToken = false;
+    state.dshStatus = { available: false, message: '未找到 DSH' };
+    state.codexStatus = { available: false, message: '未找到 Codex CLI' };
+    localStorage.removeItem('reposwell-guide-v1');
+  } else {
+    localStorage.setItem('reposwell-guide-v1', '1');
+  }
   if (scenario.startsWith('?collections')) {
     state.hasKey = false;
     state.hasToken = scenario !== '?collections-locked';
@@ -388,6 +398,13 @@
           if (params.id === null || row.id === params.id) row.seen = true;
         state.notices.unread = state.notices.items.filter((row) => !row.seen).length;
         return;
+      case 'verify_model': {
+        if (state.waitModelVerify) await deferred('model-verify');
+        if (state.modelVerifyError) throw state.modelVerifyError;
+        if (!params.key && !state.hasKey) throw '请先填写模型 API Key';
+        if (!params.endpoint || !params.model) throw '请检查接口地址和模型名';
+        return { model: params.model };
+      }
       case 'verify_github': {
         if (state.waitGithub) await deferred('github-token');
         if (state.githubError) throw 'GitHub Token 无效';
@@ -434,6 +451,7 @@
         return;
       case 'save_settings':
         state.metrics = params.values.metrics;
+        if (params.values.key != null) state.hasKey = !!params.values.key;
         if (params.values.giteeToken != null) state.hasGiteeToken = !!params.values.giteeToken;
         if (params.values.token != null) state.hasToken = !!params.values.token;
         state.autoMedia = params.values.autoMedia;
@@ -468,6 +486,53 @@
         return state.dshStatus || { available: true, label: 'DSH Desktop' };
       case 'codex_status':
         return state.codexStatus || { available: true, label: 'Codex CLI' };
+      case 'engine_install': {
+        const { engine, job } = params;
+        const emit = (payload) =>
+          state['engine-progress']?.({ payload: { job, engine, ...payload } });
+        emit({
+          phase: 'downloading',
+          message: engine === 'dsh' ? '正在下载 Node.js 26.15.1…' : '正在下载 Codex…',
+          received: 250,
+          total: 1000,
+        });
+        if (state.holdEngineInstall) {
+          const outcome = await new Promise((resolve) => {
+            state.engineInstallResolve = resolve;
+          });
+          state.engineInstallResolve = null;
+          if (outcome?.error) throw outcome.error;
+        }
+        if (state.engineInstallError) {
+          const error = state.engineInstallError;
+          state.engineInstallError = null;
+          throw error;
+        }
+        emit({ phase: 'installing', message: '正在安装…', received: 0, total: 0 });
+        if (engine === 'dsh')
+          state.dshStatus = {
+            available: true,
+            label: 'RepoSwell 已安装的 DSH',
+            managed: true,
+            version: '0.3.0-rc.4',
+          };
+        else
+          state.codexStatus = {
+            available: true,
+            label: 'RepoSwell 已安装的 Codex',
+            managed: true,
+            version: '0.180.0',
+          };
+        state.researchEngine = engine;
+        return { engine, version: 'test-version', researchEngine: engine };
+      }
+      case 'engine_install_cancel': {
+        if (state.engineInstallResolve) {
+          state.engineInstallResolve({ error: '安装已取消' });
+          return true;
+        }
+        return false;
+      }
       case 'library':
         return [...cards.values()].reverse();
       case 'bookmark':

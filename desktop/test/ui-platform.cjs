@@ -300,6 +300,14 @@ async function runNonMac(browser, os) {
   assert.doesNotMatch(watch, /macOS|钥匙串|⌘|⇧|↵/);
   assert.ok(watch.includes('系统通知'));
   assert.ok(watch.includes('托盘菜单'));
+  assert.equal(
+    await find('.watch-panel [data-option=background]').count(),
+    os === 'windows' ? 0 : 1,
+  );
+  if (os === 'windows') {
+    assert.match(watch, /关闭窗口时最小化到托盘/);
+    assert.match(watch, /托盘菜单「退出 RepoSwell」才真正退出/);
+  }
   assert.match(
     watch,
     os === 'windows' ? /「设置 → 系统 → 通知」/ : /桌面环境的通知设置/,

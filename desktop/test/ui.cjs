@@ -2603,6 +2603,77 @@ const fs = require('node:fs');
     await page.waitForFunction(() => document.querySelectorAll('.ask-answer').length === 0);
     await fits();
 
+    // 1.3.0: fresh users get a guide; the API key can be tested before saving;
+    // an optional engine installs from the guide and appears in the task center.
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await page.goto('https://desktop.invalid/index.html?guide');
+    await find('.guide-page').waitFor();
+    assert.equal(await find('.tabbar.on').getAttribute('data-kind'), 'guide');
+    assert.match(await find('.guide-page').innerText(), /欢迎使用 RepoSwell/);
+    assert.equal(await find('.guide-step').count(), 4);
+    await page.waitForFunction(() => document.querySelectorAll('.guide-engine .engine-install').length === 2);
+    assert.match(await find('.guide-step').first().innerText(), /必填/);
+    await page.setViewportSize({ width: 880, height: 580 });
+    await fits();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await click('[title="去配置模型"]');
+    await find('.general-prefs').waitFor();
+    const onboardingKey = page.getByLabel('模型 API Key', { exact: true });
+    const verifyKey = page.getByRole('button', { name: '验证模型 API Key' });
+    assert.equal(await verifyKey.isDisabled(), true);
+    await onboardingKey.fill('fixture-onboard-key');
+    await page.waitForFunction(() => !document.querySelector('.model-connection button')?.disabled);
+    await verifyKey.click();
+    await find('.model-connection .connection-state.positive').waitFor();
+    assert.equal(await find('.model-connection .connection-state').innerText(), '已验证 · 模型可用');
+    assert.deepEqual((await calls('verify_model')).at(-1), {
+      endpoint: 'https://example.invalid',
+      model: '示例模型',
+      key: 'fixture-onboard-key',
+    });
+    await page.evaluate(() => (fixture.modelVerifyError = '模型 API Key 无效或已失效（401）'));
+    await onboardingKey.fill('bad-key');
+    await verifyKey.click();
+    await find('.model-connection .connection-state.caution').waitFor();
+    assert.match(await find('.model-connection .connection-state').innerText(), /401/);
+    await page.evaluate(() => (fixture.modelVerifyError = null));
+    await onboardingKey.fill('fixture-onboard-key');
+    await verifyKey.click();
+    await find('.model-connection .connection-state.positive').waitFor();
+    await click('[title="保存设置"]');
+    await page.waitForFunction(() => fixture.hasKey === true);
+    await tab('guide');
+    await find('.guide-page').waitFor();
+    await find('.guide-step').first().locator('.guide-status.done').waitFor();
+    assert.equal(await find('.guide-step').first().locator('.guide-status').innerText(), '已配置');
+    assert.equal(await find('.guide-step').first().locator('[title="去配置模型"]').innerText(), '去配置模型');
+
+    await page.evaluate(() => (fixture.holdEngineInstall = true));
+    await click('.guide-engine .engine-controls[data-engine=dsh] .engine-install');
+    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'engine_install'));
+    await click('#toolbar .task-toggle');
+    await find('.maintenance').waitFor();
+    await find('.task-row[data-kind=engine]').waitFor();
+    const engineTask = find('.task-row[data-kind=engine]');
+    assert.match(await engineTask.innerText(), /安装 DSH 引擎/);
+    assert.match(await engineTask.innerText(), /25%/);
+    await click('.task-list [title="取消安装"]');
+    await page.waitForFunction(() => !document.querySelector('.task-row[data-kind=engine]'));
+    assert.equal((await calls('engine_install_cancel')).length, 1);
+    await tab('guide');
+    await find('.guide-page').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.engine-controls[data-engine=dsh] .busy'));
+    await page.evaluate(() => (fixture.holdEngineInstall = false));
+    await click('.guide-engine .engine-controls[data-engine=dsh] .engine-install');
+    await page.getByText('已检测到 RepoSwell 已安装的 DSH').waitFor();
+    assert.equal(await page.evaluate(() => fixture.researchEngine), 'dsh');
+    assert.match(await find('.guide-engine .engine-controls[data-engine=dsh]').innerText(), /已检测到 RepoSwell 已安装的 DSH/);
+    assert.match(await find('.guide-page').innerText(), /已配置/);
+    await fits();
+
     assert.deepEqual(errors, []);
     console.log(
       'PASS: clone picker, progress, cross-tab and branch isolation, cancellation, retry and task cleanup, stable download progress, cancellation and retry, concurrent transfer isolation, research disclosure, opt-in local samples, undo, pause and purge, research, selection, citations, Markdown answers, collapsed citation list, persistent research threads, wide research view, streamed research drafts, progressive translation, profile stages, session recovery, comparison removed, legacy session cleaned, task center, storage settings relocation, cache management, local backup, DSH research session, Codex research session, missing description, saved/starred local search, large collections, 15-item lazy pagination, breadcrumbs, created time, bilingual action, stale refresh and account isolation, native about IPC and version, settings draft retention, GitHub + Gitee verification, paginated search, lazy media, viewer, default Chinese feeds, disabled and failure fallback, batched intro requests, stale token guards, candidate evidence, local filters, negative quotes, partial results, GitHub + Gitee identities, scopes, tokens, previews, notifications, persistent tool tabs, draft privacy, notifications return, background focus, search, tabs, per-pane scroll, individual background open, token details, balance, themes, narrow, files, delayed IPC, Markdown, languages, media, translation, anchors, star/unstar, release summaries, opt-out, branch navigation, stale requests, native PDF payloads, notification permissions, inbox, unread, release deep link',

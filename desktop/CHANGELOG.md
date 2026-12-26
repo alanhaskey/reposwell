@@ -2,6 +2,15 @@
 
 [安装与更新](README.md#安装与更新) · [构建与测试](BUILD.md) · [1.2.1 发布说明](../docs/releases/v1.2.1.md) · [1.1.0 发布说明（历史）](../docs/releases/v1.1.0.md) · [1.0.0 发布说明（历史）](../docs/releases/v1.0.0.md)
 
+## 1.3.0 · 2026-12-26
+
+- 新增「新手引导」：首次启动且未配置模型 Key、未配置 Token、资料库为空时自动打开，按步骤介绍模型配置、搜索与阅读/问项目、可选 GitHub Token 和可选本机引擎；也可从「发现 → 新手引导」再次查看。
+- 设置「模型服务」新增「验证 API Key」：用当前填写的接口、模型和 Key（或接口未改时已保存的 Key）发送一次最小 Chat Completions 测试请求，针对 401/403/404/429 等错误给出提示；验证结果不保存，也不会自动保存设置。
+- 增强 DSH/Codex 自动识别：补齐常见包管理器、nvm/fnm、macOS DSH Desktop 以及 Windows 的 Codex standalone、npm/pnpm/WinGet、DSH Desktop 安装目录扫描；修正 Windows `.cmd` 包装下补全 Node `PATH` 时使用原始路径。
+- 支持在设置和引导页一键安装 DSH/Codex：仅下载到应用数据目录，不修改系统环境；Codex 使用官方 GitHub Release 并校验 SHA-256，DSH 下载官方 Node.js 并私有安装 npm 包。安装进度与取消在任务中心显示，成功后自动启用对应问项目引擎。
+- Windows 默认关闭窗口隐藏到托盘，托盘菜单「退出 RepoSwell」才真正退出；Windows 设置页改为固定说明，不再显示无效的后台检查开关。macOS/Linux 保留原有显式后台检查逻辑。
+- 补充模型验证、引擎安装路径与关闭到托盘的 Rust/UI 回归；Windows 路径与安装流程仍只有模拟 UI/单元测试，未做 Windows 实机验证。
+
 ## 1.2.1 · 2026-12-25
 
 - 重写根 README 为中英双语项目页，补充项目简介、核心能力、平台与安装、软件更新、隐私安全、开发与许可说明；新增 MIT `LICENSE`，并在 `Cargo.toml` / `tauri.conf.json` 补充许可、仓库与简介元数据；同步构建与使用指南中的许可说明。

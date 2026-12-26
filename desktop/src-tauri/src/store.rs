@@ -74,6 +74,22 @@ pub struct Config {
     pub model: String,
     pub fast: String,
 }
+/// One endpoint spelling for both settings persistence and the credential
+/// verification path. No query strings, fragments or userinfo are allowed.
+pub(crate) fn normalize_endpoint(value: &str) -> Result<String, String> {
+    let base = value.trim().trim_end_matches('/');
+    let url = reqwest::Url::parse(base).map_err(|_| "请填写有效的 HTTPS 接口地址")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("只接受 HTTPS 接口地址，不带查询参数或登录信息".into());
+    }
+    Ok(base.to_string())
+}
 
 // The in-memory generation cancels pagination on account changes, without rereading Keychain.
 pub struct Store(Mutex<Connection>, Mutex<u64>, PathBuf);
@@ -264,21 +280,7 @@ impl Store {
     }
     pub fn save(&self, v: Value) -> Result<Value, String> {
         let mut epoch = self.1.lock().unwrap();
-        let base = v["endpoint"]
-            .as_str()
-            .unwrap_or(ENDPOINT)
-            .trim()
-            .trim_end_matches('/');
-        let url = reqwest::Url::parse(base).map_err(|_| "请填写有效的 HTTPS 接口地址")?;
-        if url.scheme() != "https"
-            || url.host_str().is_none()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
-            return Err("只接受 HTTPS 接口地址，不带查询参数或登录信息".into());
-        }
+        let base = normalize_endpoint(v["endpoint"].as_str().unwrap_or(ENDPOINT))?;
         let model = v["model"].as_str().unwrap_or("").trim();
         let fast = v["fast"].as_str().unwrap_or("").trim();
         if model.is_empty() || model.len() > 150 || fast.len() > 150 {
@@ -291,7 +293,7 @@ impl Store {
                 self.set("key_host", &previous)?;
                 return Err(error);
             }
-            self.set("key_host", if key.trim().is_empty() { "" } else { base })?;
+            self.set("key_host", if key.trim().is_empty() { "" } else { &base })?;
         } else if base != self.pref("endpoint", ENDPOINT) && self.pref("key_host", "") != "" {
             return Err("更换模型接口时请重新填写密钥或清除旧密钥".into());
         }
@@ -308,7 +310,7 @@ impl Store {
                 if token.trim().is_empty() { "0" } else { "1" },
             )?;
         }
-        self.set("endpoint", base)?;
+        self.set("endpoint", &base)?;
         self.set("model", model)?;
         self.set("fast", fast)?;
         for (field, key) in [

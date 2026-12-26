@@ -16,69 +16,22 @@ struct Runner {
     program: PathBuf,
     prefix: Vec<OsString>,
     label: &'static str,
+    origin: PathBuf,
 }
 
 fn runner_from_program(program: PathBuf, label: &'static str) -> Runner {
+    let origin = program.clone();
     let (program, prefix) = platform::command_parts(program);
     Runner {
         program,
         prefix,
         label,
+        origin,
     }
 }
 
 fn candidate_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(home) = platform::home_dir() {
-        dirs.push(home.join(".local/bin"));
-        dirs.push(home.join(".bun/bin"));
-        dirs.push(home.join(".volta/bin"));
-        dirs.push(home.join(".cargo/bin"));
-        #[cfg(target_os = "macos")]
-        {
-            dirs.push(home.join(".npm-global/bin"));
-            dirs.push(home.join("Library/pnpm"));
-            let nvm = home.join(".nvm/versions/node");
-            if let Ok(entries) = std::fs::read_dir(nvm) {
-                let mut versions = entries
-                    .flatten()
-                    .map(|entry| entry.path().join("bin"))
-                    .collect::<Vec<_>>();
-                versions.sort();
-                dirs.extend(versions);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        dirs.push(home.join(".npm-global/bin"));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-            let appdata = PathBuf::from(appdata);
-            dirs.push(appdata.join("npm"));
-            dirs.push(appdata.join("nvm"));
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-            let local = PathBuf::from(local);
-            dirs.push(local.join("Programs"));
-            dirs.push(local.join("pnpm"));
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        dirs.push(PathBuf::from("/opt/homebrew/bin"));
-        dirs.push(PathBuf::from("/usr/local/bin"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
-        dirs.push(PathBuf::from("/snap/bin"));
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
-    }
-    dirs
+    super::engines::search_dirs()
 }
 
 fn find_codex() -> Option<PathBuf> {
@@ -118,15 +71,24 @@ fn find_runner(app: &App) -> Result<Runner, String> {
             return runner_from_command(&bin);
         }
     }
+    if let Some(program) = super::engines::managed_codex(app) {
+        return Ok(runner_from_program(program, "RepoSwell 已安装的 Codex"));
+    }
     if let Some(program) = find_codex() {
         return Ok(runner_from_program(program, "Codex CLI"));
     }
-    Err("未找到 Codex CLI。请安装 codex，或在设置中填写 Codex 可执行文件路径".into())
+    Err("未找到 Codex CLI。可一键安装，或在设置中填写 Codex 可执行文件路径".into())
 }
 
 pub(crate) fn status(app: &App) -> Value {
     match find_runner(app) {
-        Ok(runner) => json!({"available":true,"label":runner.label}),
+        Ok(runner) => json!({
+            "available":true,
+            "label":runner.label,
+            "managed":super::engines::managed_codex(app).is_some(),
+            "version":super::engines::managed_version(app, "codex"),
+            "path":runner.origin.to_string_lossy()
+        }),
         Err(message) => json!({"available":false,"message":message}),
     }
 }
@@ -241,7 +203,7 @@ async fn run_codex(
     let prompt = build_prompt(context, session.is_some(), progressive.is_some());
     let mut command = Command::new(&runner.program);
     command.args(&runner.prefix);
-    if let Some(path) = path_with_node(&runner.program) {
+    if let Some(path) = path_with_node(&runner.origin) {
         command.env("PATH", path);
     }
     command

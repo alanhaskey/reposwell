@@ -8,6 +8,7 @@ use store::Config;
 mod answer;
 pub(super) mod codex;
 pub(super) mod dsh;
+pub(super) mod engines;
 pub(crate) mod index;
 pub(crate) mod repo_tool;
 mod retrieval;

@@ -20,10 +20,6 @@ struct Runner {
     electron: bool,
 }
 
-pub(super) fn find_in_path(name: &str) -> Option<PathBuf> {
-    platform::find_in_path(name)
-}
-
 fn runner_from_command(value: &str) -> Result<Runner, String> {
     let value = value.trim();
     if value.contains('\n') || value.contains('\r') || value.contains('\0') {
@@ -74,7 +70,15 @@ fn find_runner(app: &App) -> Result<Runner, String> {
             });
         }
     }
-    if let Some(program) = find_in_path("dsh") {
+    if let Some((node, bin)) = super::engines::managed_dsh(app) {
+        return Ok(Runner {
+            program: node,
+            prefix: vec![bin.into_os_string()],
+            label: "RepoSwell 已安装的 DSH",
+            electron: false,
+        });
+    }
+    if let Some(program) = platform::find_in_dirs("dsh", super::engines::search_dirs()) {
         let (program, prefix) = platform::command_parts(program);
         return Ok(Runner {
             program,
@@ -83,43 +87,27 @@ fn find_runner(app: &App) -> Result<Runner, String> {
             electron: false,
         });
     }
-    #[cfg(target_os = "macos")]
-    for root in [
-        "/Applications",
-        &format!("{}/Applications", std::env::var("HOME").unwrap_or_default()),
-    ] {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            let Some(stem) = file_name.strip_suffix(".app") else {
-                continue;
-            };
-            if !stem.contains("DSH") && !stem.contains("DeepSeek Harness") {
-                continue;
-            }
-            let bundle = entry.path();
-            let executable = bundle.join("Contents/MacOS").join(stem);
-            let archive = bundle.join("Contents/Resources/app.asar");
-            if executable.is_file() && archive.is_file() {
-                return Ok(Runner {
-                    program: executable,
-                    prefix: vec![archive
-                        .join("node_modules/@deepseek-ai/dsh/lib/bin.js")
-                        .into_os_string()],
-                    label: "DSH Desktop",
-                    electron: true,
-                });
-            }
-        }
+    for (executable, archive) in super::engines::dsh_desktop_apps() {
+        return Ok(Runner {
+            program: executable,
+            prefix: vec![archive
+                .join("node_modules/@deepseek-ai/dsh/lib/bin.js")
+                .into_os_string()],
+            label: "DSH Desktop",
+            electron: true,
+        });
     }
-    Err("未找到 DSH。请安装 DSH，或在设置中填写 dsh 可执行文件路径".into())
+    Err("未找到 DSH。可一键安装，或在设置中填写 dsh 可执行文件路径".into())
 }
 
 pub(crate) fn status(app: &App) -> Value {
     match find_runner(app) {
-        Ok(runner) => json!({"available":true,"label":runner.label}),
+        Ok(runner) => json!({
+            "available":true,
+            "label":runner.label,
+            "managed":super::engines::managed_dsh(app).is_some(),
+            "version":super::engines::managed_version(app, "dsh")
+        }),
         Err(message) => json!({"available":false,"message":message}),
     }
 }

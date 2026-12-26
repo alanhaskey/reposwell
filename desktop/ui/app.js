@@ -6,7 +6,7 @@ import { createClones } from './cloning.js';
 import { collectionPage } from './collections.js';
 import { syncMedia, mediaPreview, cachedMedia, closeViewer } from './media.js';
 import { createIntros } from './intros.js';
-import { connection } from './verification.js';
+import { connection, modelConnection } from './verification.js';
 import { isGitee, platform, provider, slug, repoLabel, badge, treeUrl, fileUrl, target } from './platform.js';
 import { mediaPath, rawUrl, decodeMedia, isReadme, languageName, createReleases } from './resources.js';
 import { createTaskCenter, taskCenterPage, storageSettings } from './maintenance.js';
@@ -43,6 +43,7 @@ import { createSearch } from './search.js';
 import { createNotifications } from './notifications.js';
 import { createUpdates } from './updates.js';
 import { createPager, PAGE_SIZE } from './paging.js';
+import { createEngines } from './engines.js';
 const $ = (s) => document.querySelector(s);
 const { invoke } = window.__TAURI__.core;
 const track = (key) => invoke('track', { key }).catch(() => {});
@@ -65,6 +66,7 @@ const navItems = {
   stars: ['Star', '我的标星'],
   tasks: ['Activity', '任务中心'],
   author: ['Users', '作者仓库'],
+  guide: ['BookOpen', '新手引导'],
 };
 function external(url) {
   return invoke('external', { url });
@@ -176,7 +178,8 @@ function openAuthor(name) {
 function startPage(t) {
   if (t.started) return;
   t.started = true;
-  track(t.kind);
+  if (t.kind === 'guide') localStorage.setItem(GUIDE_KEY, '1');
+  else track(t.kind);
   if (t.kind === 'discover') void getTrend('daily');
   if (t.kind === 'trending') void getTrend(period);
   if (t.kind === 'stars') void getStars();
@@ -335,7 +338,7 @@ function setupChrome() {
     return button;
   };
   $('#nav').append(
-    menu('发现', 'Compass', ['discover', 'trending', 'taste'].map(navLink)),
+    menu('发现', 'Compass', ['discover', 'trending', 'taste', 'guide'].map(navLink)),
     shortcut('saved'),
     shortcut('stars'),
     shortcut('history'),
@@ -1012,7 +1015,11 @@ function home() {
       !cfg.hasKey &&
         notice(
           '未连接模型。仍可搜索、查看档案和阅读 README。',
-          btn('link', '设置模型', () => go('settings')),
+          div(
+            'notice-actions',
+            btn('link', '新手引导', () => go('guide')),
+            btn('link', '设置模型', () => go('settings')),
+          ),
         ),
     ),
   );
@@ -1270,6 +1277,19 @@ const updates = createUpdates({
   external,
   date,
   version: () => cfg.version,
+});
+const GUIDE_KEY = 'reposwell-guide-v1';
+const engines = createEngines({
+  invoke,
+  listen: window.__TAURI__.event.listen,
+  nextId,
+  taskCenter,
+  onActivated(engine) {
+    cfg = { ...cfg, researchEngine: engine };
+    if (page === 'settings') active?.view?.selectEngine?.(engine);
+    changed('guide');
+    toast(`${engine === 'dsh' ? 'DSH' : 'Codex'} 已安装并启用`);
+  },
 });
 const defaultPath = (t) => t.data.readmePath || 'README.md';
 function loadMedia(t, url) {
@@ -2220,6 +2240,97 @@ function updateThemeButtons() {
     if (i < 3) b.classList.toggle('on', ['system', 'light', 'dark'][i] === theme);
   });
 }
+function guideStatus(ok, label) {
+  return el(
+    'span',
+    `guide-status${ok ? ' done' : ''}`,
+    ok && icon('CircleCheck', 14),
+    label,
+  );
+}
+function guideStep(number, title, body, status, actions) {
+  return div(
+    'guide-step',
+    div('guide-step-number', String(number)),
+    div(
+      'guide-step-main',
+      div('guide-step-head', el('h2', '', title), status || null),
+      el('p', '', body),
+      actions ? div('guide-step-actions', actions) : null,
+    ),
+  );
+}
+function guide() {
+  const done = () => {
+    localStorage.setItem(GUIDE_KEY, '1');
+    go('discover');
+  };
+  const p = div('surface guide-page');
+  const engineCard = (name, id) =>
+    div('guide-engine', el('b', '', name), engines.controls(id));
+  p.append(
+    head(
+      '新手引导',
+      btn('link', '开始使用', done, icon('ArrowRight', 14), '开始使用'),
+    ),
+    div(
+      'guide-intro',
+      el('h2', '', '欢迎使用 RepoSwell'),
+      el(
+        'p',
+        '',
+        '按下面几步完成准备即可。所有配置只保存在本机；只有模型 API Key 是必需的，其余都可以稍后再配。',
+      ),
+    ),
+    div(
+      'guide-steps',
+      guideStep(
+        1,
+        '配置模型 API Key',
+        '模型用于中文解读、语义搜索和问项目。支持 DeepSeek 官方接口，也支持其他 HTTPS Chat Completions 接口。填写 API Key 后可点「验证 API Key」确认连接，再保存设置。未配置模型时仍可搜索、查看档案和阅读 README。',
+        guideStatus(!!cfg.hasKey, cfg.hasKey ? '已配置' : '必填'),
+        btn('action primary', '去配置模型', () => go('settings').view.section('general')),
+      ),
+      guideStep(
+        2,
+        '搜索、阅读和问项目',
+        '在左上角搜索框输入需求、owner/repo 或 GitHub / Gitee 链接，回车搜索或打开项目。打开项目后可在「解读」「README」「文件」「发布」之间切换；在项目页右侧的「问项目」提问，回答会标注可核对的源码引用。',
+        null,
+        [
+          btn('action', '去发现页', () => go('discover')),
+          btn('link', '聚焦搜索框', () => {
+            go('discover');
+            finder.focus();
+          }),
+        ],
+      ),
+      guideStep(
+        3,
+        '可选：GitHub Token',
+        '需要同步「我的标星」、点 Star 或接收动态提醒时再填写。只搜索和阅读公开项目可以不配置。',
+        guideStatus(!!cfg.hasToken, cfg.hasToken ? '已配置' : '可选'),
+        btn('link', '配置 GitHub Token', () => go('settings').view.section('general')),
+      ),
+      guideStep(
+        4,
+        '可选：本机研究引擎',
+        'DSH 与 Codex 可用于问项目时的深入源码分析。DSH 使用上方的模型配置；Codex 使用本机 Codex CLI 自己的登录与额度。未检测到时可一键安装，安装进度可在「任务中心」查看；程序安装在应用数据目录，不修改系统环境。',
+        null,
+        div(
+          'guide-engines',
+          engineCard('DSH', 'dsh'),
+          engineCard('Codex', 'codex'),
+        ),
+      ),
+    ),
+    div(
+      'guide-footer',
+      btn('action primary', '开始使用', done, icon('ArrowRight', 14), '开始使用'),
+      muted('之后可在「发现 → 新手引导」重新查看。'),
+    ),
+  );
+  return p;
+}
 function settings() {
   const t = active;
   const p = div(
@@ -2284,6 +2395,7 @@ function settings() {
     if (key === 'updates') panels.updates.open?.();
   };
   p.section('general');
+  p.selectEngine = (mode) => panels.general?.selectEngine?.(mode);
   p.suspend = () => panels.general.suspend();
   p.saving = () => !!panels.watch?.saving;
   p.dispose = () => {
@@ -2331,52 +2443,14 @@ function settings() {
       'text',
       '留空自动查找 dsh 或 DSH Desktop',
     );
-    const dshState = el('small', 'dsh-state', '');
-    let dshRequest = 0;
-    async function refreshDsh() {
-      const id = ++dshRequest;
-      dshState.textContent = '正在检测 DSH…';
-      dshState.classList.remove('caution');
-      try {
-        const result = await invoke('dsh_status');
-        if (id !== dshRequest) return;
-        dshState.textContent = result.available
-          ? `已检测到 ${result.label}`
-          : result.message || '未找到 DSH';
-        dshState.classList.toggle('caution', !result.available);
-      } catch (e) {
-        if (id !== dshRequest) return;
-        dshState.textContent = String(e);
-        dshState.classList.add('caution');
-      }
-    }
-    void refreshDsh();
+    const dshState = engines.controls('dsh');
     const codexCommand = field(
       'Codex 可执行文件',
       cfg.codexCommand || '',
       'text',
       '留空自动查找 codex',
     );
-    const codexState = el('small', 'dsh-state', '');
-    let codexRequest = 0;
-    async function refreshCodex() {
-      const id = ++codexRequest;
-      codexState.textContent = '正在检测 Codex…';
-      codexState.classList.remove('caution');
-      try {
-        const result = await invoke('codex_status');
-        if (id !== codexRequest) return;
-        codexState.textContent = result.available
-          ? `已检测到 ${result.label}`
-          : result.message || '未找到 Codex CLI';
-        codexState.classList.toggle('caution', !result.available);
-      } catch (e) {
-        if (id !== codexRequest) return;
-        codexState.textContent = String(e);
-        codexState.classList.add('caution');
-      }
-    }
-    void refreshCodex();
+    const codexState = engines.controls('codex');
     function syncEngineFields() {
       const mode = engineSelect.value;
       dshCommand.node.hidden = mode !== 'dsh';
@@ -2386,6 +2460,13 @@ function settings() {
     }
     engineSelect.addEventListener('change', syncEngineFields);
     syncEngineFields();
+    const modelCheck = modelConnection(invoke, {
+      endpoint: endpoint.input,
+      model: model.input,
+      key: key.input,
+      reset: resetKey.input,
+      saved: () => ({ hasKey: cfg.hasKey, endpoint: cfg.endpoint, model: cfg.model }),
+    });
     const check = connection(invoke, 'gitee', cfg.hasGiteeToken, giteeToken.input, resetGitee.input);
     const github = connection(invoke, 'github', cfg.hasToken, token.input, resetToken.input);
     const save = btn('primary', '保存设置', async () => {
@@ -2470,6 +2551,7 @@ function settings() {
             tab.invalid = true;
         }
         if (previous.hasKey !== cfg.hasKey) changed('discover');
+        changed('guide');
         pageTab('usage')?.view?.preferences?.(cfg, previous.endpoint !== cfg.endpoint || values.key != null);
         key.input.value = token.input.value = giteeToken.input.value = '';
         if (tabs.includes(t)) {
@@ -2500,8 +2582,7 @@ function settings() {
           'pref-group input-group',
           endpoint.node,
           div('columns', model.node, fast.node),
-          key.node,
-          cfg.hasKey && resetKey.node,
+          div('', key.node, modelCheck.node, cfg.hasKey && resetKey.node),
         ),
         settingNote('接口说明', '使用 HTTPS Chat Completions 接口。语义搜索需求和公开项目资料将发送至该接口。'),
       ),
@@ -2557,10 +2638,22 @@ function settings() {
     root.suspend = () => {
       check.suspend();
       github.suspend();
+      modelCheck.suspend();
     };
     const fields = [...root.querySelectorAll('input,select')];
     const value = (input) => (input.type === 'checkbox' ? input.checked : input.value);
     const initial = fields.map(value);
+    root.selectEngine = (mode) => {
+      if (!['builtin', 'dsh', 'codex'].includes(mode)) return;
+      engineSelect.value = mode;
+      syncEngineFields();
+      const index = fields.indexOf(engineSelect);
+      if (index >= 0) initial[index] = mode;
+      dirty(
+        'general',
+        fields.some((n, i) => value(n) !== initial[i]),
+      );
+    };
     root.oninput = root.onchange = () => {
       key.input.disabled = resetKey.input.checked;
       token.input.disabled = resetToken.input.checked;
@@ -2595,6 +2688,7 @@ function draw() {
     saved: collection,
     stars: collection,
     tasks: () => taskCenterPage({ hub: taskCenter }),
+    guide,
     author: () => authorPage({ tab: active, invoke, openRepo }),
     inbox: notices.inbox,
     usage: () => usagePage(invoke, cfg, () => go('settings')),
@@ -2712,6 +2806,7 @@ function workspaceAction(action) {
 async function boot() {
   await clones.attach();
   await updates.attach();
+  await engines.attach();
   await window.__TAURI__.event.listen('download-progress', ({ payload }) => releases.progress(payload));
   await window.__TAURI__.event.listen('workspace-action', ({ payload }) => workspaceAction(payload));
   const { listen } = window.__TAURI__.event;
@@ -2739,6 +2834,18 @@ async function boot() {
   setupChrome();
   const current = session.restore();
   await notices.start().catch(toast);
+  const firstRun =
+    !active &&
+    !tabs.length &&
+    !localStorage.getItem(GUIDE_KEY) &&
+    !cfg.hasKey &&
+    !cfg.hasToken &&
+    !cfg.hasGiteeToken &&
+    !library.length;
+  if (firstRun) {
+    go('guide');
+    return;
+  }
   if (active) return;
   if (current) selectTab(current);
   else go('discover');

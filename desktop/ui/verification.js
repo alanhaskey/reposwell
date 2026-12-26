@@ -61,6 +61,86 @@ export function connection(invoke, provider, saved, input, clear) {
   };
 }
 
+// A trial connection for the model settings form. It can validate an unsaved
+// endpoint/model/key; a blank key reuses the saved key only for the same host.
+export function modelConnection(invoke, { endpoint, model, key, reset, saved }) {
+  let epoch = 0,
+    busy = false;
+  const status = el('span', 'connection-state');
+  status.setAttribute('role', 'status');
+  const control = btn('link', '验证 API Key', verify);
+  control.setAttribute('aria-label', '验证模型 API Key');
+  const node = div('token-connection model-connection', status, control);
+  const snapshot = () => ({
+    endpoint: endpoint.value.trim(),
+    model: model.value.trim(),
+    key: key.value.trim(),
+  });
+  const sameEndpoint = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  const eligible = () => {
+    if (busy || reset.checked) return false;
+    const current = snapshot();
+    if (!current.endpoint || !current.model) return false;
+    if (current.key) return true;
+    const previous = saved();
+    return !!(previous.hasKey && sameEndpoint(previous.endpoint, current.endpoint));
+  };
+  function resetState() {
+    epoch++;
+    busy = false;
+    control.disabled = !eligible();
+    status.className = 'connection-state';
+    const current = snapshot();
+    const previous = saved();
+    if (reset.checked) status.textContent = '待清除';
+    else if (!current.endpoint || !current.model) status.textContent = '填写接口和模型后可验证';
+    else if (current.key) status.textContent = '填写后可验证';
+    else if (previous.hasKey && sameEndpoint(previous.endpoint, current.endpoint))
+      status.textContent = '已保存 Key · 未验证';
+    else if (previous.hasKey) status.textContent = '接口已更改，请重新填写 Key';
+    else status.textContent = '未配置';
+  }
+  async function verify() {
+    if (busy || !eligible() || !node.isConnected) return;
+    const id = ++epoch;
+    busy = control.disabled = true;
+    status.className = 'connection-state';
+    status.replaceChildren(icon('LoaderCircle', 13), '正在验证…');
+    try {
+      const current = snapshot();
+      await invoke('verify_model', {
+        endpoint: current.endpoint,
+        model: current.model,
+        key: current.key || null,
+      });
+      if (id !== epoch || !node.isConnected) return;
+      status.classList.add('positive');
+      status.replaceChildren(icon('CircleCheck', 14), '已验证 · 模型可用');
+    } catch (error) {
+      if (id !== epoch || !node.isConnected) return;
+      status.classList.add('caution');
+      status.replaceChildren(icon('CircleAlert', 14), String(error));
+    } finally {
+      if (id === epoch) {
+        busy = false;
+        control.disabled = !eligible();
+      }
+    }
+  }
+  endpoint.addEventListener('input', resetState);
+  model.addEventListener('input', resetState);
+  key.addEventListener('input', resetState);
+  reset.addEventListener('change', resetState);
+  resetState();
+  return {
+    node,
+    reset: resetState,
+    suspend: () => {
+      if (busy) resetState();
+    },
+  };
+}
+
 const required = (checks) => checks.filter((c) => c.required);
 const hits = (checks) => checks.filter((c) => !c.negative && c.quote?.trim()).length;
 const license = (item) =>

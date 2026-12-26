@@ -31,7 +31,8 @@
 
 - **搜索与发现** — 用中文描述需求，在 GitHub（默认）或 Gitee 中检索；支持语义搜索（需配置模型，未配置时回退关键词）、发现 / 趋势 / 懂我，以及基于 README 原文线索的候选核验、许可证与活跃度筛选。
 - **阅读与理解** — 多页签打开项目，浏览 README 与源码文件、切换任意分支；查看创建时间、最近推送与发布记录；支持模型翻译与双语对照、模型解读、版本摘要和 PDF 导出。
-- **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（需自行安装，不随应用分发）。
+- **新手引导** — 首次启动且尚未配置模型、Token 或资料库时自动打开引导，按步骤完成模型连接（可先验证 API Key）、搜索与阅读、可选 GitHub Token 及本机引擎；之后可从「发现 → 新手引导」重新打开。
+- **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（不随应用分发；支持自动检测与一键安装到应用数据目录，DSH 仍需配置模型，Codex 仍需自己的登录）。
 - **克隆、收藏与追踪** — 通过系统 Git 克隆公开仓库；本地收藏、同步 GitHub 标星；关注项目新版本、归档与代码推送，经消息中心和系统通知提醒；作者页可浏览同一作者的其他公开仓库。
 - **本地优先与隐私** — 没有账号系统和遥测服务器。项目资料、对话、收藏、历史与统计都保存在本机；凭据只保存在系统凭据存储中并只发送给对应平台；本机统计可暂停或清空。
 - **可信更新** — 在「设置 → 软件更新」中手动检查最新正式版，下载匹配当前平台的安装包，并按同一 Release 的 `SHA256SUMS.txt` 校验后交给系统安装程序；不会后台自动检查、静默安装或自动退出。
@@ -77,7 +78,7 @@
 ### 隐私与安全
 
 - **本机数据**：SQLite 数据与备份、工作区、收藏、问项目对话和本机聚合统计都保存在应用数据目录；不存在 RepoSwell 的账号系统或遥测服务器。
-- **凭据**：GitHub / Gitee Token 与模型 API Key 存在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service），分别只发送给对应服务；界面不会回显完整密钥。
+- **凭据**：GitHub / Gitee Token 与模型 API Key 存在系统凭据存储（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service），分别只发送给对应服务；界面不会回显完整密钥。保存前可点「验证连接」或「验证 API Key」；模型验证会发送一条 `max_tokens: 8` 的最小测试请求并消耗极少量额度，验证结果不保存。
 - **模型调用**：使用内建模型时，问题、最近至多 6 轮对话、选区、候选路径与按需截取的公开源码会发送到你配置的模型接口；请勿输入密钥或私密信息。可选 DSH / Codex 引擎只在你显式启用后运行，不随应用分发。
 - **只读研究**：浏览和「问项目」不会运行仓库代码或修改本地文件；克隆是独立的显式操作，使用系统 Git。引用可以核对原文，但不保证推理正确。
 - **本机统计**：默认只记录本机聚合次数与耗时，可按需暂停或清空，不会上传；问项目对话不会写入使用统计。
@@ -137,7 +138,8 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 
 - **Search & discovery** — Describe what you need in Chinese and search GitHub (default) or Gitee. Semantic search works when a model is configured and falls back to keyword search otherwise; Discovery includes Trending and For You, alongside README-evidence candidate verification and license/activity filters.
 - **Reading & understanding** — Open projects in tabs, read READMEs and source files, and switch branches; inspect creation dates, latest pushes, and releases. Includes optional Chinese translation with a bilingual view, model-generated insights, release summaries, and PDF export.
-- **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled).
+- **Guided onboarding** — On first launch, with no model key, tokens, or library yet, a step-by-step guide covers model setup (with API key verification), search and reading, the optional GitHub token, and local engines. Reopen it from Discover → Guide.
+- **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled; auto-detected, with optional one-click installation into app data—DSH still needs your model, Codex still needs its own login).
 - **Clone, collect & track** — Clone public repositories with system Git; keep local collections and sync GitHub stars; watch releases, archive status, and pushes with an inbox and system notifications; browse an author's other public repositories.
 - **Local-first & private** — No RepoSwell account or telemetry server. Project data, conversations, collections, history, and stats remain on your machine; credentials live in the OS credential store and are sent only to the relevant service; local statistics can be paused or cleared.
 - **Verified updates** — Check for the latest stable release in Settings → Software Updates, download the package that matches your platform, verify it against the release's `SHA256SUMS.txt`, then hand it to the system installer. No background checks, silent installs, or forced exits.
@@ -183,7 +185,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 ### Privacy & security
 
 - **Local data** — SQLite data and backups, workspace state, collections, conversations, and aggregate statistics live in the app data directory. There is no RepoSwell account or telemetry server.
-- **Credentials** — GitHub / Gitee tokens and model API keys are stored in the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service) and sent only to the corresponding service; full secrets are not echoed back in the UI.
+- **Credentials** — GitHub / Gitee tokens and model API keys are stored in the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service) and sent only to the corresponding service; full secrets are not echoed back in the UI. Tokens and model keys can be verified before saving; model verification sends one minimal `max_tokens: 8` request (consuming a tiny amount of quota) and does not persist the result.
 - **Model calls** — With the built-in model, your question, up to the last 6 conversation turns, selections, candidate paths, and selected public source excerpts are sent to the model endpoint you configured. Do not enter secrets or private information. Optional DSH / Codex engines run only when you explicitly enable them and are not bundled.
 - **Read-only research** — Browsing and Ask the project never execute repository code or modify local files. Cloning is a separate, explicit action performed by system Git. Citations can be checked against the source, but model reasoning is not guaranteed to be correct.
 - **Local statistics** — Aggregate counts and timings stay on your machine, can be paused or cleared, and are never uploaded; Ask the project conversations are not written to usage statistics.

@@ -244,6 +244,17 @@ fn external_link(url: &str) -> Result<reqwest::Url, String> {
     }
     Ok(link)
 }
+fn hide_on_close(
+    windows: bool,
+    tray_ready: bool,
+    watch_enabled: bool,
+    watch_background: bool,
+) -> bool {
+    // Windows keeps running in the tray by default; the tray's explicit
+    // "退出 RepoSwell" item is the real quit. Linux keeps the previous opt-in
+    // behavior because some desktops do not provide a tray.
+    tray_ready && (windows || (watch_enabled && watch_background))
+}
 #[tauri::command]
 fn external(url: String) -> Result<(), String> {
     let link = external_link(&url)?;
@@ -285,7 +296,12 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(app) = window.try_state::<App>() {
                     let o = app.db.options();
-                    if o.enabled && o.background && native::background_window_available() {
+                    if hide_on_close(
+                        cfg!(target_os = "windows"),
+                        native::background_window_available(),
+                        o.enabled,
+                        o.background,
+                    ) {
                         api.prevent_close();
                         let _ = window.hide();
                     }
@@ -330,6 +346,8 @@ fn main() {
             research::research_threads,
             research::save_research_thread,
             research::delete_research_thread,
+            research::engines::engine_install,
+            research::engines::engine_install_cancel,
             dsh_status,
             codex_status,
             research::samples::save_research_sample,
@@ -350,6 +368,7 @@ fn main() {
             provider::branch_snapshot,
             provider::branch_brief,
             model::release_summary,
+            model::verify_model,
             report::export_pdf,
             opening::analyze,
             search,
