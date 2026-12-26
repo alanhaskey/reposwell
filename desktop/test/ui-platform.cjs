@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 
 const UI = path.join(__dirname, '../ui');
 const FIT =
-  'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled';
+  'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.issue-toolbar,.issue,.issue-main,.issue-body,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled';
 
 async function openPage(browser, os) {
   const page = await browser.newPage({ viewport: { width: 1250, height: 840 }, colorScheme: 'light' });
@@ -411,6 +411,21 @@ async function runNonMac(browser, os) {
   await page.waitForFunction(() => document.querySelector('#toast')?.textContent === '模拟打印失败');
   assert.equal(await find('#print-report').count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.printReport), undefined);
+
+  // The Issues toolbar has no bilingual command until there is a translated row.
+  await click('.detailnav [title="问题"]');
+  await find('.issue').first().waitFor();
+  assert.equal(await find('.issue-list .dual-toggle').count(), 0);
+  await click('.issue[data-issue="9"] > summary');
+  await click('.issue-translate-all');
+  await click('.issue-toolbar .dual-toggle');
+  await find('.issue .parallel-source').first().waitFor();
+  assert.equal(await find('.issue-body .dual-toggle').count(), 0);
+  assert.equal(await calls('translate_issue'), 4);
+  assert.doesNotMatch(await find('.issue-list').innerText(), /看原文/);
+  await page.setViewportSize({ width: 880, height: 580 });
+  await fits(page);
+  await page.setViewportSize({ width: 1250, height: 840 });
 
   // Download copy: no hard-coded "下载/" path on Windows/Linux.
   await click('.detailnav [title="发布"]');

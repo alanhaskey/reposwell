@@ -32,6 +32,9 @@ export function createPager(load) {
         button.setAttribute('aria-label', `加载更多（已显示 ${shown} / ${total} 条）`);
       }
     },
+    resume() {
+      observer?.observe(node);
+    },
     disconnect() {
       observer?.disconnect();
     },

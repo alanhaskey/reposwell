@@ -1,4 +1,16 @@
-import { act, btn, div, el, icon, muted, small, space, toast } from './elements.js';
+import {
+  act,
+  btn,
+  div,
+  el,
+  icon,
+  muted,
+  small,
+  space,
+  toast,
+  translationActions,
+  loading,
+} from './elements.js';
 import { repoLabel } from './platform.js';
 
 const scroll = document.querySelector('#scroll');
@@ -253,14 +265,14 @@ export function createReading({ invoke, nextId, active, settings, configure, ask
       );
   }
   function buttons(t, switchMode) {
-    const toggle = act('Languages', t.showZh ? '看原文' : t.translation ? '看译文' : '译成中文', () =>
-      t.translation ? switchMode(!t.showZh, false) : translate(t),
+    const actions = translationActions(
+      t.showZh ? '看原文' : t.translation ? '看译文' : '译成中文',
+      () => (t.translation ? switchMode(!t.showZh, false) : translate(t)),
+      t.translation && (() => switchMode(true, !t.dual)),
+      t.showZh && t.dual,
     );
-    toggle.disabled = !t.data.blob || !!t.translating?.cachedOnly;
-    if (!t.translation) return toggle;
-    const dual = act('Columns2', '双语对照', () => switchMode(true, !t.dual), 'action dual-toggle');
-    dual.setAttribute('aria-pressed', String(!!(t.showZh && t.dual)));
-    return [toggle, dual];
+    actions[0].disabled = !t.data.blob || !!t.translating?.cachedOnly;
+    return actions;
   }
   // Explicit actions are anchored to a selection in the reader only, never to
   // text in a settings field, question, search box or earlier answer.
@@ -326,7 +338,7 @@ export function createReading({ invoke, nextId, active, settings, configure, ask
               return configure();
             }
             const { name, blob, revision } = t.data;
-            const result = div('loading-inline', icon('LoaderCircle', 14), muted('正在翻译选区…'));
+            const result = div('', loading('正在翻译选区…', true));
             pop.replaceChildren(result, small('X', '关闭选区翻译', hide));
             position();
             try {

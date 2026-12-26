@@ -31,7 +31,7 @@
 
 - **搜索与发现** — 用中文描述需求，在 GitHub（默认）或 Gitee 中检索；支持语义搜索（需配置模型，未配置时回退关键词）、发现 / 趋势 / 懂我，以及基于 README 原文线索的候选核验、许可证与活跃度筛选。
 - **阅读与理解** — 多页签打开项目，浏览 README 与源码文件、切换任意分支；查看创建时间、最近推送、只读 Issues 与发布记录；支持模型翻译与双语对照、模型解读、版本摘要和 PDF 导出。
-- **只读 Issues** — 项目页在「文件」和「发布」之间新增「问题」页签，显示 GitHub / Gitee 公开 Issues（不含 Pull Request），支持开放/已关闭筛选、分页、展开 Markdown 正文，并可将标题与正文「译成中文」或切换「双语对照」；不提供评论、编辑、关闭或新建等写操作。
+- **只读 Issues** — 项目页在「文件」和「发布」之间新增「问题」页签，显示 GitHub / Gitee 公开 Issues（不含 Pull Request），支持开放/已关闭筛选、分页、展开 Markdown 正文，并可在问题工具栏将标题与展开问题的正文「译成中文」或切换「双语对照」；不提供评论、编辑、关闭或新建等写操作。
 - **新手引导** — 首次启动且尚未配置模型、Token 或资料库时自动打开引导，按步骤完成模型连接（可先验证 API Key）、搜索与阅读、可选 GitHub Token 及本机引擎；之后可从设置页的「新手引导」按钮或「发现 → 新手引导」重新打开。
 - **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（不随应用分发；支持自动检测与一键安装到应用数据目录，DSH 仍需配置模型，Codex 仍需自己的登录）。
 - **克隆、收藏与追踪** — 通过系统 Git 克隆公开仓库；本地收藏、同步 GitHub 标星；关注项目新版本、归档与代码推送，经消息中心和系统通知提醒；作者页可浏览同一作者的其他公开仓库。
@@ -140,7 +140,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 
 - **Search & discovery** — Describe what you need in Chinese and search GitHub (default) or Gitee. Semantic search works when a model is configured and falls back to keyword search otherwise; Discovery includes Trending and For You, alongside README-evidence candidate verification and license/activity filters.
 - **Reading & understanding** — Open projects in tabs, read READMEs and source files, and switch branches; inspect creation dates, latest pushes, read-only Issues, and releases. Includes optional Chinese translation with a bilingual view, model-generated insights, release summaries, and PDF export.
-- **Read-only Issues** — The project page adds an Issues tab between Files and Releases, showing public GitHub / Gitee issues (pull requests excluded) with open/closed filtering, pagination, expandable Markdown bodies, and one-click Chinese translation or bilingual view for issue titles and bodies; there are no comment, edit, close, or create actions.
+- **Read-only Issues** — The project page adds an Issues tab between Files and Releases, showing public GitHub / Gitee issues (pull requests excluded) with open/closed filtering, pagination, expandable Markdown bodies, and one-click Chinese translation or a bilingual view for issue titles and expanded bodies from the Issues toolbar; there are no comment, edit, close, or create actions.
 - **Guided onboarding** — On first launch, with no model key, tokens, or library yet, a step-by-step guide covers model setup (with API key verification), search and reading, the optional GitHub token, and local engines. Reopen it from the Guide button in Settings or Discover → Guide.
 - **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled; auto-detected, with optional one-click installation into app data—DSH still needs your model, Codex still needs its own login).
 - **Clone, collect & track** — Clone public repositories with system Git; keep local collections and sync GitHub stars; watch releases, archive status, and pushes with an inbox and system notifications; browse an author's other public repositories.

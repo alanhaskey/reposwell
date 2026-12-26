@@ -1000,7 +1000,8 @@
         return structuredClone(state.issueList || data(params.name).issueList || []);
       }
       case 'translate_issue': {
-        if (state.waitIssueTranslate) await deferred('translate-issue');
+        if (state.waitIssueTitle === params.title && params.title) await deferred('issue-title');
+        if (state.waitIssueBody === params.body && params.body) await deferred('issue-body');
         if (state.issueTranslateError) throw state.issueTranslateError;
         const titles = {
           'Windows 下选区复制后剪贴板为空': 'Windows 选区复制后剪贴板为空',

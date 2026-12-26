@@ -1160,7 +1160,7 @@ function browse() {
       small('RefreshCw', '刷新', reload, 'mini'),
     ),
   );
-  if (!r || r.busy) panel.append(busy());
+  if (!r || r.busy) panel.append(busy('正在获取趋势…'));
   else if (r.error) panel.append(empty(r.error, btn('action', '重试', reload), 'CircleAlert'));
   else {
     if (r.note) panel.append(notice(r.note));
@@ -1835,25 +1835,6 @@ function renderRepo(t) {
     repoMetadata(t),
     projectStats(t),
   );
-  if (analyzing && t.pane === 'summary')
-    p.append(
-      loading(
-        t.stage === 'cached'
-          ? '正在更新本机快照…'
-          : t.stage === 'metadata'
-            ? '正在读取 README…'
-            : cfg.hasKey
-              ? '正在生成项目解读…'
-              : '正在整理档案…',
-      ),
-    );
-  if (t.pane === 'summary' && (t.error || r.briefError))
-    p.append(
-      notice(
-        t.error || r.briefError,
-        btn('', '重试', () => analyze(t, false)),
-      ),
-    );
   p.append(
     div(
       'detailnav',
@@ -1864,6 +1845,26 @@ function renderRepo(t) {
       ),
     ),
   );
+  if (analyzing && t.pane === 'summary')
+    p.append(
+      loading(
+        t.stage === 'cached'
+          ? '正在更新本机快照…'
+          : t.stage === 'metadata'
+            ? '正在读取 README…'
+            : cfg.hasKey
+              ? '正在生成项目解读…'
+              : '正在整理档案…',
+        !!r.brief,
+      ),
+    );
+  if (t.pane === 'summary' && (t.error || r.briefError))
+    p.append(
+      notice(
+        t.error || r.briefError,
+        btn('', '重试', () => analyze(t, false)),
+      ),
+    );
   if (t.error && t.pane !== 'summary')
     p.append(
       notice(
@@ -1874,14 +1875,18 @@ function renderRepo(t) {
   if (
     t.busy &&
     !r.revision &&
-    ((t.stage === 'metadata' && t.pane !== 'summary') ||
+    ((t.stage === 'metadata' && !['summary', 'issues'].includes(t.pane)) ||
       (t.stage === 'readme' &&
         ((t.pane === 'files' && !r.files?.length) || (t.pane === 'releases' && !r.releases?.length))))
   )
     p.append(busy('正在读取项目资料…'));
   else if (t.pane === 'files') p.append(files(t));
-  else if (t.pane === 'issues') p.append(issues.render(t));
-  else if (t.pane === 'releases') p.append(releases.render(t));
+  else if (t.pane === 'issues') {
+    const list = issues.render(t);
+    p.append(list);
+    p.resume = list.resume;
+    p.suspend = p.dispose = list.dispose;
+  } else if (t.pane === 'releases') p.append(releases.render(t));
   else if (t.pane === 'readme') p.append(readmePane(t));
   else {
     const b = r.brief;
@@ -2075,7 +2080,7 @@ function files(t) {
   const list = t.files?.files || t.data.files || [];
   const p = box('FolderGit2', '文件');
   p.append(fileBreadcrumbs(t));
-  if (t.loadingDir) p.append(div('notice', icon('LoaderCircle', 14), t.loadingDir));
+  if (t.loadingDir) p.append(loading(`正在读取 ${t.loadingDir}…`, true));
   if (!list.length) p.append(muted('没有可显示的文件。'));
   for (const f of [...list].sort(
     (a, b) => (b.kind === 'dir') - (a.kind === 'dir') || a.name.localeCompare(b.name),
@@ -2556,18 +2561,22 @@ function settings() {
           previous.hasKey !== cfg.hasKey ||
           previous.autoRelease !== cfg.autoRelease ||
           values.key != null;
-        if (
+        const modelConfigChanged =
           previous.endpoint !== cfg.endpoint ||
           previous.fast !== cfg.fast ||
           previous.model !== cfg.model ||
-          values.key != null
-        )
-          intros.reset();
+          values.key != null;
+        if (modelConfigChanged) intros.reset();
         if (previous.autoIntro !== cfg.autoIntro || modelChange || previous.fast !== cfg.fast)
           void intros.resume();
         if (previous.autoMedia !== cfg.autoMedia) syncMedia(cfg.autoMedia !== false);
         for (const tab of tabs) {
           if (tab.kind !== 'repo') continue;
+          if (modelConfigChanged) {
+            tab.issueChinese = tab.issueDual = false;
+            tab.issueTranslations?.clear();
+            if (tab.pane === 'issues') tab.invalid = true;
+          }
           if (modelChange) {
             tab.summaries = null;
             tab.branchBriefs?.clear();
@@ -2712,6 +2721,7 @@ dialog.addEventListener('close', () => {
   }
 });
 function draw() {
+  if (active.kind === 'repo') active.view?.dispose?.();
   pauseMedia(content);
   const pos = scroll.scrollTop;
   const render = {

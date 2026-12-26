@@ -14,7 +14,15 @@ function icon(name, size = 17) {
   }))
     n.setAttribute(k, v);
   n.innerHTML = paths[name] || '';
-  if (name === 'LoaderCircle') n.classList.add('spin');
+  if (name === 'LoaderCircle') {
+    n.classList.add('spin', 'activity-ring');
+    const track = document.createElementNS(n.namespaceURI, 'circle');
+    track.setAttribute('cx', '12');
+    track.setAttribute('cy', '12');
+    track.setAttribute('r', '9');
+    track.setAttribute('opacity', '0.18');
+    n.prepend(track);
+  }
   return n;
 }
 function el(tag, cls, ...children) {
@@ -61,11 +69,24 @@ const box = (ico, name, ...kids) => div('panel', el('h3', '', icon(ico), name), 
 const notice = (message, button) => div('notice', icon('Info', 16), el('span', '', message), button);
 const empty = (message, action, ico = 'Compass') =>
   div('empty', icon(ico, 30), el('h3', '', message), action);
-function loading(label = '正在加载…') {
-  const n = div('loading-animation', icon('LoaderCircle', 18), el('span', 'loading-label', label));
+function translationActions(label, toggle, dual, pressed) {
+  const primary = act('Languages', label, toggle, 'action translation-action');
+  if (!dual) return [primary];
+  const compare = act('Columns2', '双语对照', dual, 'action translation-action dual-toggle');
+  compare.setAttribute('aria-pressed', String(!!pressed));
+  return [primary, compare];
+}
+function loading(label = '正在加载…', inline = false) {
+  const spinner = icon('LoaderCircle', inline ? 15 : 26);
+  const text = el('span', 'loading-label');
+  const n = el('span', inline ? 'loading-animation loading-inline' : 'loading-animation', spinner, text);
   n.setAttribute('role', 'status');
-  n.setAttribute('aria-label', label);
-  n.title = label;
+  n.setLabel = (value) => {
+    text.textContent = value;
+    n.setAttribute('aria-label', value);
+    n.title = value;
+  };
+  n.setLabel(label);
   return n;
 }
 const busy = (s = '正在加载…') => loading(s);
@@ -188,6 +209,7 @@ export {
   notice,
   empty,
   loading,
+  translationActions,
   busy,
   fmt,
   avatar,

@@ -1,5 +1,5 @@
 import { isGitee, repoLabel, repoUrl, fileUrl } from './platform.js';
-import { btn, el, div, icon, space, muted, small, toast, notice, copyText } from './elements.js';
+import { btn, el, div, icon, space, muted, small, toast, notice, copyText, loading } from './elements.js';
 import { byOS } from './os.js';
 import { createPager, PAGE_SIZE } from './paging.js';
 
@@ -316,7 +316,7 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
           ),
         );
       } else if (job.busy)
-        summary.replaceChildren(div('change-label', icon('LoaderCircle', 14), '正在总结更新…'));
+        summary.replaceChildren(loading('正在总结更新…', true));
       else if (job.error) {
         summary.replaceChildren(
           div(
@@ -390,7 +390,7 @@ export function createReleases({ nextId, invoke, date, track, settings, renderNo
         ),
       );
       if (t.releaseBusy) {
-        box.append(div('notice', icon('LoaderCircle'), '正在获取版本…'));
+        box.append(loading('正在获取版本…'));
         return;
       }
       if (t.releaseError)
