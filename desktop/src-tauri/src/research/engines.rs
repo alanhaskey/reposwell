@@ -1065,7 +1065,12 @@ mod tests {
         builder.into_inner().unwrap().finish().unwrap();
         let out = dir.path().join("out");
         let target = extract_codex_archive(&archive, &out).unwrap();
-        assert_eq!(target.file_name().unwrap(), "codex");
+        let expected = if cfg!(target_os = "windows") {
+            "codex.exe"
+        } else {
+            "codex"
+        };
+        assert_eq!(target, out.join(expected));
         assert_eq!(fs::read(&target).unwrap(), b"#!/bin/t");
     }
     #[test]
