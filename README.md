@@ -48,7 +48,7 @@
 
 ### 下载与安装
 
-1. 从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 获取最新正式版（当前为 1.2.1，见 [1.2.1 发布说明](docs/releases/v1.2.1.md)）。`main` 分支可能包含尚未发布的改动，安装请以 Releases 中的资产为准。
+1. 从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 获取最新正式版（当前为 1.3.0，见 [1.3.0 发布说明](docs/releases/v1.3.0.md)）。`main` 分支可能包含尚未发布的改动，安装请以 Releases 中的资产为准。
 2. 使用同一 Release 的 `SHA256SUMS.txt` 核对下载文件的 SHA-256：
 
    ```sh
@@ -108,7 +108,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 | [构建与测试](desktop/BUILD.md)（中文） | 三平台本地/CI 构建、回归测试、签名限制与发布流程 |
 | [设计说明](docs/design.md)（中文） | 当前产品边界、数据流与降级行为 |
 | [更新记录](desktop/CHANGELOG.md) | 版本变化 |
-| [1.2.1 发布说明](docs/releases/v1.2.1.md) | 当前版本：分页、文件与 Windows 标题栏改进，安装与校验说明 |
+| [1.3.0 发布说明](docs/releases/v1.3.0.md) | 当前版本：新手引导、API Key 验证、本机引擎一键安装与启动更新检查 |
+| [1.2.1 发布说明](docs/releases/v1.2.1.md) | 分页、文件与 Windows 标题栏改进（历史） |
 | [1.1.0 发布说明](docs/releases/v1.1.0.md) | 软件更新、安装与校验说明（历史） |
 | [1.0.0 发布说明](docs/releases/v1.0.0.md) | 首个多平台版本（历史） |
 
@@ -155,7 +156,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 
 ### Download & installation
 
-1. Get the latest stable release from [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) (currently 1.2.1; see the [v1.2.1 release notes](docs/releases/v1.2.1.md)). `main` may contain unreleased changes; install from Releases.
+1. Get the latest stable release from [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) (currently 1.3.0; see the [v1.3.0 release notes](docs/releases/v1.3.0.md)). `main` may contain unreleased changes; install from Releases.
 2. Compare the package's SHA-256 with `SHA256SUMS.txt` from the same release:
 
    ```sh
@@ -217,7 +218,8 @@ Detailed guides are currently written in Chinese; this README is the English ove
 | [Build & test](desktop/BUILD.md) (Chinese) | Local/CI builds, tests, signing limits, and release process |
 | [Design notes](docs/design.md) (Chinese) | Product boundaries, data flow, and fallbacks |
 | [Changelog](desktop/CHANGELOG.md) | Version history |
-| [v1.2.1 release notes](docs/releases/v1.2.1.md) | Current release: paging, files, Windows title bar, installation, and verification |
+| [v1.3.0 release notes](docs/releases/v1.3.0.md) | Current release: onboarding, API key validation, engine setup, and startup update check |
+| [v1.2.1 release notes](docs/releases/v1.2.1.md) | Paging, files, and Windows title bar (historical) |
 | [v1.1.0 release notes](docs/releases/v1.1.0.md) | Software updates, installation, and verification (historical) |
 | [v1.0.0 release notes](docs/releases/v1.0.0.md) | First multi-platform release (historical) |
 

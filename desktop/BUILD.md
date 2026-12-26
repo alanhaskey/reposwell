@@ -1,6 +1,6 @@
 # RepoSwell 桌面版构建与测试
 
-[使用指南](README.md) · [更新记录](CHANGELOG.md) · [设计说明](../docs/design.md) · [1.2.1 发布说明](../docs/releases/v1.2.1.md) · [1.1.0 发布说明（历史）](../docs/releases/v1.1.0.md) · [1.0.0 发布说明（历史）](../docs/releases/v1.0.0.md)
+[使用指南](README.md) · [更新记录](CHANGELOG.md) · [设计说明](../docs/design.md) · [1.3.0 发布说明](../docs/releases/v1.3.0.md) · [1.2.1 发布说明（历史）](../docs/releases/v1.2.1.md) · [1.1.0 发布说明（历史）](../docs/releases/v1.1.0.md) · [1.0.0 发布说明（历史）](../docs/releases/v1.0.0.md)
 
 ## 目标平台与工具链
 
@@ -43,7 +43,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --release --locked
 npm install --global @tauri-apps/cli@2.13.1
 # PowerShell 7 会把单独的 -- 吞掉；用 cmd 包一层保留 `-- --locked`
 cmd /c "tauri build --bundles nsis -- --locked"
-# 产物：src-tauri/target/release/bundle/nsis/RepoSwell_1.2.1_x64-setup.exe
+# 产物：src-tauri/target/release/bundle/nsis/RepoSwell_1.3.0_x64-setup.exe
 ```
 
 - 当前 Windows 只配置 NSIS 安装包（当前用户安装，语言为简体中文/English），不配置 MSI；不要运行或宣传 `--bundles msi`。
@@ -119,7 +119,7 @@ NODE_PATH=/path/to/node_modules PLAYWRIGHT_CHANNEL=chromium node test/ui-update.
 
 - **唯一版本来源**是 `src-tauri/Cargo.toml` 的 `package.version`。`tauri.conf.json` 不写 `version`（现有测试断言它缺省继承 Cargo 版本），也不要在 UI、构建脚本或文档里复制一份版本号。`Cargo.lock` 根包版本和 `CHANGELOG.md` 必须同步。
 - 改版本后运行 `cargo check --manifest-path src-tauri/Cargo.toml` 更新 `Cargo.lock`，再用 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked` 验证锁定文件。`release.yml` 的 `prepare` 会拒绝 tag 与 Cargo 版本不一致或 `CHANGELOG.md` 缺少对应版本段的运行；`Cargo.lock` 未同步会在带 `--locked` 的测试/构建中失败。
-- `CHANGELOG.md` 顶部使用 `## 1.2.1 · YYYY-MM-DD` 格式（`prepare` 用 `^## 1\.2\.1([[:space:]]|$)` 检查）；发布说明放 `docs/releases/v1.2.1.md`；tag 为 `v1.2.1`。
+- `CHANGELOG.md` 顶部使用 `## 1.3.0 · YYYY-MM-DD` 格式（`prepare` 用 `^## 1\.3\.0([[:space:]]|$)` 检查）；发布说明放 `docs/releases/v1.3.0.md`；tag 为 `v1.3.0`。
 
 ## CI：`.github/workflows/ci.yml`
 
@@ -132,29 +132,29 @@ NODE_PATH=/path/to/node_modules PLAYWRIGHT_CHANNEL=chromium node test/ui-update.
 
 发布工作流只由 **push** 触发（`v*` tag，或 `release/**` 分支），**不支持 `workflow_dispatch`**；`permissions: contents: write`，使用内置 `GITHUB_TOKEN`。若出现权限错误，请检查仓库 **Settings → Actions → General → Workflow permissions** 是否允许 read/write。
 
-`prepare` job 会从 `GITHUB_REF_NAME` 推导 tag 与平台：tag 触发三平台；`release/v1.2.1-windows`、`release/v1.2.1-linux`、`release/v1.2.1-macos` 分别只构建对应平台。它还会校验 tag 等于 `v<Cargo 版本>`、`CHANGELOG.md` 存在 `## 1.2.1` 段，然后由各平台 job 运行 Rust 测试并构建、暂存资产、上传 workflow artifacts。
+`prepare` job 会从 `GITHUB_REF_NAME` 推导 tag 与平台：tag 触发三平台；`release/v1.3.0-windows`、`release/v1.3.0-linux`、`release/v1.3.0-macos` 分别只构建对应平台。它还会校验 tag 等于 `v<Cargo 版本>`、`CHANGELOG.md` 存在 `## 1.3.0` 段，然后由各平台 job 运行 Rust 测试并构建、暂存资产、上传 workflow artifacts。
 
 `concurrency` 以仓库为单位串行化发布，因此同一版本的分支/tag 运行不会相互覆盖，不同版本的发布也会排队等待前一轮结束。
 
 **已公开 Release 的幂等跳过**：当 tag 触发 `prepare` 且该 tag 的 Release 已公开发布（`isDraft=false` 且 `isPrerelease=false`），并已包含 6 个预期资产——`RepoSwell-<版本>-windows-x64-setup.exe`、`...-linux-x64.deb`、`...-linux-x64.AppImage`、`...-macOS-universal.dmg`、`...-macOS-universal.zip` 与 `SHA256SUMS.txt`——时，输出 `skip=true` 且 `platforms=none`，三平台构建与 release 汇总 job 全部跳过。这样 staged 分支发布完成后，即使 tag 事件再次触发，也不会重建或覆盖已发布资产。资产不齐、仍是草稿/prerelease 时不会 skip，按正常流程构建。
 
-**更新检查只认正式 Release**：应用读取 GitHub `/releases/latest`。1.2.1 必须作为非 draft、非 prerelease 的公开 Release 发布，否则「设置 → 软件更新」不会发现它；草稿与 prerelease 不参与更新检查。
+**更新检查只认正式 Release**：应用读取 GitHub `/releases/latest`。1.3.0 必须作为非 draft、非 prerelease 的公开 Release 发布，否则「设置 → 软件更新」不会发现它；草稿与 prerelease 不参与更新检查。
 
 | 环节 | 触发 | 产物 | Release 行为 |
 | --- | --- | --- | --- |
-| Windows 首发 | push `release/v1.2.1-windows` | `RepoSwell-1.2.1-windows-x64-setup.exe` | 创建/更新 **draft**，不自动发布 |
-| Linux 追加 | push `release/v1.2.1-linux` | `RepoSwell-1.2.1-linux-x64.deb`、`RepoSwell-1.2.1-linux-x64.AppImage` | 向同一 draft 追加资产并重算 `SHA256SUMS.txt`，不自动发布 |
-| macOS 追加 | push `release/v1.2.1-macos` | `RepoSwell-1.2.1-macOS-universal.dmg`、`RepoSwell-1.2.1-macOS-universal.zip` | 向同一 draft 追加资产并重算校验，不自动发布 |
-| 1.2.1 正式发布 | 三个平台分支完成并验收后，人工执行 `gh release edit v1.2.1 --draft=false` | 沿用 draft 中已有资产 | 取消 draft、正式发布（需要 `contents: write`） |
-| 已发布 Release 的 tag 事件 | push tag `v1.2.1`（该 Release 已正式公开且 6 个预期资产齐全） | 不重建 | `prepare` 输出 `skip=true`、`platforms=none`；构建与 release job 跳过 |
-| tag 直接触发自动发布（Release 不存在或仍为 draft） | 直接 push tag，例如 `v1.3.0`（未先通过 release 分支发布） | 三平台全部重新构建并更新资产 | 三平台全部成功时自动 `--draft=false`；任一失败保留 draft |
+| Windows 首发 | push `release/v1.3.0-windows` | `RepoSwell-1.3.0-windows-x64-setup.exe` | 创建/更新 **draft**，不自动发布 |
+| Linux 追加 | push `release/v1.3.0-linux` | `RepoSwell-1.3.0-linux-x64.deb`、`RepoSwell-1.3.0-linux-x64.AppImage` | 向同一 draft 追加资产并重算 `SHA256SUMS.txt`，不自动发布 |
+| macOS 追加 | push `release/v1.3.0-macos` | `RepoSwell-1.3.0-macOS-universal.dmg`、`RepoSwell-1.3.0-macOS-universal.zip` | 向同一 draft 追加资产并重算校验，不自动发布 |
+| 1.3.0 正式发布 | 三个平台分支完成并验收后，人工执行 `gh release edit v1.3.0 --draft=false` | 沿用 draft 中已有资产 | 取消 draft、正式发布（需要 `contents: write`） |
+| 已发布 Release 的 tag 事件 | push tag `v1.3.0`（该 Release 已正式公开且 6 个预期资产齐全） | 不重建 | `prepare` 输出 `skip=true`、`platforms=none`；构建与 release job 跳过 |
+| tag 直接触发自动发布（Release 不存在或仍为 draft） | 直接 push tag，例如 `v1.4.0`（未先通过 release 分支发布） | 三平台全部重新构建并更新资产 | 三平台全部成功时自动 `--draft=false`；任一失败保留 draft |
 
-- Release 标题为 `RepoSwell <版本> · 仓潮`；说明优先取 `docs/releases/<tag>.md`，否则从 `CHANGELOG.md` 对应版本段生成。当前 1.2.1 说明为 [docs/releases/v1.2.1.md](../docs/releases/v1.2.1.md)，[1.1.0 说明](../docs/releases/v1.1.0.md) 与 [1.0.0 说明](../docs/releases/v1.0.0.md) 保留历史。
+- Release 标题为 `RepoSwell <版本> · 仓潮`；说明优先取 `docs/releases/<tag>.md`，否则从 `CHANGELOG.md` 对应版本段生成。当前 1.3.0 说明为 [docs/releases/v1.3.0.md](../docs/releases/v1.3.0.md)，[1.2.1 说明](../docs/releases/v1.2.1.md)、[1.1.0 说明](../docs/releases/v1.1.0.md) 与 [1.0.0 说明](../docs/releases/v1.0.0.md) 保留历史。
 - Windows 构建在暂存前会做一次**非阻断 smoke**：`/S` 静默安装 NSIS，并启动应用 15 秒确认没有立即退出（`continue-on-error: true`）。它不能替代干净 Windows 10/11 虚拟机的安装、核心功能、打印与卸载验收，也不检查代码签名。
-- **1.2.1 采用“release 分支建 draft → 三平台依次追加 → 人工发布”**：验收完成后由维护者执行 `gh release edit v1.2.1 --draft=false`（或在 GitHub Release 页面取消 Draft）。**不要依赖“最后再 push `v1.2.1` tag 自动发布”**：draft 创建后 tag 可能已经存在，同一 tag 再 push 不能可靠触发 `on: push tags`。tag 直接触发三平台构建并自动发布只保留给未来“一版三平台同时构建”的路径；已发布且资产齐全的 Release 的 tag 事件会走上面的 `skip=true`，不会重建。
+- **1.3.0 采用“release 分支建 draft → 三平台依次追加 → 人工发布”**：验收完成后由维护者执行 `gh release edit v1.3.0 --draft=false`（或在 GitHub Release 页面取消 Draft）。**不要依赖“最后再 push `v1.3.0` tag 自动发布”**：draft 创建后 tag 可能已经存在，同一 tag 再 push 不能可靠触发 `on: push tags`。tag 直接触发三平台构建并自动发布只保留给未来“一版三平台同时构建”的路径；已发布且资产齐全的 Release 的 tag 事件会走上面的 `skip=true`，不会重建。
 - 三个平台的 release 分支与最终 tag 应指向**同一个提交**（分支触发建 draft 时使用 `$GITHUB_SHA` 作为 target commitish；tag 已存在时发布使用该 tag）。不要移动或复用已发布的 tag。
 - 脚本会从 draft 重新下载已有的 `RepoSwell-*` 资产，连同本轮资产重算 `SHA256SUMS.txt` 后上传；因此不要手动删除或改名 Release 资产，以免校验清单不完整。如果某轮下载失败，先修复再重跑，不要只看最后打印的清单。
-- 1.2.1 推荐顺序：完成版本/CHANGELOG → 推送 `release/v1.2.1-windows` 并验收 Windows 安装包 → 推送 `release/v1.2.1-linux`、`release/v1.2.1-macos` 并验收 → 确认三个分支与 `v1.2.1` 指向同一提交（draft 创建后 tag 可能已经存在；若已存在不要重复推送或移动它，若尚未存在则创建并推送指向同一提交的 tag，它只作版本标记）→ 人工执行 `gh release edit v1.2.1 --draft=false` 发布 → 检查公开 Release 的资产、说明与 `SHA256SUMS.txt`。1.2.1 不依赖 tag push 触发发布；若发布后仍出现该 tag 的 push 事件，`prepare` 因已公开且 6 个资产齐全而 `skip=true`，不会重建或覆盖。
+- 1.3.0 推荐顺序：完成版本/CHANGELOG → 推送 `release/v1.3.0-windows` 并验收 Windows 安装包 → 推送 `release/v1.3.0-linux`、`release/v1.3.0-macos` 并验收 → 确认三个分支与 `v1.3.0` 指向同一提交（draft 创建后 tag 可能已经存在；若已存在不要重复推送或移动它，若尚未存在则创建并推送指向同一提交的 tag，它只作版本标记）→ 人工执行 `gh release edit v1.3.0 --draft=false` 发布 → 检查公开 Release 的资产、说明与 `SHA256SUMS.txt`。1.3.0 不依赖 tag push 触发发布；若发布后仍出现该 tag 的 push 事件，`prepare` 因已公开且 6 个资产齐全而 `skip=true`，不会重建或覆盖。
 - 发布前不要写“已发布成功”；以 GitHub Release 实际状态为准。发布说明为中文；可附英文摘要、资产表、未签名说明和校验命令。
 
 ## 签名与分发限制
@@ -163,7 +163,7 @@ NODE_PATH=/path/to/node_modules PLAYWRIGHT_CHANNEL=chromium node test/ui-update.
 - **macOS**：本地 `build.sh` 使用 Apple Development 签名（仅本机预览）；CI release 使用 ad-hoc 签名（`APPLE_SIGNING_IDENTITY: '-'`），**没有 Developer ID Application 证书，也未公证**。Gatekeeper 会拦截下载后的应用，需用户按系统提示到“系统设置 → 隐私与安全性”允许打开。正式分发需要付费 Apple Developer Program 的 Developer ID Application 证书与公证凭据（如 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` 或 App Store Connect API key）；这些凭据不在仓库中。
 - **Linux**：deb/AppImage 常规未签名；可选对 `SHA256SUMS.txt` 另行 GPG 签名。通知、托盘与 Secret Service 凭据存储依赖桌面环境。
 - **软件更新（1.1.0 起）**：1.3.0 起每次启动默认自动检查一次 GitHub 官方仓库的正式 Release（界面就绪后非阻塞触发，失败保持安静；发现新版本显示轻提示和设置入口标记）；也可在「设置 → 软件更新」页签按需检查、下载并打开官方 Release 的更新包（打开页签复用 6 小时缓存，手动「检查更新」强制刷新）。**没有 `tauri-plugin-updater`、不生成 `latest.json`、不配置 Tauri updater 签名密钥**。不会自动下载、自动安装、自动退出 RepoSwell，也不在后台定时轮询；只接受 `alanhaskey/reposwell` 的正式 Release，下载必须通过同 Release 的 `SHA256SUMS.txt` 校验当前平台资产的唯一 SHA-256（GitHub 资产 `digest` 有值时也须一致），更新包存于应用数据目录 `updates/<版本>/`，打开前重新校验。更新包同样未使用发行证书签名、macOS 为 ad-hoc 且未公证；1.0.0 用户需手动安装 1.1.0 或更新版本一次。
-- 每次发布前请确认以上限制在对应 [1.2.1 发布说明](../docs/releases/v1.2.1.md)、README 与 Release 正文中一致，不夸大“已签名”“已公证”或“自动更新”。[1.1.0 发布说明](../docs/releases/v1.1.0.md) 与 [1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留为历史。
+- 每次发布前请确认以上限制在对应 [1.3.0 发布说明](../docs/releases/v1.3.0.md)、README 与 Release 正文中一致，不夸大“已签名”“已公证”或“自动更新”。[1.2.1 发布说明](../docs/releases/v1.2.1.md)、[1.1.0 发布说明](../docs/releases/v1.1.0.md) 与 [1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留为历史。
 
 ## 发布前校验
 
@@ -178,8 +178,8 @@ shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 
 ```powershell
 # Windows PowerShell：与 SHA256SUMS.txt 中同名行比对
-Get-FileHash .\RepoSwell-1.2.1-windows-x64-setup.exe -Algorithm SHA256
-Get-AuthenticodeSignature .\RepoSwell-1.2.1-windows-x64-setup.exe   # 未签名时 Status 应为 NotSigned
+Get-FileHash .\RepoSwell-1.3.0-windows-x64-setup.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\RepoSwell-1.3.0-windows-x64-setup.exe   # 未签名时 Status 应为 NotSigned
 ```
 
 - macOS：`lipo -archs RepoSwell.app/Contents/MacOS/reposwell` 应含 `arm64` 与 `x86_64`；CI 还会执行 `codesign --verify --deep --strict`；ad-hoc 未公证时 `spctl` 拒绝属预期。
@@ -187,6 +187,7 @@ Get-AuthenticodeSignature .\RepoSwell-1.2.1-windows-x64-setup.exe   # 未签名�
 - 在干净 Windows 10/11 x64 虚拟机分别测试 NSIS 安装、启动、版本号、克隆/Git、搜索与问项目、导出 PDF（系统打印对话框→另存为 PDF）和卸载；不覆盖本机已安装的版本，除非用户要求更新。
 - 软件更新：单测覆盖版本比较、平台资产选择、官方 URL/名称过滤、清单唯一 SHA-256 与冲突/缺失拒绝、下载复用与篡改拒绝、已下载文件的版本/路径/大小/SHA-256 复核与篡改清理；UI 回归覆盖检查、下载、取消与打开等流程。真实 GitHub Release 的端到端检查/下载/打开仍需在各平台手工验收，不能用本地 `fixture_port` 测试替代。
 - Windows 自定义标题栏：目前只有模拟 Windows 的 UI 回归覆盖，未在 Windows 实机验证；发布 workflow 的 Windows 非阻断 smoke 仅验证 NSIS 静默安装与启动 15 秒，不等同实机验收。发布前建议在 Windows 10/11 实机检查拖动、最大化/还原与关闭，不要写成已人工实机验收。
+- 1.3.0 验证记录（供本次发布核对）：本机 macOS `cargo test --release --locked` 为 138 passed / 14 ignored；Windows 临时 runner 为 134 passed / 0 failed / 14 ignored，NSIS 测试包构建成功；三套 UI 回归（`ui.cjs`、`ui-platform.cjs`、`ui-update.cjs`）在 1.3.0 代码上通过。Windows 测试包有维护者 Windows 实机测试反馈，不代表三平台人工全量验收；Windows 自定义标题栏仍只有模拟 Windows 的 UI 回归与 CI 启动 smoke，未做 Windows 实机人工验收。
 - 只提交源码、图标、依赖锁文件、测试和文档；不要分发 `.tools`、`.ci`、`target`、`dist`、`release-assets`、`.env`、证书或数据库。
 
 ## 代码导航

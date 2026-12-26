@@ -1,18 +1,18 @@
 # RepoSwell · 仓潮 · 桌面版
 
-用中文描述需求，搜索 GitHub 和 Gitee，打开多个项目核对 README、核验候选并跟踪更新。支持 Windows、Linux 与 macOS（Apple Silicon + Intel / Universal）。最新正式版与下载见 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases)；当前最新正式版为 1.2.1（[发布说明](../docs/releases/v1.2.1.md)），项目简介与英文说明见[项目首页](../README.md)，当前源码变化见[更新记录](CHANGELOG.md)。1.0.0 是首个多平台版本，1.1.0 起支持应用内软件更新（[1.1.0 发布说明](../docs/releases/v1.1.0.md) 保留历史）。
+用中文描述需求，搜索 GitHub 和 Gitee，打开多个项目核对 README、核验候选并跟踪更新。支持 Windows、Linux 与 macOS（Apple Silicon + Intel / Universal）。最新正式版与下载见 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases)；当前最新正式版为 1.3.0（[发布说明](../docs/releases/v1.3.0.md)），项目简介与英文说明见[项目首页](../README.md)，当前源码变化见[更新记录](CHANGELOG.md)。1.0.0 是首个多平台版本，1.1.0 起支持应用内软件更新（[1.1.0 发布说明](../docs/releases/v1.1.0.md) 保留历史），1.2.1 见[1.2.1 发布说明](../docs/releases/v1.2.1.md)。
 
 ## 安装与更新
 
-- **获取方式**：正式安装包从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 下载；1.2.1 的资产名称、安装步骤、软件内更新与校验见 [1.2.1 发布说明](../docs/releases/v1.2.1.md)；[1.1.0 发布说明](../docs/releases/v1.1.0.md) 与 [1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留历史。如果只有源码，请先看[构建与测试](BUILD.md)。应用内不需要 Node、Rust 或本地服务器。
+- **获取方式**：正式安装包从 [GitHub Releases](https://github.com/alanhaskey/reposwell/releases) 下载；1.3.0 的资产名称、安装步骤、软件内更新与校验见 [1.3.0 发布说明](../docs/releases/v1.3.0.md)；[1.2.1 发布说明](../docs/releases/v1.2.1.md)、[1.1.0 发布说明](../docs/releases/v1.1.0.md) 与 [1.0.0 发布说明](../docs/releases/v1.0.0.md) 保留历史。如果只有源码，请先看[构建与测试](BUILD.md)。应用内不需要 Node、Rust 或本地服务器。
 - **Windows 10/11 x64**：运行 `RepoSwell-<版本>-windows-x64-setup.exe`（NSIS；当前不提供 MSI）。安装到当前用户目录，不需要管理员权限；缺少 WebView2 时安装程序会联网安装。
 - **Linux x64**：安装 `.deb` 或运行 `.AppImage`（Ubuntu 22.04 基线构建；AppImage 遇到 FUSE 问题时安装 `libfuse2` 或改用 deb）。
 - **macOS 12+**：打开通用 DMG，将 `RepoSwell.app` 拖入「应用程序」；或解压通用 ZIP 后移动应用。包内同时包含 Apple Silicon 与 Intel 架构。
-- **更新**：1.1.0 起在「设置 → 软件更新」页签检查并下载更新包（见下文「软件更新」）。每次启动会默认自动检查一次更新并提示，但不会自动下载、安装或退出；也可在页签中手动复查。1.1.0 用户可直接检查并下载 1.2.1；1.0.0 用户需先手动安装 1.1.0 或更新版本一次。打开安装包后需先退出 RepoSwell，并由你在系统安装界面手动完成升级。升级沿用设置、收藏、页签记录和凭据。
-- **未签名提示**：1.2.1 的 Windows 安装包与更新包未进行代码签名，SmartScreen 可能提示“Windows 已保护你的电脑”，Windows 11 智能应用控制可能直接阻止未签名应用；macOS 包与更新包为 ad-hoc 签名且未进行公证，Gatekeeper 可能拦截，需按系统提示到“系统设置 → 隐私与安全性”允许打开（部分系统也可右键选择“打开”）。请先核对 SHA-256 并阅读发布说明。
+- **更新**：1.3.0 起每次启动会默认自动检查一次更新，发现新版本时轻提示，但不会自动下载、安装或退出；也可在「设置 → 软件更新」页签手动复查并下载更新包（见下文「软件更新」）。1.1.0 用户可直接在页签中检查并下载 1.3.0（1.2.1 没有启动自动检查，需要打开页签或点「检查更新」）；1.0.0 用户需先手动安装 1.1.0 或更新版本一次。打开安装包后需先退出 RepoSwell，并由你在系统安装界面手动完成升级。升级沿用设置、收藏、页签记录和凭据。
+- **未签名提示**：1.3.0 的 Windows 安装包与更新包未进行代码签名，SmartScreen 可能提示“Windows 已保护你的电脑”，Windows 11 智能应用控制可能直接阻止未签名应用；macOS 包与更新包为 ad-hoc 签名且未进行公证，Gatekeeper 可能拦截，需按系统提示到“系统设置 → 隐私与安全性”允许打开（部分系统也可右键选择“打开”）。请先核对 SHA-256 并阅读发布说明。
 - **确认版本**：设置右上角的「关于 RepoSwell」显示版本号；macOS 也可在菜单栏选择「RepoSwell → 关于 RepoSwell」，或按 ⌘, 打开设置。Windows/Linux 没有原生菜单栏，请使用界面中的关于按钮，设置快捷键为 Ctrl+,。这些入口都会打开当前平台的关于窗口，不影响当前页签或未保存的设置。[查看更新记录](CHANGELOG.md)
 
-**macOS 本机预览**：`./build.sh` 输出 `dist/RepoSwell.app` 与 `dist/RepoSwell-macOS-universal.zip`（旧 `dist/RepoSwell-macOS-arm64.zip` 不再生成）；它是 Apple Development 签名、未公证的本机预览构建，不用于正式发布。GitHub Actions 构建的 macOS Release 包为 ad-hoc 签名，详见 [1.2.1 发布说明](../docs/releases/v1.2.1.md)。
+**macOS 本机预览**：`./build.sh` 输出 `dist/RepoSwell.app` 与 `dist/RepoSwell-macOS-universal.zip`（旧 `dist/RepoSwell-macOS-arm64.zip` 不再生成）；它是 Apple Development 签名、未公证的本机预览构建，不用于正式发布。GitHub Actions 构建的 macOS Release 包为 ad-hoc 签名，详见 [1.3.0 发布说明](../docs/releases/v1.3.0.md)。
 
 **从 0.7.1 或更早的 macOS 预览版升级**：退出旧版后打开新版。签名身份首次切换，macOS 可能分别询问 GitHub、Gitee 和模型密钥的访问许可。确认弹窗来自你刚打开的 RepoSwell，且项目为 `local.ga.github-assistant` 后，在系统弹窗内输入登录钥匙串密码，选择「始终允许」。每项凭据单独授权，无需重填 Token。此后使用同一签名身份的版本通常能沿用授权。
 
