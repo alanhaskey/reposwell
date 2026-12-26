@@ -7,6 +7,8 @@
 - 新增「新手引导」：首次启动且未配置模型 Key、未配置 Token、资料库为空时自动打开，按步骤介绍模型配置、搜索与阅读/问项目、可选 GitHub Token 和可选本机引擎；也可从设置工具栏的「新手引导」按钮或「发现 → 新手引导」再次查看。
 - 设置「模型服务」新增「验证 API Key」：用当前填写的接口、模型和 Key（或接口未改时已保存的 Key）发送一次最小 Chat Completions 测试请求，针对 401/403/404/429 等错误给出提示；验证结果不保存，也不会自动保存设置。
 - 增强 DSH/Codex 自动识别：补齐常见包管理器、nvm/fnm、macOS DSH Desktop 以及 Windows 的 Codex standalone、npm/pnpm/WinGet、DSH Desktop 安装目录扫描；修正 Windows `.cmd` 包装下补全 Node `PATH` 时使用原始路径。
+- 修复 DSH Desktop 自动识别：同时支持 DeepSeek Harness 官方桌面版（`app.asar/dsh/.../dsh-desktop-host/lib/cli.js`，或 `resources/runtime/cli/bin/dsh.cmd` 启动包装）与 DSH NEXT（`node_modules/@deepseek-ai/dsh/lib/bin.js`），并在读取 asar 头确认入口后才使用该应用，不再误选不兼容的 DSH 桌面应用而报 `Cannot find module`。DSH 失败摘要优先显示缺失模块等关键错误，不再被 Node 调用栈占满。
+- 修正 Codex 解包单测在 Windows 下对 `codex.exe` 文件名的断言（仅测试代码）。
 - 支持在设置和引导页一键安装 DSH/Codex：仅下载到应用数据目录，不修改系统环境；Codex 使用官方 GitHub Release 并校验 SHA-256，DSH 下载官方 Node.js 并私有安装 npm 包。安装进度与取消在任务中心显示，成功后自动启用对应问项目引擎。
 - Windows 默认关闭窗口隐藏到托盘，托盘菜单「退出 RepoSwell」才真正退出；Windows 设置页改为固定说明，不再显示无效的后台检查开关。macOS/Linux 保留原有显式后台检查逻辑。
 - 软件更新默认每次启动自动检查一次（在界面就绪后强制刷新、非阻塞，失败保持安静）；发现新版本会显示轻提示并在设置入口显示标记，但不会自动下载、安装或退出；打开「软件更新」页签仍可复用 6 小时缓存或点击「检查更新」强制复查。

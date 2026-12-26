@@ -63,7 +63,11 @@ fn find_runner(app: &App) -> Result<Runner, String> {
             return Ok(Runner {
                 program: node,
                 prefix: vec![PathBuf::from(install)
-                    .join("node_modules/@deepseek-ai/dsh/lib/bin.js")
+                    .join("node_modules")
+                    .join("@deepseek-ai")
+                    .join("dsh")
+                    .join("lib")
+                    .join("bin.js")
                     .into_os_string()],
                 label: "DSH Desktop",
                 electron: true,
@@ -87,14 +91,17 @@ fn find_runner(app: &App) -> Result<Runner, String> {
             electron: false,
         });
     }
-    for (executable, archive) in super::engines::dsh_desktop_apps() {
+    for desktop in super::engines::dsh_desktop_apps() {
+        let (program, prefix) = if desktop.electron {
+            (desktop.program, desktop.prefix)
+        } else {
+            platform::command_parts(desktop.program)
+        };
         return Ok(Runner {
-            program: executable,
-            prefix: vec![archive
-                .join("node_modules/@deepseek-ai/dsh/lib/bin.js")
-                .into_os_string()],
+            program,
+            prefix,
             label: "DSH Desktop",
-            electron: true,
+            electron: desktop.electron,
         });
     }
     Err("未找到 DSH。可一键安装，或在设置中填写 dsh 可执行文件路径".into())
@@ -648,11 +655,11 @@ async fn run_dsh(
         return Err(format!("DSH 研究失败：{}", clip(message.trim(), 500)));
     }
     if !status.success() {
-        let detail = stderr.trim();
+        let detail = stderr_summary(stderr.trim());
         return Err(if detail.is_empty() {
-            "DSH 研究失败，未返回结果".into()
+            format!("DSH 研究失败（{}），未返回结果", runner.label)
         } else {
-            format!("DSH 研究失败：{}", clip(detail, 500))
+            format!("DSH 研究失败（{}）：{}", runner.label, clip(&detail, 500))
         });
     }
     let text = final_text.unwrap_or_default();
@@ -673,6 +680,35 @@ async fn run_dsh(
     } else {
         finish_response(reader, &text, session_id)
     })
+}
+
+/// Node prints a four-line "throw err" preamble before the actual error and
+/// the UI clamps errors to three lines. Surface the meaningful error line
+/// (such as the missing module path) instead of the stack preamble.
+fn stderr_summary(raw: &str) -> String {
+    let lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    for line in &lines {
+        if [
+            "Error:",
+            "TypeError:",
+            "ReferenceError:",
+            "SyntaxError:",
+            "RangeError:",
+        ]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+        {
+            return clip(line, 500);
+        }
+    }
+    clip(
+        &lines.into_iter().take(3).collect::<Vec<_>>().join("\n"),
+        500,
+    )
 }
 
 pub(super) async fn ask(
@@ -781,6 +817,17 @@ mod tests {
             messages_base("https://gateway.example/v1"),
             "https://gateway.example/v1"
         );
+    }
+
+    #[test]
+    fn node_module_stderr_summary_shows_the_missing_path_not_the_stack_preamble() {
+        let raw = "node:internal/modules/cjs/loader:1575\n  throw err;\n  ^\n\nError: Cannot find module 'C:\\Users\\demo\\app.asar\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1571:15)\n    at wrapResolveFilename (node:internal/modules/cjs/loader:1125:27)\n";
+        assert_eq!(
+            stderr_summary(raw),
+            "Error: Cannot find module 'C:\\Users\\demo\\app.asar\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js'"
+        );
+        assert_eq!(stderr_summary("dsh: AUTH: bad key\n"), "dsh: AUTH: bad key");
+        assert_eq!(stderr_summary(""), "");
     }
 
     #[test]

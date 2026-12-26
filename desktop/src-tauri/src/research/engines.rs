@@ -8,7 +8,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufReader, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
@@ -241,19 +241,107 @@ pub(super) fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[derive(Clone)]
+pub(super) struct DshDesktopRunner {
+    pub(super) program: PathBuf,
+    pub(super) prefix: Vec<std::ffi::OsString>,
+    pub(super) electron: bool,
+}
+
+fn path_parts(root: &Path, parts: &[&str]) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in parts {
+        path.push(part);
+    }
+    path
+}
+
+/// Read only the asar JSON header to find out which DSH entry layout an app
+/// actually carries. DSH NEXT keeps `node_modules/@deepseek-ai/dsh/lib/bin.js`;
+/// DeepSeek Harness Desktop ships `app.asar/dsh/.../dsh-desktop-host/lib/cli.js`.
+fn asar_has(archive: &Path, parts: &[&str]) -> bool {
+    let Ok(mut file) = fs::File::open(archive) else {
+        return false;
+    };
+    let mut head = [0u8; 16];
+    if file.read_exact(&mut head).is_err() {
+        return false;
+    }
+    let size = u32::from_le_bytes([head[12], head[13], head[14], head[15]]) as usize;
+    if size == 0 || size > 64 * 1024 * 1024 {
+        return false;
+    }
+    let mut header = vec![0u8; size];
+    if file.read_exact(&mut header).is_err() {
+        return false;
+    }
+    let Ok(json) = serde_json::from_slice::<Value>(&header) else {
+        return false;
+    };
+    let mut node = &json;
+    for part in parts {
+        node = &node["files"][*part];
+        if node.is_null() {
+            return false;
+        }
+    }
+    node.is_object()
+}
+
+fn desktop_dsh_prefix(archive: &Path) -> Option<Vec<std::ffi::OsString>> {
+    let is_asar = archive
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("asar"));
+    if !is_asar || !archive.is_file() {
+        return None;
+    }
+    let next = ["node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"];
+    if asar_has(archive, &next) {
+        return Some(vec![path_parts(archive, &next).into_os_string()]);
+    }
+    for parts in [
+        &[
+            "dsh",
+            "node_modules",
+            "@deepseek-ai",
+            "dsh-desktop-host",
+            "lib",
+            "cli.js",
+        ][..],
+        &[
+            "node_modules",
+            "@deepseek-ai",
+            "dsh-desktop-host",
+            "lib",
+            "cli.js",
+        ][..],
+    ] {
+        if asar_has(archive, parts) {
+            return Some(vec![
+                std::ffi::OsString::from("--expose-internals"),
+                path_parts(archive, parts).into_os_string(),
+            ]);
+        }
+    }
+    None
+}
+
 #[cfg(target_os = "macos")]
 fn desktop_app_paths(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let name = dir.file_name()?.to_string_lossy();
     let stem = name.strip_suffix(".app")?;
-    let asar = dir.join("Contents/Resources/app.asar");
+    let resources = dir.join("Contents").join("Resources");
+    let asar = resources.join("app.asar");
     if !asar.is_file() {
         return None;
     }
-    let preferred = dir.join("Contents/MacOS").join(stem);
+    let macos = dir.join("Contents").join("MacOS");
+    let preferred = macos.join(stem);
     if preferred.is_file() {
         return Some((preferred, asar));
     }
-    let entries = fs::read_dir(dir.join("Contents/MacOS")).ok()?;
+    let entries = fs::read_dir(macos).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_file() {
@@ -265,7 +353,7 @@ fn desktop_app_paths(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 #[cfg(target_os = "windows")]
 fn desktop_app_paths(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let asar = dir.join("resources/app.asar");
+    let asar = dir.join("resources").join("app.asar");
     if !asar.is_file() {
         return None;
     }
@@ -304,10 +392,71 @@ fn desktop_app_paths(_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn desktop_dsh_wrapper(dir: &Path) -> Option<PathBuf> {
+    let wrapper = dir
+        .join("Contents")
+        .join("Resources")
+        .join("runtime")
+        .join("cli")
+        .join("bin")
+        .join("dsh");
+    wrapper.is_file().then_some(wrapper)
+}
+
+#[cfg(target_os = "windows")]
+fn desktop_dsh_wrapper(dir: &Path) -> Option<PathBuf> {
+    let wrapper = dir
+        .join("resources")
+        .join("runtime")
+        .join("cli")
+        .join("bin")
+        .join("dsh.cmd");
+    wrapper.is_file().then_some(wrapper)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn desktop_dsh_wrapper(_dir: &Path) -> Option<PathBuf> {
+    None
+}
+
+fn desktop_dsh_runner(dir: &Path) -> Option<DshDesktopRunner> {
+    if let Some((executable, archive)) = desktop_app_paths(dir) {
+        if let Some(prefix) = desktop_dsh_prefix(&archive) {
+            return Some(DshDesktopRunner {
+                program: executable,
+                prefix,
+                electron: true,
+            });
+        }
+    }
+    // Official DeepSeek Harness Desktop ships its own launcher, which reuses
+    // the installed Electron and bundled runtime. Use it when the asar layout
+    // is newer or otherwise unknown to the direct entry checks above.
+    desktop_dsh_wrapper(dir).map(|program| DshDesktopRunner {
+        program,
+        prefix: Vec::new(),
+        electron: false,
+    })
+}
+
+fn desktop_dsh_priority(name: &str) -> u8 {
+    if name.contains("dsh next") {
+        0
+    } else if name.contains("dsh forge") {
+        1
+    } else if name.contains("deepseek harness") {
+        2
+    } else {
+        3
+    }
+}
+
 /// Installed DSH desktop builds use different product names and directories
 /// on Windows (DSH NEXT, DeepSeek Harness, DSH Forge, ...). Search the common
-/// install roots by name instead of guessing one executable path.
-pub(super) fn dsh_desktop_apps() -> Vec<(PathBuf, PathBuf)> {
+/// install roots by name and only return apps whose layout can actually run
+/// the DSH CLI.
+pub(super) fn dsh_desktop_apps() -> Vec<DshDesktopRunner> {
     let mut roots = Vec::new();
     #[cfg(target_os = "macos")]
     {
@@ -335,6 +484,7 @@ pub(super) fn dsh_desktop_apps() -> Vec<(PathBuf, PathBuf)> {
         }
     }
     let mut seen = HashSet::new();
+    let mut candidates: Vec<(u8, String, PathBuf)> = Vec::new();
     let mut found = Vec::new();
     for root in roots {
         let Ok(entries) = fs::read_dir(&root) else {
@@ -352,8 +502,16 @@ pub(super) fn dsh_desktop_apps() -> Vec<(PathBuf, PathBuf)> {
             if !(name.contains("dsh") || name.contains("harness") || name.contains("deepseek")) {
                 continue;
             }
-            if let Some(paths) = desktop_app_paths(&dir) {
-                found.push(paths);
+            let priority = desktop_dsh_priority(&name);
+            candidates.push((priority, name, dir));
+        }
+    }
+    candidates.sort();
+    for (_, _, dir) in candidates {
+        if let Some(runner) = desktop_dsh_runner(&dir) {
+            found.push(runner);
+            if found.len() >= 3 {
+                break;
             }
         }
     }
@@ -1022,6 +1180,85 @@ mod tests {
         );
         assert_eq!(shasum_for(&sums, "other.zip"), Some("b".repeat(64)));
         assert_eq!(shasum_for(&sums, "missing.zip"), None);
+    }
+
+    fn fake_asar(path: &Path, entries: &[&[&str]]) {
+        fn insert(node: &mut Value, parts: &[&str]) {
+            if parts.is_empty() {
+                return;
+            }
+            if node.get("files").is_none() {
+                node["files"] = json!({});
+            }
+            if parts.len() == 1 {
+                node["files"][parts[0]] = json!({"size": 1, "offset": "0"});
+                return;
+            }
+            if node["files"][parts[0]].is_null() {
+                node["files"][parts[0]] = json!({"files": {}});
+            }
+            insert(&mut node["files"][parts[0]], &parts[1..]);
+        }
+        let mut root = json!({"files": {}});
+        for parts in entries {
+            insert(&mut root, parts);
+        }
+        let header = serde_json::to_vec(&root).unwrap();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(&((header.len() + 8) as u32).to_le_bytes());
+        bytes.extend_from_slice(&((header.len() + 4) as u32).to_le_bytes());
+        bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&header);
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn dsh_desktop_layouts_are_detected_from_the_asar_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let next = dir.path().join("next.asar");
+        let next_parts = ["node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"];
+        fake_asar(&next, &[&next_parts[..]]);
+        let prefix = desktop_dsh_prefix(&next).unwrap();
+        assert_eq!(prefix.len(), 1);
+        assert_eq!(
+            PathBuf::from(prefix[0].clone()),
+            path_parts(&next, &next_parts)
+        );
+
+        let official = dir.path().join("official.asar");
+        let official_parts = [
+            "dsh",
+            "node_modules",
+            "@deepseek-ai",
+            "dsh-desktop-host",
+            "lib",
+            "cli.js",
+        ];
+        fake_asar(&official, &[&official_parts[..]]);
+        let prefix = desktop_dsh_prefix(&official).unwrap();
+        assert_eq!(prefix.len(), 2);
+        assert_eq!(prefix[0], "--expose-internals");
+        assert_eq!(
+            PathBuf::from(prefix[1].clone()),
+            path_parts(&official, &official_parts)
+        );
+
+        let unrelated = dir.path().join("unrelated.asar");
+        fake_asar(&unrelated, &[&["resources", "other.js"][..]]);
+        assert!(desktop_dsh_prefix(&unrelated).is_none());
+        assert!(desktop_dsh_prefix(&dir.path().join("missing.asar")).is_none());
+    }
+
+    #[test]
+    fn dsh_desktop_priority_prefers_dsh_next_over_other_names() {
+        assert!(
+            desktop_dsh_priority("dsh next.app") < desktop_dsh_priority("deepseek harness.app")
+        );
+        assert!(
+            desktop_dsh_priority("deepseek harness.app")
+                < desktop_dsh_priority("dsh computer use.app")
+        );
     }
 
     #[test]
