@@ -2559,3 +2559,20 @@ th button {
   gap: 12px;
   margin: 22px 0 8px;
 }
+
+/* Default startup update check found a newer release */
+#nav [data-page='settings'] {
+  position: relative;
+}
+#nav [data-page='settings'].has-update::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bar);
+  pointer-events: none;
+}

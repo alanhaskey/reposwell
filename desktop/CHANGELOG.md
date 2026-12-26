@@ -9,7 +9,8 @@
 - 增强 DSH/Codex 自动识别：补齐常见包管理器、nvm/fnm、macOS DSH Desktop 以及 Windows 的 Codex standalone、npm/pnpm/WinGet、DSH Desktop 安装目录扫描；修正 Windows `.cmd` 包装下补全 Node `PATH` 时使用原始路径。
 - 支持在设置和引导页一键安装 DSH/Codex：仅下载到应用数据目录，不修改系统环境；Codex 使用官方 GitHub Release 并校验 SHA-256，DSH 下载官方 Node.js 并私有安装 npm 包。安装进度与取消在任务中心显示，成功后自动启用对应问项目引擎。
 - Windows 默认关闭窗口隐藏到托盘，托盘菜单「退出 RepoSwell」才真正退出；Windows 设置页改为固定说明，不再显示无效的后台检查开关。macOS/Linux 保留原有显式后台检查逻辑。
-- 补充模型验证、引擎安装路径与关闭到托盘的 Rust/UI 回归；Windows 路径与安装流程仍只有模拟 UI/单元测试，未做 Windows 实机验证。
+- 软件更新默认每次启动自动检查一次（在界面就绪后强制刷新、非阻塞，失败保持安静）；发现新版本会显示轻提示并在设置入口显示标记，但不会自动下载、安装或退出；打开「软件更新」页签仍可复用 6 小时缓存或点击「检查更新」强制复查。
+- 补充模型验证、引擎安装路径、启动更新检查与关闭到托盘的 Rust/UI 回归；Windows 路径与安装流程仍只有模拟 UI/单元测试，未做 Windows 实机验证。
 
 ## 1.2.1 · 2026-12-25
 

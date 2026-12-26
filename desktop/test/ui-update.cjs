@@ -30,7 +30,7 @@ const DOWNLOADED = {
   sha256: 'a'.repeat(64),
 };
 
-async function openPage(browser, os) {
+async function openPage(browser, os, startupUpdate) {
   const page = await browser.newPage({ viewport: { width: 1250, height: 840 }, colorScheme: 'light' });
   const errors = [];
   page.on('pageerror', (err) => {
@@ -48,10 +48,16 @@ async function openPage(browser, os) {
       contentType: mime[u.pathname.split('.')[1]] + '; charset=utf-8',
     });
   });
+  if (startupUpdate)
+    await page.addInitScript((value) => (window.__TEST_UPDATE = value), startupUpdate);
   await page.addInitScript({ path: path.join(__dirname, 'fixture.js') });
   if (os) await page.addInitScript((value) => (window.__TEST_OS = value), os);
   await page.goto('https://desktop.invalid/index.html');
   await page.locator('.tile').first().waitFor();
+  // Every launch starts one forced update check; let that first check settle
+  // before a test exercises page-open checks or manual refreshes.
+  await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'update_check'));
+  await page.waitForTimeout(40);
   return { page, errors };
 }
 
@@ -106,17 +112,17 @@ async function goUpdates(page) {
   await page.waitForFunction(() => !document.querySelector('.update-check')?.disabled);
 }
 
-// 1) Opening the update tab performs one cached check; the page then shows
-//    up-to-date state, force re-check, a discovered release, safe notes, and
-//    a failed check that can be retried.
+// 1) Every launch performs one forced check; opening the tab then uses the
+//    cached result. The page shows up-to-date state, force re-check, a
+//    discovered release, safe notes, and a failed check that can be retried.
 async function scenarioCheck(browser) {
   const { page, errors } = await openPage(browser);
   const find = findIn(page);
-  assert.equal((await calls(page, 'update_check')).length, 0, 'no check at boot');
+  assert.deepEqual(await calls(page, 'update_check'), [{ force: true }], 'one forced check at boot');
   await find('#nav [title="设置"]').click();
   await find('.form').waitFor();
   const current = await find('.app-version').innerText();
-  assert.equal((await calls(page, 'update_check')).length, 0, 'general tab does not check');
+  assert.equal((await calls(page, 'update_check')).length, 1, 'general tab does not check');
   assert.deepEqual(await find('.pref-tabs button').allInnerTexts(), [
     '模型与平台',
     '存储与备份',
@@ -124,10 +130,17 @@ async function scenarioCheck(browser) {
     '软件更新',
   ]);
 
+  const bootChecks = (await calls(page, 'update_check')).length;
   await find('.pref-tabs [data-section="updates"]').click();
   await find('.update-panel').waitFor();
-  await page.waitForFunction(() => fixture.calls.some(([k]) => k === 'update_check'));
-  assert.deepEqual(await calls(page, 'update_check'), [{ force: false }]);
+  await page.waitForFunction(
+    (n) => fixture.calls.filter(([k]) => k === 'update_check').length > n,
+    bootChecks,
+  );
+  assert.deepEqual(
+    (await calls(page, 'update_check')).map((p) => p.force),
+    [true, false],
+  );
   await page.waitForFunction(() => document.querySelector('.update-state')?.textContent?.includes('最近检查'));
   assert.equal(await find('.update-panel').getAttribute('aria-label'), '软件更新');
   assert.equal(await find('.update-current-version').innerText(), current);
@@ -161,7 +174,7 @@ async function scenarioCheck(browser) {
   await find('.update-release-head').waitFor();
   assert.deepEqual(
     (await calls(page, 'update_check')).map((p) => p.force),
-    [false, true],
+    [true, false, true],
   );
   const releaseText = await find('.update-panel').innerText();
   assert.match(releaseText, new RegExp(`发现新版本 ${escape(NEXT_VERSION)}`));
@@ -206,6 +219,50 @@ async function scenarioCheck(browser) {
   await page.waitForTimeout(150);
   await fits(page);
   await find('.update-check').waitFor();
+  await page.close();
+  assert.deepEqual(errors, []);
+}
+
+// 1b) A startup check that finds a newer release surfaces a toast and a
+//    persistent Settings indicator without downloading or opening anything.
+async function scenarioStartupNotification(browser) {
+  const { page, errors } = await openPage(browser, null, {
+    available: true,
+    latest: NEXT_VERSION,
+    checkedAt: 1798173600,
+    cached: false,
+    release: RELEASE,
+    downloaded: null,
+  });
+  const find = findIn(page);
+  assert.deepEqual(await calls(page, 'update_check'), [{ force: true }]);
+  await page.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('发现新版本'));
+  assert.match(await find('#toast').innerText(), new RegExp(`发现新版本 ${escape(NEXT_VERSION)}`));
+  assert.match(await find('#toast').innerText(), /软件更新/);
+  assert.equal(
+    await find('#nav [data-page=settings]').evaluate((node) => node.classList.contains('has-update')),
+    true,
+  );
+  assert.match(
+    await find('#nav [data-page=settings]').getAttribute('aria-description'),
+    new RegExp(escape(NEXT_VERSION)),
+  );
+  assert.equal((await calls(page, 'update_download')).length, 0);
+  assert.equal((await calls(page, 'update_open')).length, 0);
+  assert.equal((await calls(page, 'cancel_download')).length, 0);
+
+  const beforeOpen = (await calls(page, 'update_check')).length;
+  await find('#nav [title="设置"]').click();
+  await find('.pref-tabs [data-section="updates"]').click();
+  await find('.update-release-head').waitFor();
+  await page.waitForFunction(
+    (n) => fixture.calls.filter(([key]) => key === 'update_check').length > n,
+    beforeOpen,
+  );
+  assert.equal((await calls(page, 'update_check')).at(-1).force, false);
+  assert.match(await find('.update-release-head').innerText(), new RegExp(`发现新版本 ${escape(NEXT_VERSION)}`));
+  assert.equal((await calls(page, 'update_download')).length, 0);
+  await fits(page);
   await page.close();
   assert.deepEqual(errors, []);
 }
@@ -562,9 +619,10 @@ async function scenarioUsageLabels(browser) {
     await scenarioDownloadedAndNoAsset(browser);
     await scenarioWindowsTaskCenter(browser);
     await scenarioLinux(browser);
+    await scenarioStartupNotification(browser);
     await scenarioUsageLabels(browser);
     console.log(
-      'PASS: update UI (auto force:false check, force re-check, safe notes, check failure, phase-ordered progress, page cancel, retry, opened handout, open-failure cleanup, downloaded persistence, no-asset release link, task center cancel, concise guidance, Windows/Linux copy + 880 fit, usage labels)',
+      'PASS: update UI (startup force:true check and notice, page cache reuse, force re-check, safe notes, check failure, phase-ordered progress, page cancel, retry, opened handout, open-failure cleanup, downloaded persistence, no-asset release link, task center cancel, concise guidance, Windows/Linux copy + 880 fit, usage labels)',
     );
   } finally {
     await browser.close();

@@ -35,7 +35,7 @@
 - **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（不随应用分发；支持自动检测与一键安装到应用数据目录，DSH 仍需配置模型，Codex 仍需自己的登录）。
 - **克隆、收藏与追踪** — 通过系统 Git 克隆公开仓库；本地收藏、同步 GitHub 标星；关注项目新版本、归档与代码推送，经消息中心和系统通知提醒；作者页可浏览同一作者的其他公开仓库。
 - **本地优先与隐私** — 没有账号系统和遥测服务器。项目资料、对话、收藏、历史与统计都保存在本机；凭据只保存在系统凭据存储中并只发送给对应平台；本机统计可暂停或清空。
-- **可信更新** — 在「设置 → 软件更新」中手动检查最新正式版，下载匹配当前平台的安装包，并按同一 Release 的 `SHA256SUMS.txt` 校验后交给系统安装程序；不会后台自动检查、静默安装或自动退出。
+- **可信更新** — 每次启动默认自动检查一次最新正式版（仅检查并提示，不自动下载）；也可在「设置 → 软件更新」中手动复查，下载匹配当前平台的安装包，并按同一 Release 的 `SHA256SUMS.txt` 校验后交给系统安装程序；不会后台定时检查、静默安装或自动退出。
 - **跨平台** — 同一套工作区覆盖 Windows、Linux 与 macOS（Apple Silicon + Intel 通用包）。Gitee 暂不接入账号标星、归档提醒、趋势与个性化推荐，这些能力以 GitHub 为主。
 
 ### 平台支持
@@ -69,7 +69,7 @@
 
 ### 软件更新（1.1.0 起）
 
-- 打开「设置 → 软件更新」页签或点击「检查更新」时，才会请求 GitHub 官方仓库 `alanhaskey/reposwell` 的最新正式 Release；结果缓存 6 小时，启动时和后台不会自动检查。
+- 每次启动会在界面就绪后请求一次 GitHub 官方仓库 `alanhaskey/reposwell` 的最新正式 Release（强制刷新，这次检查不阻塞界面，失败不弹窗）；打开「设置 → 软件更新」页签可复用 6 小时内的结果，也可点击「检查更新」立即强制复查。发现新版本时会显示轻提示，并在设置入口显示标记；不会自动下载，也不会在后台定时轮询。
 - 只比较正式 Release 的语义化版本号（semver）；草稿与 prerelease 不参与。按平台选择匹配的安装包，无匹配资产时引导至 Release 页面。
 - 下载前必须读取同一 Release 的 `SHA256SUMS.txt`，要求当前资产的 SHA-256 唯一且格式正确；GitHub 资产元数据带 `digest` 时也须一致。缺失、冲突或格式异常都会拒绝下载。
 - 下载进度同时显示在更新页签与任务中心，可取消；更新包保存在应用数据目录 `updates/<版本>/`，成功下载后会清理旧版本目录。打开前会再次校验版本、路径、大小与 SHA-256，不一致会删除文件并要求重新下载。
@@ -142,7 +142,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 - **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled; auto-detected, with optional one-click installation into app data—DSH still needs your model, Codex still needs its own login).
 - **Clone, collect & track** — Clone public repositories with system Git; keep local collections and sync GitHub stars; watch releases, archive status, and pushes with an inbox and system notifications; browse an author's other public repositories.
 - **Local-first & private** — No RepoSwell account or telemetry server. Project data, conversations, collections, history, and stats remain on your machine; credentials live in the OS credential store and are sent only to the relevant service; local statistics can be paused or cleared.
-- **Verified updates** — Check for the latest stable release in Settings → Software Updates, download the package that matches your platform, verify it against the release's `SHA256SUMS.txt`, then hand it to the system installer. No background checks, silent installs, or forced exits.
+- **Verified updates** — Each launch checks once for the latest stable release by default (check and notify only). You can also re-check in Settings → Software Updates, download the package that matches your platform, verify it against the release's `SHA256SUMS.txt`, then hand it to the system installer. No background polling, silent installs, or forced exits.
 - **Cross-platform** — One workspace for Windows, Linux, and macOS (universal Apple Silicon + Intel build). Gitee does not currently include account stars, archive alerts, trending, or personalized recommendations; those remain GitHub-focused.
 
 ### Platforms
@@ -176,7 +176,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 
 ### Software updates (since 1.1.0)
 
-- The app requests `alanhaskey/reposwell`'s latest stable GitHub Release only when you open Settings → Software Updates or press Check for updates. Results are cached for 6 hours; there are no startup or background checks.
+- Once per launch, after the UI is ready, the app checks `alanhaskey/reposwell`'s latest stable GitHub Release (a forced, non-blocking check; failures are silent). Opening Settings → Software Updates reuses the result for up to 6 hours, and Check for updates forces another check. A newer version shows a brief notice and a marker on the Settings entry; nothing is downloaded automatically, and there are no background periodic checks.
 - Versions are compared using semantic versioning (semver); drafts and prereleases are ignored. The app selects a matching package for your platform and links to the release page when none is available.
 - Before downloading, the app requires `SHA256SUMS.txt` from the same release and a single well-formed SHA-256 for your asset; if GitHub also reports a `digest`, it must match. Missing, conflicting, or malformed entries fail closed.
 - Download progress appears in both the Software Updates tab and Task Center; downloads can be cancelled. Packages are stored under `updates/<version>/` in the app data directory, and older version directories are cleaned up after a successful download. Before opening, version, path, size, and SHA-256 are checked again; mismatches remove the file and ask you to download again.

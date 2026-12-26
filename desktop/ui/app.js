@@ -1277,6 +1277,15 @@ const updates = createUpdates({
   external,
   date,
   version: () => cfg.version,
+  onAvailable(info) {
+    const latest = info.latest || info.release?.version || '';
+    const settingsButton = document.querySelector('#nav [data-page=settings]');
+    if (settingsButton) {
+      settingsButton.classList.add('has-update');
+      if (latest) settingsButton.setAttribute('aria-description', `发现新版本 ${latest}`);
+    }
+    if (latest) toast(`发现新版本 ${latest}，可在「设置 → 软件更新」查看`);
+  },
 });
 const GUIDE_KEY = 'reposwell-guide-v1';
 const engines = createEngines({
@@ -2832,6 +2841,7 @@ async function boot() {
     reveal: () => fold(false),
   });
   setupChrome();
+  void updates.startup();
   const current = session.restore();
   await notices.start().catch(toast);
   const firstRun =

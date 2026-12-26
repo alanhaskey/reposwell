@@ -42,7 +42,16 @@ function guidanceText() {
   });
 }
 
-export function createUpdates({ nextId, invoke, listen, taskCenter, external, date, version }) {
+export function createUpdates({
+  nextId,
+  invoke,
+  listen,
+  taskCenter,
+  external,
+  date,
+  version,
+  onAvailable,
+}) {
   const state = {
     info: null,
     checking: false,
@@ -51,10 +60,12 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
     job: null,
     downloadError: null,
     cancelled: false,
+    availableNotified: false,
   };
   let attached = false;
   let panel = null;
   let opening = false;
+  let startupPromise = null;
 
   taskCenter.register('update', () => {
     const job = state.job;
@@ -95,6 +106,14 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
       const info = await invoke('update_check', { force: !!force });
       state.info = info;
       state.downloaded = info?.downloaded || null;
+      if (info?.available && !state.availableNotified) {
+        state.availableNotified = true;
+        try {
+          onAvailable?.(info);
+        } catch {}
+      } else if (!info?.available) {
+        state.availableNotified = false;
+      }
       if (!state.job) {
         state.downloadError = null;
         state.cancelled = false;
@@ -105,6 +124,16 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
       state.checking = false;
       paint();
     }
+  }
+
+  // Called once per app launch. A forced check makes "once per startup" a real
+  // network check rather than a reuse of the 6-hour page cache. Failures stay
+  // quiet here; opening the update tab can retry them.
+  function startup() {
+    if (!startupPromise) {
+      startupPromise = check(true);
+    }
+    return startupPromise;
   }
 
   function open() {
@@ -447,7 +476,7 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
       } else if (state.info) {
         parts.push(...infoBlock(state.info));
       } else if (!state.checkError) {
-        parts.push(div('update-idle', muted('打开此页时会自动检查一次更新。')));
+        parts.push(div('update-idle', muted('尚未检查更新。')));
       }
       body.append(...parts);
       const note = el('details', 'pref-note update-note');
@@ -457,7 +486,7 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
         el(
           'p',
           '',
-          '只在你打开本页或点击「检查更新」时访问 GitHub Releases；不会自动下载、安装或退出应用。',
+          '每次启动会自动检查一次更新；也可在本页点击「检查更新」立即复查。不会自动下载、安装或退出应用。',
         ),
       );
       note.append(noteBody);
@@ -472,5 +501,5 @@ export function createUpdates({ nextId, invoke, listen, taskCenter, external, da
     return root;
   }
 
-  return { attach, settings, check, open };
+  return { attach, settings, check, open, startup };
 }
