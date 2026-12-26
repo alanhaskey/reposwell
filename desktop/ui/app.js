@@ -2335,7 +2335,7 @@ function guide() {
     div(
       'guide-footer',
       btn('action primary', '开始使用', done, icon('ArrowRight', 14), '开始使用'),
-      muted('之后可在「发现 → 新手引导」重新查看。'),
+      muted('之后可在「设置」页的「新手引导」按钮或「发现 → 新手引导」重新查看。'),
     ),
   );
   return p;
@@ -2378,7 +2378,14 @@ function settings() {
     cfg.version && el('span', 'app-version', cfg.version),
   );
   if (cfg.version) about.setAttribute('aria-description', `版本 ${cfg.version}`);
-  p.append(div('pref-toolbar', sections, about));
+  const guideLink = btn(
+    'guide-settings',
+    '新手引导',
+    () => go('guide'),
+    icon('BookOpen', 15),
+    '新手引导',
+  );
+  p.append(div('pref-toolbar', sections, div('pref-toolbar-actions', guideLink, about)));
   p.section = (key) => {
     if (key === current) return;
     if (current) {

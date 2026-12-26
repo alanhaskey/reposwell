@@ -31,7 +31,7 @@
 
 - **搜索与发现** — 用中文描述需求，在 GitHub（默认）或 Gitee 中检索；支持语义搜索（需配置模型，未配置时回退关键词）、发现 / 趋势 / 懂我，以及基于 README 原文线索的候选核验、许可证与活跃度筛选。
 - **阅读与理解** — 多页签打开项目，浏览 README 与源码文件、切换任意分支；查看创建时间、最近推送与发布记录；支持模型翻译与双语对照、模型解读、版本摘要和 PDF 导出。
-- **新手引导** — 首次启动且尚未配置模型、Token 或资料库时自动打开引导，按步骤完成模型连接（可先验证 API Key）、搜索与阅读、可选 GitHub Token 及本机引擎；之后可从「发现 → 新手引导」重新打开。
+- **新手引导** — 首次启动且尚未配置模型、Token 或资料库时自动打开引导，按步骤完成模型连接（可先验证 API Key）、搜索与阅读、可选 GitHub Token 及本机引擎；之后可从设置页的「新手引导」按钮或「发现 → 新手引导」重新打开。
 - **问项目** — 针对当前仓库、分支和提交提问，回答带文件与行号引用并可在原文定位；支持划词提问、多轮追问与本机会话保存。可使用内建模型，或显式选择本机 DSH / Codex 只读引擎（不随应用分发；支持自动检测与一键安装到应用数据目录，DSH 仍需配置模型，Codex 仍需自己的登录）。
 - **克隆、收藏与追踪** — 通过系统 Git 克隆公开仓库；本地收藏、同步 GitHub 标星；关注项目新版本、归档与代码推送，经消息中心和系统通知提醒；作者页可浏览同一作者的其他公开仓库。
 - **本地优先与隐私** — 没有账号系统和遥测服务器。项目资料、对话、收藏、历史与统计都保存在本机；凭据只保存在系统凭据存储中并只发送给对应平台；本机统计可暂停或清空。
@@ -138,7 +138,7 @@ The app is built with Tauri 2 and Rust and runs its UI in an embedded WebView, w
 
 - **Search & discovery** — Describe what you need in Chinese and search GitHub (default) or Gitee. Semantic search works when a model is configured and falls back to keyword search otherwise; Discovery includes Trending and For You, alongside README-evidence candidate verification and license/activity filters.
 - **Reading & understanding** — Open projects in tabs, read READMEs and source files, and switch branches; inspect creation dates, latest pushes, and releases. Includes optional Chinese translation with a bilingual view, model-generated insights, release summaries, and PDF export.
-- **Guided onboarding** — On first launch, with no model key, tokens, or library yet, a step-by-step guide covers model setup (with API key verification), search and reading, the optional GitHub token, and local engines. Reopen it from Discover → Guide.
+- **Guided onboarding** — On first launch, with no model key, tokens, or library yet, a step-by-step guide covers model setup (with API key verification), search and reading, the optional GitHub token, and local engines. Reopen it from the Guide button in Settings or Discover → Guide.
 - **Ask the project** — Ask about the current repository, branch, and commit; answers cite files and line ranges and can be checked against the original source. Selection-based questions, multi-turn threads, and locally saved conversations are supported. Use the built-in model or explicitly choose a local read-only DSH / Codex engine (not bundled; auto-detected, with optional one-click installation into app data—DSH still needs your model, Codex still needs its own login).
 - **Clone, collect & track** — Clone public repositories with system Git; keep local collections and sync GitHub stars; watch releases, archive status, and pushes with an inbox and system notifications; browse an author's other public repositories.
 - **Local-first & private** — No RepoSwell account or telemetry server. Project data, conversations, collections, history, and stats remain on your machine; credentials live in the OS credential store and are sent only to the relevant service; local statistics can be paused or cleared.

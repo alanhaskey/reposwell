@@ -559,6 +559,29 @@
 .about-app:hover {
   color: var(--accent);
 }
+.pref-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+  max-width: 100%;
+}
+.pref-toolbar-actions .about-app {
+  margin-left: 0;
+}
+.guide-settings {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 13px;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+.guide-settings:hover {
+  color: var(--accent);
+}
 .app-version {
   color: var(--soft);
   font-size: 12px;

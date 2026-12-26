@@ -4,7 +4,7 @@
 
 ## 1.3.0 · 2026-12-26
 
-- 新增「新手引导」：首次启动且未配置模型 Key、未配置 Token、资料库为空时自动打开，按步骤介绍模型配置、搜索与阅读/问项目、可选 GitHub Token 和可选本机引擎；也可从「发现 → 新手引导」再次查看。
+- 新增「新手引导」：首次启动且未配置模型 Key、未配置 Token、资料库为空时自动打开，按步骤介绍模型配置、搜索与阅读/问项目、可选 GitHub Token 和可选本机引擎；也可从设置工具栏的「新手引导」按钮或「发现 → 新手引导」再次查看。
 - 设置「模型服务」新增「验证 API Key」：用当前填写的接口、模型和 Key（或接口未改时已保存的 Key）发送一次最小 Chat Completions 测试请求，针对 401/403/404/429 等错误给出提示；验证结果不保存，也不会自动保存设置。
 - 增强 DSH/Codex 自动识别：补齐常见包管理器、nvm/fnm、macOS DSH Desktop 以及 Windows 的 Codex standalone、npm/pnpm/WinGet、DSH Desktop 安装目录扫描；修正 Windows `.cmd` 包装下补全 Node `PATH` 时使用原始路径。
 - 支持在设置和引导页一键安装 DSH/Codex：仅下载到应用数据目录，不修改系统环境；Codex 使用官方 GitHub Release 并校验 SHA-256，DSH 下载官方 Node.js 并私有安装 npm 包。安装进度与取消在任务中心显示，成功后自动启用对应问项目引擎。
