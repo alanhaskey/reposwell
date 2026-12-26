@@ -61,7 +61,14 @@ const box = (ico, name, ...kids) => div('panel', el('h3', '', icon(ico), name), 
 const notice = (message, button) => div('notice', icon('Info', 16), el('span', '', message), button);
 const empty = (message, action, ico = 'Compass') =>
   div('empty', icon(ico, 30), el('h3', '', message), action);
-const busy = (s = '正在加载…') => empty(s, null, 'LoaderCircle');
+function loading(label = '正在加载…') {
+  const n = div('loading-animation', el('i'), el('i'), el('i'));
+  n.setAttribute('role', 'status');
+  n.setAttribute('aria-label', label);
+  n.title = label;
+  return n;
+}
+const busy = (s = '正在加载…') => loading(s);
 const fmt = (n) =>
   n == null
     ? '—'
@@ -180,6 +187,7 @@ export {
   box,
   notice,
   empty,
+  loading,
   busy,
   fmt,
   avatar,

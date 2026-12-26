@@ -391,10 +391,10 @@ fn platform_links_are_exact_https_origins() {
 }
 
 #[test]
-fn windows_closes_to_tray_by_default_while_tray_exit_remains_the_quit_path() {
-    assert!(hide_on_close(true, true, false, false));
-    assert!(!hide_on_close(true, false, false, false));
-    assert!(!hide_on_close(false, true, false, false));
-    assert!(hide_on_close(false, true, true, true));
-    assert!(!hide_on_close(false, true, true, false));
+fn closing_the_window_keeps_running_by_default_and_the_switch_can_disable_it() {
+    let defaults = watch::Options::default();
+    assert!(defaults.keep_running);
+    assert!(hide_on_close(true, defaults.keep_running));
+    assert!(!hide_on_close(true, false));
+    assert!(!hide_on_close(false, true));
 }

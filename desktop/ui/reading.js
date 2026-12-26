@@ -326,7 +326,7 @@ export function createReading({ invoke, nextId, active, settings, configure, ask
               return configure();
             }
             const { name, blob, revision } = t.data;
-            const result = el('p', '', '正在翻译选区…');
+            const result = div('loading-inline', icon('LoaderCircle', 14), muted('正在翻译选区…'));
             pop.replaceChildren(result, small('X', '关闭选区翻译', hide));
             position();
             try {

@@ -24,7 +24,12 @@ pub struct Options {
     pub hot: bool,
     pub threshold: u64,
     pub hours: u32,
-    pub background: bool,
+    pub keep_running: bool,
+    // Pre-1.4 saved files used "background" for "关闭窗口后继续检查".
+    // Accept it so older prefs still deserialize, but new saves use only
+    // `keep_running` (default true for everyone).
+    #[serde(default, rename = "background", skip_serializing)]
+    legacy_background: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -40,7 +45,8 @@ impl Default for Options {
             hot: true,
             threshold: 500,
             hours: 6,
-            background: false,
+            keep_running: true,
+            legacy_background: false,
         }
     }
 }
@@ -448,6 +454,7 @@ mod tests {
     fn watches_default_to_off_and_reject_bad_settings() {
         let db = memory();
         assert!(!db.options().enabled && !db.options().system);
+        assert!(db.options().keep_running);
         for opts in [
             Options {
                 hours: 0,
@@ -467,6 +474,24 @@ mod tests {
             assert!(db.save_options(&opts).is_err());
         }
         assert_eq!(db.options(), Options::default());
+    }
+    #[test]
+    fn legacy_background_option_still_loads_and_new_default_is_on() {
+        let db = memory();
+        let mut old = serde_json::to_value(enabled()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("keep_running");
+        fields.insert("background".into(), json!(false));
+        db.set("watch_options", &old.to_string()).unwrap();
+        let loaded = db.options();
+        assert!(loaded.enabled && loaded.pushes);
+        assert!(
+            loaded.keep_running,
+            "old false must not disable the new default"
+        );
+        assert!(!loaded.legacy_background);
+        let saved = serde_json::to_value(&loaded).unwrap();
+        assert!(!saved.as_object().unwrap().contains_key("background"));
     }
     #[test]
     fn first_release_and_archive_take_priority_over_push() {

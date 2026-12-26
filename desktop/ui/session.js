@@ -98,7 +98,7 @@ export function sessionManager({
       t.raw = !!s.raw;
     } else if (validRepo(id)) {
       t = makeTab(id);
-      if (['summary', 'readme', 'files', 'releases'].includes(s.pane)) {
+      if (['summary', 'readme', 'files', 'issues', 'releases'].includes(s.pane)) {
         t.pane = s.pane;
         t.positions = Object.fromEntries(
           Object.entries(s.positions || {}).filter(([, y]) => Number.isFinite(y) && y >= 0),

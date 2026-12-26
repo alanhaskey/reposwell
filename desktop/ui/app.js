@@ -9,6 +9,7 @@ import { createIntros } from './intros.js';
 import { connection, modelConnection } from './verification.js';
 import { isGitee, platform, provider, slug, repoLabel, badge, treeUrl, fileUrl, target } from './platform.js';
 import { mediaPath, rawUrl, decodeMedia, isReadme, languageName, createReleases } from './resources.js';
+import { createIssues } from './issues.js';
 import { createTaskCenter, taskCenterPage, storageSettings } from './maintenance.js';
 import {
   icon,
@@ -25,6 +26,7 @@ import {
   box,
   notice,
   empty,
+  loading,
   busy,
   fmt,
   avatar,
@@ -684,7 +686,7 @@ async function selectBranch(t, b) {
     t.error = null;
     resetReader(t);
     t.invalid = true;
-    if (t.pane === 'summary' || t.pane === 'releases') t.pane = 'files';
+    if (['summary', 'releases', 'issues'].includes(t.pane)) t.pane = 'files';
     if (t.pane === 'files') t.positions[viewKey(t)] = 0;
     if (active === t && page === 'repo') {
       draw();
@@ -733,7 +735,7 @@ async function analyzeBranch(t, force) {
 async function restoreReading(t) {
   const state = t.restore;
   if (!state || state.loading || !t.data) return;
-  if (t.stage === 'metadata' || (t.stage === 'readme' && ['files', 'releases'].includes(t.pane))) return;
+  if (t.stage === 'metadata' || (t.stage === 'readme' && ['files', 'releases', 'issues'].includes(t.pane))) return;
   if (t.pane === 'summary' && !state.revision && !['complete', 'cached'].includes(t.stage)) return;
   state.loading = true;
   const valid = () => tabs.includes(t) && t.restore === state;
@@ -844,7 +846,7 @@ function receive({ id, view, stage }) {
     old &&
     (!changedBlob || !!t.newDocument) &&
     ((t.pane === 'readme' && !!old.readme) ||
-      (['files', 'releases'].includes(t.pane) &&
+      (['files', 'releases', 'issues'].includes(t.pane) &&
         (prev === 'profile' || (stage === 'readme' && prev === 'cached'))));
   if (!stable) {
     if (active === t) preserve(draw);
@@ -1269,6 +1271,19 @@ const releases = createReleases({
       openDocument: (...args) => openDocument(t, ...args),
     }),
 });
+const issues = createIssues({
+  invoke,
+  date,
+  external,
+  renderBody: (t, source) =>
+    renderMarkdown(source, {
+      repo: t.data,
+      path: 'ISSUES.md',
+      external,
+      loadMedia: (url) => loadMedia(t, url),
+      openDocument: (...args) => openDocument(t, ...args),
+    }),
+});
 const updates = createUpdates({
   nextId,
   invoke,
@@ -1536,7 +1551,7 @@ function projectStats(t) {
 }
 
 function viewKey(t, pane = t.pane) {
-  if (pane === 'releases') return 'releases';
+  if (pane === 'releases' || pane === 'issues') return pane;
   const prefix = t.data?.revision || 'default';
   return JSON.stringify([
     prefix,
@@ -1821,13 +1836,13 @@ function renderRepo(t) {
   );
   if (analyzing && t.pane === 'summary')
     p.append(
-      notice(
+      loading(
         t.stage === 'cached'
           ? '正在更新本机快照…'
           : t.stage === 'metadata'
             ? '正在读取 README…'
             : cfg.hasKey
-              ? '基础档案已就绪，正在生成项目解读…'
+              ? '正在生成项目解读…'
               : '正在整理档案…',
       ),
     );
@@ -1841,8 +1856,10 @@ function renderRepo(t) {
   p.append(
     div(
       'detailnav',
-      segment({ summary: '解读', readme: 'README', files: '文件', releases: '发布' }, t.pane, (k) =>
-        changePane(t, k),
+      segment(
+        { summary: '解读', readme: 'README', files: '文件', issues: '问题', releases: '发布' },
+        t.pane,
+        (k) => changePane(t, k),
       ),
     ),
   );
@@ -1862,6 +1879,7 @@ function renderRepo(t) {
   )
     p.append(busy('正在读取项目资料…'));
   else if (t.pane === 'files') p.append(files(t));
+  else if (t.pane === 'issues') p.append(issues.render(t));
   else if (t.pane === 'releases') p.append(releases.render(t));
   else if (t.pane === 'readme') p.append(readmePane(t));
   else {

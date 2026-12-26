@@ -1,4 +1,4 @@
-import { icon, el, div, btn, small, muted, space, segment, head, notice } from './elements.js';
+import { icon, el, div, btn, small, muted, space, segment, head, notice, loading } from './elements.js';
 const metricLabels = {
   inbox: '消息中心',
   notice_open: '打开项目动态',
@@ -303,7 +303,7 @@ export function usagePage(invoke, cfg, settings) {
       }),
       small('RefreshCw', '刷新用量', load),
     );
-    panel.replaceChildren(muted('正在读取用量…'));
+    panel.replaceChildren(loading('正在读取用量…'));
     try {
       const report = await invoke('usage', { days });
       if (id === request) render(report);

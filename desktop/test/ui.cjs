@@ -58,7 +58,7 @@ const fs = require('node:fs');
           await page.evaluate(() =>
             [
               ...document.querySelectorAll(
-                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled',
+                'body,main,#content,#scroll,aside,#finder,#results,header,.result,.repo-head,.seg,.metadata,.sectionhead,.bar,.judgment,.proofs,#nav,.watch-line,.watch-panel,.notice-item,.collection,.collection-tools,.collection-row,.collection-title,.collection-actions,#reading-space,#research,.ask-thread,.ask-answer.markdown,.ask-source-list,.ask-footer,.ask-context,.ask-head,.translation-progress,.asset,.asset-action,.release-assets,.author-page,.author-open,.author-main,.maintenance,.task-row,.storage-settings,.storage-grid,.backup-row,.pref-toolbar,.issue-list,.issue,.issue-head,.issue-toolbar,.issue-body,.update-panel,.update-group,.update-head,.update-current,.update-checkline,.update-release-head,.update-notes,.update-notes-text,.update-asset,.update-job,.update-job-head,.update-job-status,.update-meter,.update-downloaded,.update-guidance,.update-error,.update-no-asset,.update-cancelled',
               ),
             ]
               .filter((n) => n.scrollWidth > n.clientWidth + 2)
@@ -415,14 +415,14 @@ const fs = require('node:fs');
     await find('.repo-head .icon.active').waitFor();
     assert.equal((await calls('release_summary')).length, 0);
     await page.evaluate(() => (fixture.waitSummary = true));
-    await click('.detailnav button:nth-child(4)');
+    await click('.detailnav [title="发布"]');
     assert.match(await find('.release summary').first().innerText(), /v1.0/);
     assert.equal((await calls('release_summary')).length, 1);
     assert.equal((await calls('release_summary'))[0].automatic, true);
     assert.equal(await find('.original-notes[open]').count(), 0);
     assert.equal(await find('.asset .action').first().isEnabled(), true);
     await click('.detailnav button:nth-child(2)');
-    await click('.detailnav button:nth-child(4)');
+    await click('.detailnav [title="发布"]');
     await page.evaluate(() => {
       fixture.waitSummary = false;
       fixture.waiting.get('summary')();
@@ -543,7 +543,7 @@ const fs = require('node:fs');
     await page.getByLabel('展开版本时自动生成 AI 摘要').uncheck();
     await click('[title="保存设置"]');
     await submit('demo/manual');
-    await click('.detailnav button:nth-child(4)');
+    await click('.detailnav [title="发布"]');
     await find('.original-notes[open] .markdown').first().waitFor();
     assert.equal((await calls('release_summary')).length, 3);
     await click('[title="生成 AI 摘要"]');
@@ -568,6 +568,9 @@ const fs = require('node:fs');
     assert.match(await find('.watch-panel').innerText(), /项目归档（仅 GitHub）/);
     assert.equal(await find('.watch-panel [title="查看消息"]').count(), 0);
     assert.ok(await find('#toolbar .bell').isVisible());
+    assert.equal(await opt('keep_running').isChecked(), true);
+    assert.equal(await opt('keep_running').getAttribute('role'), 'switch');
+    assert.equal(await opt('keep_running').isDisabled(), false);
     await opt('enabled').check();
     await opt('system').check();
     await page.getByLabel('自动检查间隔').selectOption('3');
@@ -580,10 +583,9 @@ const fs = require('node:fs');
     await page.evaluate(() => (fixture.permission = 'allowed'));
     await opt('system').check();
     await opt('sound').check();
-    await opt('background').check();
     await click('[title="保存提醒设置"]');
     const saved = (await calls('save_notifications')).at(-1).options;
-    assert.ok(saved.background && saved.enabled && saved.sound && saved.system && !saved.pushes);
+    assert.ok(saved.keep_running && saved.enabled && saved.sound && saved.system && !saved.pushes);
     assert.equal(saved.hours, 3);
     assert.equal(saved.threshold, 250);
     await click('[title="发送测试通知"]');
@@ -1068,7 +1070,7 @@ const fs = require('node:fs');
       (await calls('external')).at(-1).url,
       'https://gitee.com/northlab/Lenskit/blob/main/sample.png',
     );
-    await click('.detailnav button:nth-child(4)');
+    await click('.detailnav [title="发布"]');
     await find('.change-summary li').first().waitFor();
     assert.equal((await calls('release_summary')).at(-1).name, mirror);
     assert.equal(await find('.asset').count(), 0);
@@ -2689,6 +2691,99 @@ const fs = require('node:fs');
     assert.equal(await page.evaluate(() => fixture.researchEngine), 'dsh');
     assert.match(await find('.guide-engine .engine-controls[data-engine=dsh]').innerText(), /已检测到 RepoSwell 已安装的 DSH/);
     assert.match(await find('.guide-page').innerText(), /已配置/);
+    await fits();
+
+    // 1.4.0: read-only Issues sits between Files and Releases. Its list is
+    // loaded on demand, supports open/closed filtering, renders issue bodies
+    // through the inert Markdown pipeline, and offers no write controls.
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    await page.goto('https://desktop.invalid/index.html?issues');
+    await find('.tile').first().waitFor();
+    await submit('northlab/Lenskit');
+    await find('.repo-head h1').waitFor();
+    assert.deepEqual(
+      await find('.detailnav .seg button').allInnerTexts(),
+      ['解读', 'README', '文件', '问题', '发布'],
+    );
+    assert.equal((await calls('issues')).length, 0);
+    await page.evaluate(() => (fixture.holdIssues = true));
+    await click('.detailnav [title="问题"]');
+    await find('.issue-list').waitFor();
+    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'issues'));
+    assert.equal((await calls('issues')).at(-1).name, 'northlab/Lenskit');
+    assert.equal((await calls('issues')).at(-1).force, false);
+    assert.equal(await find('.issue-list .loading-animation').count(), 1);
+    assert.equal(await find('.issue-list .loading-animation').getAttribute('role'), 'status');
+    await page.evaluate(() => {
+      fixture.holdIssues = false;
+      fixture.waiting.get('issues')();
+    });
+    await find('.issue[data-issue="12"]').waitFor();
+    assert.equal(await find('.issue').count(), 3);
+    assert.equal(await find('.issue[data-issue="7"]').count(), 0);
+    const issueText = await find('.issue-list').innerText();
+    assert.match(issueText, /开放 2 · 已关闭 1/);
+    assert.match(issueText, /Windows 下选区复制后剪贴板为空/);
+    assert.match(issueText, /支持竖排日文识别/);
+    assert.match(issueText, /旧版 0\.8 在 macOS 11 崩溃/);
+    assert.match(issueText, /只读/);
+    assert.equal(await find('.issue textarea, .issue input, .issue form').count(), 0);
+    assert.equal(await find('.issue[open]').count(), 0);
+    assert.equal(await find('.issue-body .markdown').count(), 0);
+    await find('.issue[data-issue="12"] > summary').click();
+    await find('.issue[data-issue="12"] .markdown').waitFor();
+    assert.match(await find('.issue[data-issue="12"] .issue-body').innerText(), /复现步骤/);
+    assert.equal(await page.evaluate(() => window.unsafeIssue), undefined);
+
+    await find('.issue-toolbar .seg button').filter({ hasText: '已关闭' }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('.issue').length === 1 &&
+        document.querySelector('.issue')?.dataset.issue === '5',
+    );
+    await find('.issue-toolbar .seg button').filter({ hasText: '开放' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.issue').length === 2);
+    const issueChecks = (await calls('issues')).length;
+    await find('[title="刷新问题"]').click();
+    await page.waitForFunction(
+      (n) => fixture.calls.filter(([key]) => key === 'issues').length > n,
+      issueChecks,
+    );
+    await page.waitForFunction(
+      () => !document.querySelector('.issue-list .loading-animation') && document.querySelectorAll('.issue').length === 2,
+    );
+    assert.equal((await calls('issues')).at(-1).force, true);
+    await find('.issue[data-issue="12"] > summary .issue-original').click();
+    await page.waitForFunction(() => fixture.calls.some(([key]) => key === 'external'));
+    assert.deepEqual((await calls('external')).at(-1), {
+      url: 'https://github.com/northlab/Lenskit/issues/12',
+    });
+    await page.setViewportSize({ width: 880, height: 580 });
+    await fits();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // The long project-loading status copy is replaced by the shared animated
+    // loader (three dots) with an accessible label.
+    await page.evaluate(() => (fixture.delay = true));
+    await submit('foldwork/Papergrid');
+    await page.waitForFunction(
+      () => document.querySelector('.repo-head h1')?.textContent === 'Papergrid',
+    );
+    await find('.repository .loading-animation').waitFor();
+    assert.doesNotMatch(await find('.repository').innerText(), /基础档案已就绪|正在生成项目解读/);
+    assert.match(
+      await find('.repository .loading-animation').getAttribute('aria-label'),
+      /正在生成项目解读/,
+    );
+    assert.equal(await find('.repository .loading-animation i').count(), 3);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.loading-animation i')).animationName), 'loading-bounce');
+    await page.evaluate(() => fixture.waiting.get('foldwork/Papergrid')());
+    await find('.judgment').waitFor();
+    await page.evaluate(() => (fixture.delay = false));
+    await page.waitForFunction(() => !document.querySelector('.repository .loading-animation'));
     await fits();
 
     assert.deepEqual(errors, []);

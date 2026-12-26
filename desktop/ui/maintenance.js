@@ -260,6 +260,7 @@ export function storageSettings({ invoke, onConversationsCleared }) {
     request = 0;
   function applyStorage(next) {
     storage = next;
+    cacheCount.removeAttribute('title');
     cacheCount.textContent = `${storage.cacheEntries} 项`;
     cacheBytes.textContent = size(storage.cacheBytes);
     threadCount.textContent = `${storage.researchThreads ?? 0} 条`;
@@ -318,7 +319,8 @@ export function storageSettings({ invoke, onConversationsCleared }) {
   async function loadStorage() {
     const id = ++request;
     if (!storage) {
-      cacheCount.textContent = '读取中…';
+      cacheCount.replaceChildren(icon('LoaderCircle', 15));
+      cacheCount.title = '正在读取存储信息…';
       cacheBytes.textContent = '';
     }
     try {

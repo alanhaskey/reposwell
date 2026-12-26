@@ -8,6 +8,7 @@ mod evidence;
 mod gitee;
 mod github;
 mod intros;
+mod issues;
 mod jobs;
 mod media;
 #[cfg(target_os = "macos")]
@@ -244,16 +245,11 @@ fn external_link(url: &str) -> Result<reqwest::Url, String> {
     }
     Ok(link)
 }
-fn hide_on_close(
-    windows: bool,
-    tray_ready: bool,
-    watch_enabled: bool,
-    watch_background: bool,
-) -> bool {
-    // Windows keeps running in the tray by default; the tray's explicit
-    // "退出 RepoSwell" item is the real quit. Linux keeps the previous opt-in
-    // behavior because some desktops do not provide a tray.
-    tray_ready && (windows || (watch_enabled && watch_background))
+fn hide_on_close(tray_ready: bool, keep_running: bool) -> bool {
+    // Closing the window keeps the app alive by default. The tray menu (or the
+    // Dock on macOS) is the way back; a platform without a tray falls back to
+    // the normal close request. The switch can turn this behavior off.
+    tray_ready && keep_running
 }
 #[tauri::command]
 fn external(url: String) -> Result<(), String> {
@@ -296,12 +292,7 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(app) = window.try_state::<App>() {
                     let o = app.db.options();
-                    if hide_on_close(
-                        cfg!(target_os = "windows"),
-                        native::background_window_available(),
-                        o.enabled,
-                        o.background,
-                    ) {
+                    if hide_on_close(native::background_window_available(), o.keep_running) {
                         api.prevent_close();
                         let _ = window.hide();
                     }
@@ -364,6 +355,7 @@ fn main() {
             download::cancel_download,
             github::repo_star,
             provider::releases,
+            issues::issues,
             provider::branches,
             provider::branch_snapshot,
             provider::branch_brief,

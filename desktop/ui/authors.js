@@ -1,4 +1,4 @@
-import { avatar, btn, div, el, empty, icon, info, small } from './elements.js';
+import { avatar, btn, div, el, empty, icon, info, small, loading } from './elements.js';
 import { badge, provider, slug } from './platform.js';
 
 const keyFor = (source, owner) => `${source}:${owner.trim().toLowerCase()}`;
@@ -64,14 +64,7 @@ export function authorPage({ tab, invoke, openRepo }) {
     loadMore.hidden = state.busy || state.error || !state.more || !state.items.length;
     loadMore.disabled = state.busy;
     if (state.busy && !state.items.length)
-      list.append(
-        el(
-          'div',
-          'author-loading',
-          icon('LoaderCircle', 18),
-          state.page > 1 ? '正在加载更多…' : '正在读取公开仓库…',
-        ),
-      );
+      list.append(loading(state.page > 1 ? '正在加载更多…' : '正在读取公开仓库…'));
     else if (!state.items.length && !state.busy)
       list.append(empty(state.loaded ? '这个作者还没有公开仓库' : '暂无项目', null, 'FolderGit2'));
     refresh.disabled = state.busy;

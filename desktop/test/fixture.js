@@ -121,6 +121,51 @@
         i % 2 ? '' : `Example paragraph ${i} — local documentation for the sample repository.`,
       ),
     ].join('\n');
+    const giteeIssue = name.startsWith('gitee:');
+    const issueUrl = (number) =>
+      `${giteeIssue ? `https://gitee.com/${name.slice(6)}` : `https://github.com/${name}`}/issues/${number}`;
+    const issueNumbers = giteeIssue ? ['IL7YF', 'IL5KF', 'IL2AB'] : [12, 9, 5];
+    const issueList = [
+      {
+        number: issueNumbers[0],
+        title: 'Windows 下选区复制后剪贴板为空',
+        state: 'open',
+        author: 'northlab',
+        labels: ['bug', 'Windows'],
+        comments: 2,
+        created: '2026-12-20T08:00:00Z',
+        updated: '2026-12-21T09:00:00Z',
+        body: '## 复现步骤\n\n1. 框选一段文字\n2. 按 `Ctrl+C`\n\n<script>window.unsafeIssue=1</script>',
+        truncated: false,
+        url: issueUrl(issueNumbers[0]),
+      },
+      {
+        number: issueNumbers[1],
+        title: '支持竖排日文识别',
+        state: 'open',
+        author: 'hanako',
+        labels: ['enhancement'],
+        comments: 0,
+        created: '2026-12-18T10:30:00Z',
+        updated: '2026-12-19T11:00:00Z',
+        body: '希望可以识别竖排的日文段落。',
+        truncated: false,
+        url: issueUrl(issueNumbers[1]),
+      },
+      {
+        number: issueNumbers[2],
+        title: '旧版 0.8 在 macOS 11 崩溃',
+        state: 'closed',
+        author: 'retro-user',
+        labels: [],
+        comments: 4,
+        created: '2026-11-02T07:15:00Z',
+        updated: '2026-11-12T09:40:00Z',
+        body: '已在 0.9 修复。',
+        truncated: false,
+        url: issueUrl(issueNumbers[2]),
+      },
+    ];
     return {
       ...item,
       brief,
@@ -130,6 +175,7 @@
       contributors: 35,
       commits90: 42,
       watchers: 129,
+      issueList,
       readmePath: 'README.md',
       blob: 'sample',
       files: [
@@ -303,7 +349,7 @@
       enabled: false,
       system: false,
       sound: false,
-      background: false,
+      keep_running: true,
       saved: true,
       stars: true,
       releases: true,
@@ -947,6 +993,11 @@
             assets: [],
           })),
         ];
+      }
+      case 'issues': {
+        if (state.issuesError) throw state.issuesError;
+        if (state.holdIssues) await deferred('issues');
+        return structuredClone(state.issueList || data(params.name).issueList || []);
       }
       case 'cancel_download':
         if (state.waitCancel) await deferred('cancel-' + params.job);

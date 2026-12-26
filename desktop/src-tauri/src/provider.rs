@@ -113,7 +113,7 @@ impl<'a> Repo<'a> {
             )),
         }
     }
-    async fn ensure_public(self, app: &App, cfg: &Config) -> Result<(), String> {
+    pub(super) async fn ensure_public(self, app: &App, cfg: &Config) -> Result<(), String> {
         // Never trust a previous public snapshot when reading authenticated content.
         if !cfg.token.is_empty()
             || !cfg.gitee_token.is_empty()

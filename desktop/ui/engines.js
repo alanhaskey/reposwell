@@ -167,7 +167,10 @@ export function createEngines({ invoke, listen, nextId, taskCenter, onActivated 
     function paint() {
       const active = [...state.installs.values()].find((task) => task.engine === engine);
       if (active) {
-        status.textContent = active.message || `正在安装 ${meta.name}…`;
+        status.replaceChildren(
+          icon('LoaderCircle', 13),
+          active.message || `正在安装 ${meta.name}…`,
+        );
         status.title = '';
         status.classList.remove('caution');
         installButton.hidden = retry.hidden = true;
@@ -176,7 +179,7 @@ export function createEngines({ invoke, listen, nextId, taskCenter, onActivated 
       }
       node.classList.remove('busy');
       if (state.loading[engine]) {
-        status.textContent = `正在检测 ${meta.name}…`;
+        status.replaceChildren(icon('LoaderCircle', 13), `正在检测 ${meta.name}…`);
         status.title = '';
         status.classList.remove('caution');
         installButton.hidden = retry.hidden = true;
