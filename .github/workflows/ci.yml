@@ -25,8 +25,11 @@ jobs:
             os: windows-latest
           - name: linux-x64
             os: ubuntu-22.04
-          - name: macos-arm64
-            os: macos-latest
+          # macos-latest 目前指向 macOS 26 arm64；GitHub 托管 arm64 池容量受限，
+          # 常在 15 分钟内拿不到 runner 就被取消。主 CI 固定 Intel x64 池；
+          # arm64 与 universal 由 release 的 macOS 构建验证。
+          - name: macos-x64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

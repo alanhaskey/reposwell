@@ -124,9 +124,10 @@ NODE_PATH=/path/to/node_modules PLAYWRIGHT_CHANNEL=chromium node test/ui-update.
 ## CI：`.github/workflows/ci.yml`
 
 - 触发：`push` 到 `main`、`pull_request`、`workflow_dispatch`；`permissions: contents: read`；并发按 ref 取消旧运行。
-- `rust-tests`：Windows `windows-latest`、Linux `ubuntu-22.04`、macOS `macos-latest`（只跑 runner 宿主架构）运行 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked`，Linux 安装与 release 相同的 apt 依赖。
+- `rust-tests`：Windows `windows-latest`、Linux `ubuntu-22.04`、macOS `macos-15-intel`（Intel x64，只跑 runner 宿主架构）运行 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked`，Linux 安装与 release 相同的 apt 依赖。
 - `ui-tests`：Ubuntu 22.04、Node 22；安装 Playwright 1.66.1 与 Chromium（`PLAYWRIGHT_CHANNEL=chromium`），运行 `node test/ui.cjs`、`node test/ui-platform.cjs` 与 `node test/ui-update.cjs`。
-- CI 不构建安装包；bundle 配置、图标、NSIS/deb/AppImage/DMG 只在 release 分支/tag 的实际构建中验证。macOS CI 测试只覆盖 runner 宿主架构；universal 与 x86_64 由 release 构建验证。
+- CI 不构建安装包；bundle 配置、图标、NSIS/deb/AppImage/DMG 只在 release 分支/tag 的实际构建中验证。macOS CI 测试只覆盖 runner 宿主架构（现为 Intel x64）；arm64 与 universal 由 release 构建验证。
+- **为什么 macOS CI 不用 `macos-latest`**：GitHub 托管 `macos-latest` 目前解析为 `macos-26-arm64`，其 arm64 池容量受限时会排队 15 分钟后被取消（`The job was not acquired by Runner of type hosted even after multiple attempts`，步骤数为 0）。主 CI 固定独立的 `macos-15-intel` 池；release 的 macOS 构建仍用 `macos-latest`（arm64）同时验证 arm64 与 universal。
 
 ## 发布：`.github/workflows/release.yml`
 
